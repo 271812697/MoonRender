@@ -33,20 +33,12 @@ namespace MOON
 		 *
 		 * This is what a render thread can run: the 3D overlay draws through the command stream
 		 * (Rendering::Overlay::Im3DGLRenderer), so the recording side needs neither a context nor
-		 * an ImGui frame. ImGui and the 2D draw list keep using BeginFrame/EndFrame until their
-		 * GL is commands too. */
+		 * an ImGui frame. The 2D draw list and the frame stats open with BeginFrame and close
+		 * with EndOverlay2D; ImGui still issues its own GL. */
 		void BeginGizmoFrame(Editor::Panels::SceneView& p_view);
-
-		/** Opens the 2D draw list's frame (the widgets' icons and lines). Same story as
-		 * BeginGizmoFrame: the list is built on this side and drawn through the command stream. */
-		void BeginOverlay2D(Editor::Panels::SceneView& p_view);
 
 		/** Draws the 2D draw list into the frame's target (a command), without the ImGui parts. */
 		void EndOverlay2D(Editor::Panels::SceneView& p_view, ::Rendering::Context::Driver& p_driver);
-
-		/** Draws the overlay the debug settings ask for and closes the frames. p_driver is the
-		 * command recorder the 2D overlay records its state setup on. */
-		void EndFrame(Editor::Panels::SceneView& p_view, ::Rendering::Context::Driver& p_driver);
 
 		/** TEMPORARY PROBE for the "imported STEP has no section" investigation: with
 		 * MOON_CLIP_DEMO=<ratio> set, cut the framed document with a horizontal plane

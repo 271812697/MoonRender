@@ -194,9 +194,9 @@ namespace
 		{
 			// With a render thread only the command-recorded overlay layers run: the 3D one
 			// (gizmos, view cube) and the 2D draw list (the widgets' icons and lines). ImGui
-			// still issues its own GL, so its frame stays closed.
-			m_overlay->BeginGizmoFrame(*view);
-			m_overlay->BeginOverlay2D(*view);
+			// still issues its own GL, so its frame stays closed. BeginFrame also measures the
+			// frame time the stats overlay prints, so it has to be the first thing in the job.
+			m_overlay->BeginFrame(*view);
 			TraceFrame("overlay->BeginFrame");
 
 			// The document read is here because it needs everything the frame has: the scene, the

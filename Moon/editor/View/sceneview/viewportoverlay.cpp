@@ -17,7 +17,6 @@
 #include "core/log.h"
 
 
-#include <cstdio>
 #include <cstdlib>
 
 namespace MOON
@@ -81,26 +80,14 @@ namespace MOON
 		}
 	}
 
-	void ViewportOverlay::BeginOverlay2D(Editor::Panels::SceneView& p_view)
-	{
-		// The list is rebuilt every frame; the renderer uploads and draws it through the command
-		// stream (see Im2DRender::EndFrame), so this side only needs the list itself.
-		Rendering::Overlay::Im2DRender::Instance().NewFrame();
-	}
-
 	void ViewportOverlay::EndOverlay2D(Editor::Panels::SceneView& p_view, ::Rendering::Context::Driver& p_driver)
 	{
 		// The stats are text in the same draw list the widgets use, so they belong to this half:
-		// with a render thread this is the only exit the overlay has (see BeginOverlay2D).
+		// with a render thread this is the only exit the overlay has (see BeginFrame).
 		DrawFrameStats(p_view);
 
 		const auto [overlayWidth, overlayHeight] = p_view.GetSafeSize();
 		Rendering::Overlay::Im2DRender::Instance().EndFrame(p_driver, overlayWidth, overlayHeight);
-	}
-
-	void ViewportOverlay::EndFrame(Editor::Panels::SceneView& p_view, ::Rendering::Context::Driver& p_driver)
-	{
-		EndOverlay2D(p_view, p_driver);
 	}
 
 	void ViewportOverlay::DrawFrameStats(Editor::Panels::SceneView& p_view)
