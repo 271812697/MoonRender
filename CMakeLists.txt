@@ -119,6 +119,18 @@ list(
 endif()
 
 add_subdirectory(Extern)
+
+# The sources of our own targets are UTF-8, and a number of them are saved without a BOM.
+# Without this flag MSVC decodes them with the machine's ANSI code page instead, and on a
+# zh-CN system (CP936) a Chinese comment can swallow the beginning of the next line. In
+# MoonRender/include/ThirdParty/imgui/implot/implotCustom.h that eats "struct Transform",
+# which then reports as ~40 unrelated syntax errors and stops the whole MoonRender target
+# from compiling. Pinning the charset keeps the build independent of the machine's locale.
+# Scoped to our targets on purpose: Extern is third-party and builds as it always has.
+if(MSVC)
+    add_compile_options(/utf-8)
+endif()
+
 # Tools first: Moon links MoonMatcLib (the editor compiles materials in process), and the shader
 # archive (MoonShader) is what MoonRender links, so both have to exist before MoonRender/Moon.
 add_subdirectory(Tools)
