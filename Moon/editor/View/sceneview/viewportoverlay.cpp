@@ -1,4 +1,4 @@
-#include "viewportoverlay.h"
+﻿#include "viewportoverlay.h"
 
 #include "renderer/SceneView.h"
 #include "renderer/GizmoRenderPass.h"
@@ -99,8 +99,8 @@ namespace MOON
 
 		const auto& frameInfo =
 			p_view.GetRenderer().GetFeature<Rendering::Features::FrameInfoRenderFeature>().GetFrameInfo();
-		const auto& hzb = p_view.GetRenderer().GetHzbStats();
-		const auto& hzbPass = p_view.GetRenderer().GetPass<Core::Rendering::HzbBuildPass>("HZB");
+		//const auto& hzb = p_view.GetRenderer().GetHzbStats();
+		//const auto& hzbPass = p_view.GetRenderer().GetPass<Core::Rendering::HzbBuildPass>("HZB");
 		char text[1536];
 		sprintf_s(text, sizeof(text),
 			"FPS %.1f\n"
@@ -113,12 +113,7 @@ namespace MOON
 			"Batch line Count %llu\n"
 			"line Count %llu\n"
 			"line Vertex Count %llu\n"
-			"line instance Count %llu\n"
-			"[HZB] grid %ux%u depth[min %.6f max %.6f mean %.6f]\n"
-			"[HZB] bvh instances %u | visited %u | culled nodes %u | occluded meshes %u\n"
-			"[HZB] tests: occluded %u | bias rejected %u | bg rejected %u | best margin %.6f | bias %.6f\n"
-			"[HZB] skipped drawables %u | cull %.3f ms\n"
-			"[HZB] readback slots %u (pending %u) | skipped frames %u | latency %u frames\n",
+			"line instance Count %llu\n",
 			m_fps, m_frameMs,
 			(unsigned long long)frameInfo.vertexCount,
 			(unsigned long long)frameInfo.batchPolyCount,
@@ -128,18 +123,7 @@ namespace MOON
 			(unsigned long long)frameInfo.batchLineCount,
 			(unsigned long long)frameInfo.lineCount,
 			(unsigned long long)frameInfo.vertexLineCount,
-			(unsigned long long)frameInfo.instancelineCount,
-			hzb.gridWidth, hzb.gridHeight,
-			hzb.gridMinDepth, hzb.gridMaxDepth, hzb.gridMeanDepth,
-			hzb.bvhInstances, hzb.visitedNodes, hzb.culledNodes, hzb.occludedInstances,
-			hzb.occludedNodeTests, hzb.biasRejectedNodes, hzb.backgroundRejectedNodes,
-			hzb.bestMargin, p_view.GetRenderer().GetHzbCuller().GetDepthBias(),
-			p_view.GetRenderer().GetHzbSkippedDrawables(),
-			hzb.cullTimeMs,
-			hzbPass.GetReadbackSlotCount(),
-			hzbPass.GetReadbackPendingSlots(),
-			hzbPass.GetReadbackSkippedFrames(),
-			hzbPass.GetLastReadbackLatencyFrames()
+			(unsigned long long)frameInfo.instancelineCount
 		);
 		// The stats are drawn by the 2D overlay (the same draw list the widgets use), not by ImGui:
 		// the module's frame has no ImGui in it, and this way the text travels the same command

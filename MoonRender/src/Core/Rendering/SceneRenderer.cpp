@@ -1,4 +1,4 @@
-#include <ranges>
+﻿#include <ranges>
 #include <tracy/Tracy.hpp>
 #include <algorithm>
 #include <cstdlib>
@@ -253,9 +253,6 @@ namespace
 				// them on its first draw, after this pass is constructed.
 				if (SectionDebugMode() == "nocap") return;
 
-				m_capMaterial.SetProperty("_IrradianceCube", m_renderer.GetIrradianceCube());
-				m_capMaterial.SetProperty("_PrefilterCube", m_renderer.GetPrefilterCube());
-				m_capMaterial.SetProperty("_BRDFLut", m_renderer.GetBrdfTexture());
 				// across on screen drops the stripes instead of showing a few stray ticks.
 
 				// TEMPORARY: sweep the hatch look from the environment so one build can show
@@ -655,7 +652,7 @@ Core::Rendering::SceneRenderer::SceneRenderer(::Rendering::Context::Driver& p_dr
 	//AddPass<ShadowRenderPass>("Shadows", ERenderPassOrder::Shadows);
 	//AddPass<ReflectionRenderPass>("ReflectionRenderPass", ERenderPassOrder::Reflections);
 	AddPass<SkyboxRenderPass>("SkyboxRenderPass",ERenderPassOrder::SkyBox);
-	AddPass<GbufferPass>("Gbuffer", ERenderPassOrder::Opaque-1);
+	//AddPass<GbufferPass>("Gbuffer", ERenderPassOrder::Opaque-1);
 	AddPass<OpaqueRenderPass>("Opaques", ERenderPassOrder::Opaque, p_stencilWrite);
 
 	AddPass<SectionCapRenderPass>("SectionCap", ERenderPassOrder::SectionCap);
@@ -664,12 +661,6 @@ Core::Rendering::SceneRenderer::SceneRenderer(::Rendering::Context::Driver& p_dr
 
 	AddPass<LineRenderPass>("Lines", ERenderPassOrder::LineAfterPathTrace, p_stencilWrite);
 	AddPass<TransparentRenderPass>("Transparents", ERenderPassOrder::Transparent, p_stencilWrite);
-	{
-		// Builds the max depth pyramid from the opaque depth and feeds the
-		// CPU side BVH occlusion culler used by the next frame.
-		auto& hzbPass = AddPass<HzbBuildPass>("HZB", ERenderPassOrder::HzbBuild);
-		hzbPass.SetCuller(&m_hzbCuller);
-	}
 	AddPass<PostProcessRenderPass>("Post-Process", ERenderPassOrder::PostProcessing);
 	//AddPass<UIRenderPass>("UI", ERenderPassOrder::UI);
 }
@@ -909,36 +900,7 @@ SceneRenderer::SceneFilteredDrawablesDescriptor Core::Rendering::SceneRenderer::
 		frustum = frustumOverride ? frustumOverride : camera.GetFrustum();
 	}
 
-	// Hierarchical Z-buffer occlusion culling. The depth grid is produced by the
-	// HZB pass from the previous frame; the pass also owns the bias parameter
-	// exposed in the pass settings. When the pass is disabled no culling happens
-	// and the previous frame's results are dropped.
-	auto& hzbPass = GetPass<::Core::Rendering::HzbBuildPass>("HZB");
-	m_hzbCuller.SetDepthBias(hzbPass.GetDepthBias());
-	m_hzbCuller.SetStaticDepthBias(hzbPass.GetStaticDepthBias());
-	bool isEnableHzb = hzbPass.IsEnabled();
 
-	auto& sceneDescriptor = GetDescriptor<SceneRenderer::SceneDescriptor>();
-	if (!isEnableHzb)
-	{
-		m_hzbCuller.ClearGrid();
-	}
-	else if (auto* bvhService = sceneDescriptor.scene.GetBvhService())
-	{
-		if (bvhService->m_sceneBvh != nullptr && bvhService->m_sceneBvh->m_root != nullptr)
-		{
-			ZoneScopedN("HZB Culling");
-
-			m_hzbCuller.Cull(
-				*bvhService,
-				camera.GetViewProjectionMatrix(),
-				m_frameDescriptor.renderWidth,
-				m_frameDescriptor.renderHeight
-			);
-		}
-	}
-
-	m_hzbSkippedDrawables = 0;
 
 	// Process each drawable
 	for (const auto& drawable : p_drawables.drawables)
@@ -979,17 +941,7 @@ SceneRenderer::SceneFilteredDrawablesDescriptor Core::Rendering::SceneRenderer::
 			}
 		}
 
-		// Occlusion culling: skip drawables whose source mesh is fully behind the
-		// previous frame's depth (hierarchical Z-buffer test on the BVH). The
-		// granularity is the mesh instance, which matches the drawable
-		// granularity produced by ParseScene (one drawable per mesh sub-range).
-		if (isEnableHzb) {
-			if (m_hzbCuller.IsOccluded(desc.sourceMesh, desc.actor.GetID()))
-			{
-				++m_hzbSkippedDrawables;
-				continue;
-			}
-		}
+
 
 		// Calculate distance to camera for sorting
 		const float distanceToCamera = Maths::FVector3::Distance(
