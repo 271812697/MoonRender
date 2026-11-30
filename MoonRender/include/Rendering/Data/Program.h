@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -6,8 +6,8 @@
 #include <vector>
 
 #include <Rendering/Backend/ResourceHandle.h>
+#include <Rendering/Settings/EShaderType.h>
 #include <Rendering/Data/ProgramDescriptorBindings.h>
-#include <Rendering/HAL/ShaderStage.h>
 #include <Rendering/Settings/ShaderLinkingResult.h>
 
 namespace Rendering::Backend
@@ -28,6 +28,15 @@ namespace Rendering::Data
 	class Program
 	{
 	public:
+		struct StageShader
+		{
+			Rendering::Settings::EShaderType type;
+			std::string shaderSource;
+			StageShader(Rendering::Settings::EShaderType t,const std::string&s):type(t),shaderSource(s) {
+
+			}
+			StageShader() = default;
+		};
 		/** Reserves the handle. The backend object (and the GL program) is made by Link(). */
 		Program();
 
@@ -42,8 +51,8 @@ namespace Rendering::Data
 		Program& operator=(Program&& p_other) noexcept;
 
 		/** Keeps the stage until the program is linked (Link carries the sources with its command). */
-		void Attach(const Rendering::HAL::ShaderStage& p_shader);
-		void Detach(const Rendering::HAL::ShaderStage& p_shader);
+		void Attach(const StageShader& p_shader);
+		void Detach(const StageShader& p_shader);
 		void DetachAll();
 
 		/** Builds the program: with a driver the sources travel with the create-program command and
@@ -77,7 +86,7 @@ namespace Rendering::Data
 		void ComputeDescriptorSlots(const Rendering::Data::DescriptorSetInfo& p_bindings);
 
 		Rendering::Backend::ResourceHandle<Rendering::Backend::HwProgram> m_handle;
-		std::vector<std::reference_wrapper<const Rendering::HAL::ShaderStage>> m_attachedShaders;
+		std::vector<StageShader> m_attachedShaders;
 		std::unordered_map<uint64_t, uint32_t> m_descriptorSlots;
 		bool m_descriptorSlotsInitialized = false;
 		bool m_descriptorBindingsDeclared = false;

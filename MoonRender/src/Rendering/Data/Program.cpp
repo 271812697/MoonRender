@@ -1,4 +1,4 @@
-#include <Rendering/Data/Program.h>
+﻿#include <Rendering/Data/Program.h>
 
 #include <algorithm>
 #include <memory>
@@ -74,20 +74,13 @@ namespace Rendering::Data
 		return *this;
 	}
 
-	void Program::Attach(const Rendering::HAL::ShaderStage& p_shader)
+	void Program::Attach(const StageShader& p_shader)
 	{
 		m_attachedShaders.emplace_back(p_shader);
 	}
 
-	void Program::Detach(const Rendering::HAL::ShaderStage& p_shader)
+	void Program::Detach(const StageShader& p_shader)
 	{
-		m_attachedShaders.erase(
-			std::remove_if(m_attachedShaders.begin(), m_attachedShaders.end(),
-				[&p_shader](const std::reference_wrapper<const Rendering::HAL::ShaderStage>& p_entry)
-				{
-					return &p_entry.get() == &p_shader;
-				}),
-			m_attachedShaders.end());
 	}
 
 	void Program::DetachAll()
@@ -103,11 +96,11 @@ namespace Rendering::Data
 		// context, which may be the executor's).
 		auto stages = std::make_shared<std::vector<ShaderSourceSpec>>();
 		stages->reserve(m_attachedShaders.size());
-		for (const std::reference_wrapper<const Rendering::HAL::ShaderStage>& stage : m_attachedShaders)
+		for (const  StageShader& stage : m_attachedShaders)
 		{
 			ShaderSourceSpec spec;
-			spec.type = stage.get().GetShaderType();
-			spec.source = std::make_shared<const std::string>(stage.get().GetSource());
+			spec.type = stage.type;
+			spec.source = std::make_shared<const std::string>(stage.shaderSource);
 			stages->push_back(std::move(spec));
 		}
 

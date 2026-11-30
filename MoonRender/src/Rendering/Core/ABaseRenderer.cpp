@@ -268,15 +268,6 @@ void Rendering::Core::ABaseRenderer::EndFrame()
 	{
 		m_frameDescriptor.outputMsaaBuffer.value().Unbind();
 	}
-
-	if (std::getenv("MOON_FRAME_TRACE") != nullptr)
-	{
-		// How many drawables the frame recorded: a solid that "disappears" between runs shows up
-		// here first (an empty or short list) before it shows up in a screenshot.
-		std::fprintf(stderr, "[frame] entityDraws=%u\n", s_entityDraws.exchange(0));
-		std::fflush(stderr);
-	}
-
 	m_isDrawing = false;
 	s_isDrawing.store(false);
 }
@@ -502,7 +493,6 @@ void Rendering::Core::ABaseRenderer::DrawEntity(
 )
 {
 	ZoneScoped;
-	++s_entityDraws;
 	p_pso.depthWriting = p_drawable.stateMask.depthWriting;
 	p_pso.colorWriting.mask = p_drawable.stateMask.colorWriting ? 0xFF : 0x00;
 	p_pso.blending = p_drawable.stateMask.blendable;

@@ -271,14 +271,6 @@ void Rendering::Core::CompositeRenderer::DrawEntity(
 )
 {
 	ZoneScoped;
-
-	// Ensure the drawable is valid.
-	// If not, skip the draw call and the attached features.
-	if (!IsDrawable(p_drawable))
-	{
-		return;
-	}
-
 	// A drawable drawn outside any pass - the present/ blit quad is one - has no pass to match
 	// features against, and that is legal: the features are per-pass hooks (an outline pass, a
 	// picking pass), not something every draw runs through. Saying so explicitly also keeps this
@@ -288,7 +280,6 @@ void Rendering::Core::CompositeRenderer::DrawEntity(
 		ABaseRenderer::DrawEntity(p_pso, p_drawable);
 		return;
 	}
-
 	const auto& currentPass = m_currentPass.value();
 	const auto& passTypeId = typeid(currentPass);
 	for (const auto& feature : m_features | std::views::values)
@@ -298,9 +289,7 @@ void Rendering::Core::CompositeRenderer::DrawEntity(
 			feature->OnBeforeDraw(p_pso, p_drawable);
 		}
 	}
-
 	ABaseRenderer::DrawEntity(p_pso, p_drawable);
-
 	for (const auto& feature : m_features | std::views::values)
 	{
 		if (feature->IsEnabledFor(passTypeId))

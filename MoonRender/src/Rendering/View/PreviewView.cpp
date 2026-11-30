@@ -1,4 +1,4 @@
-#include <Rendering/View/PreviewView.h>
+﻿#include <Rendering/View/PreviewView.h>
 
 #include <algorithm>
 #include <cfloat>
@@ -547,8 +547,8 @@ Editor::Panels::PreviewView::PreviewView(::Rendering::Context::Driver& p_driver)
 		sky.topColor = { 0.055f, 0.060f, 0.070f, 1.0f };
 		sky.clearColor = { 0.055f, 0.060f, 0.070f, 1.0f };
 	}
-	m_renderer->GetPass<::Core::Rendering::GbufferPass>("Gbuffer").SetEnabled(false);
-	m_renderer->GetPass<::Core::Rendering::HzbBuildPass>("HZB").SetEnabled(false);
+	//m_renderer->GetPass<::Core::Rendering::GbufferPass>("Gbuffer").SetEnabled(false);
+	//m_renderer->GetPass<::Core::Rendering::HzbBuildPass>("HZB").SetEnabled(false);
 
 	BuildPreviewMesh();
 	BuildScene();

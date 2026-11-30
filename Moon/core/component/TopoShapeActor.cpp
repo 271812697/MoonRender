@@ -18,21 +18,21 @@
 #include <Rendering/Data/Material.h>
 #include "core/log.h"
 
-	namespace
+namespace
+{
+	/** The CAD materials are assets under :Materials/; the manager owns them and loads one copy
+		* per file, so a shape looks them up instead of building its own. */
+	::Core::Resources::MaterialAsset* LoadCadMaterial(const std::string& p_key)
 	{
-		/** The CAD materials are assets under :Materials/; the manager owns them and loads one copy
-		 * per file, so a shape looks them up instead of building its own. */
-		::Core::Resources::MaterialAsset* LoadCadMaterial(const std::string& p_key)
+		auto* material = Core::Global::ServiceLocator::Get<Core::ResourceManagement::MaterialManager>()
+			.GetResource(p_key, true);
+		if (material == nullptr)
 		{
-			auto* material = Core::Global::ServiceLocator::Get<Core::ResourceManagement::MaterialManager>()
-				.GetResource(p_key, true);
-			if (material == nullptr)
-			{
-				CORE_WARN("[Material] the CAD material asset {} is missing", p_key);
-			}
-			return material;
+			CORE_WARN("[Material] the CAD material asset {} is missing", p_key);
 		}
+		return material;
 	}
+}
 
 namespace MOON {
 

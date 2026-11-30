@@ -1,4 +1,4 @@
-#include <algorithm>
+﻿#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <format>
@@ -15,7 +15,6 @@
 #include <Rendering/Context/Driver.h>
 #include <Rendering/HAL/Common/HALDriverAccess.h>
 #include <Rendering/Data/Program.h>
-#include <Rendering/HAL/ShaderStage.h>
 #include <Rendering/Data/MaterialBuilder.h>
 #include <Rendering/Data/EngineDescriptorSets.h>
 #include <Rendering/Data/MaterialDefinition.h>
@@ -102,11 +101,6 @@ namespace
 		const Rendering::Settings::EShaderType type;
 	};
 
-	struct ProcessedShaderStage
-	{
-		const Rendering::HAL::ShaderStage stage;
-		std::optional<Rendering::Settings::ShaderCompilationResult> compilationResult;
-	};
 
 	std::string Trim(const std::string_view p_str)
 	{
@@ -186,7 +180,7 @@ namespace
 	)
 	{
 		// Process and compile all shader stages
-		std::vector<ProcessedShaderStage> processedStages;
+		std::vector<Rendering::Data::Program::StageShader> processedStages;
 		processedStages.reserve(p_stages.size());
 
 		bool compilationFailed = false;
@@ -199,13 +193,13 @@ namespace
 				std::string define = "";
 				// Find insertion point after version directive if it exists
 				const size_t versionPos = stageInput.source.find(Grammar::kVersionToken);
-	
+
 				// Find end of version line
 				const size_t endOfLine = stageInput.source.find('\n', versionPos);
 				if (endOfLine != std::string::npos)
 				{
 					// Version directive is on the last line (unusual case)
-					i = endOfLine+1;
+					i = endOfLine + 1;
 				}
 				// Step over the directives that carry no code before the guard this scan is
 				// after: the loader puts a #line anchor right behind #version, and the whole
@@ -230,7 +224,7 @@ namespace
 					i = (eol == std::string::npos) ? static_cast<int>(stageInput.source.size())
 						: static_cast<int>(eol) + 1;
 				}
-				while (i<stageInput.source.size())
+				while (i < stageInput.source.size())
 				{
 					char ch = stageInput.source[i];
 					if (ch == ' ' || ch == '\n' || ch == '\r') {
@@ -242,14 +236,14 @@ namespace
 							if (i + 2 < stageInput.source.size()) {
 								if (stageInput.source[i + 1] == 'i' && stageInput.source[i + 2] == 'f') {
 									startWithIf = true;
-									int offset=stageInput.source.find("defined");
-									int a=stageInput.source.find('(',offset );
-									int b= stageInput.source.find( ')',offset);
-									while (stageInput.source[a]==' ' || stageInput.source[a] == '(')
+									int offset = stageInput.source.find("defined");
+									int a = stageInput.source.find('(', offset);
+									int b = stageInput.source.find(')', offset);
+									while (stageInput.source[a] == ' ' || stageInput.source[a] == '(')
 									{
 										a++;
 									}
-									while (a<b)
+									while (a < b)
 									{
 										if (stageInput.source[a] != ' ') {
 											define += stageInput.source[a];
@@ -276,51 +270,21 @@ namespace
 						}
 					}
 				}
-				
-				if (startWithIf&& !p_features.contains(define)) {
+
+				if (startWithIf && !p_features.contains(define)) {
 					continue;
-			    }
+				}
 			}
-			const auto& processedStage = processedStages.emplace_back(stageInput.type);
+
+			auto& processedStage = processedStages.emplace_back();
 
 			std::unordered_set<std::string_view> defines(p_features.begin(), p_features.end());
 			defines.insert(p_pass);
-			const auto source =  AddDefinesToShaderCode(stageInput.source, defines);
-			processedStage.stage.Upload(source);
+			const auto source = AddDefinesToShaderCode(stageInput.source, defines);
+			processedStage = Rendering::Data::Program::StageShader{ stageInput.type ,source};
+		};
 
-			if (const auto result = processedStage.stage.Compile(); !result.success)
-			{
-				if (!p_disableLogging && __LOGGING_SETTINGS.compilationErrors)
-				{
-					std::cout << (std::format(
-						"[Shader Compile] {}<{}>{}: {}",
-						std::format("{}/{}",
-							p_shaderInputInfo.name,
-							Rendering::Utils::GetShaderTypeName(stageInput.type)
-						),
-						p_pass,
-						FeatureSetToString(p_features),
-						result.message
-					))<<std::endl;;
-				}
-
-				compilationFailed = true;
-			}
-			else if (!p_disableLogging && __LOGGING_SETTINGS.compilationSuccess)
-			{
-				std::cout <<
-					std::format(
-						"[Shader Compile] {}<{}>{}: Compilation successful.",
-						std::format("{}/{}",
-							p_shaderInputInfo.name,
-							Rendering::Utils::GetShaderTypeName(stageInput.type)
-						),
-						p_pass,
-						FeatureSetToString(p_features)
-					) << std::endl;
 		
-			}
-		}
 
 		if (compilationFailed)
 		{
@@ -333,7 +297,7 @@ namespace
 		// Attach all stages
 		for (const auto& processedStage : processedStages)
 		{
-			program->Attach(processedStage.stage);
+			program->Attach(processedStage);
 		}
 
 		// Link and detach regardless of result
@@ -342,7 +306,7 @@ namespace
 		// Detach all stages
 		for (const auto& processedStage : processedStages)
 		{
-			program->Detach(processedStage.stage);
+			program->Detach(processedStage);
 		}
 
 		if (linkResult.success)
@@ -946,7 +910,7 @@ void main()
 		// Keyed packages have many feature sets whose composed stage text is identical (the
 		// unused variant bits are pruned by MoonMatc). Compile each distinct stage once and
 		// link each distinct stage combination once, instead of once per feature set.
-		std::unordered_map<std::string, std::shared_ptr<Rendering::HAL::ShaderStage>> stageCache;
+		std::unordered_map<std::string, std::shared_ptr<Rendering::Data::Program::StageShader>> stageCache;
 		std::unordered_map<std::string, std::shared_ptr<Rendering::Data::Program>> programCache;
 
 		const auto report = [p_error](const std::string& p_text) {
@@ -960,7 +924,7 @@ void main()
 
 		for (const Rendering::Data::MaterialParser::Variant& variant : p_definition.Variants())
 		{
-			std::vector<std::shared_ptr<Rendering::HAL::ShaderStage>> stages;
+			std::vector<std::shared_ptr<Rendering::Data::Program::StageShader>> stages;
 			std::string programKey;
 			bool ok = true;
 
@@ -997,15 +961,7 @@ void main()
 				auto& cachedStage = stageCache[stageKey];
 				if (cachedStage == nullptr)
 				{
-					auto stage = std::make_shared<Rendering::HAL::ShaderStage>(spec.type);
-					stage->Upload(std::move(source));
-					if (const auto result = stage->Compile(); !result.success)
-					{
-						report(std::format("[Shader Compile] {}<{}> (pass '{}'): {}",
-							p_parser.Name(), spec.name, variant.pass, result.message));
-						ok = false;
-						break;
-					}
+					auto stage = std::make_shared<Rendering::Data::Program::StageShader>(spec.type,source);
 					cachedStage = std::move(stage);
 				}
 
@@ -1263,7 +1219,7 @@ namespace Rendering::Resources::Loaders
 			{ Stage::Geometry, Rendering::Settings::EShaderType::GEOMETRY, "geometry", true },
 		};
 
-		std::vector<std::shared_ptr<Rendering::HAL::ShaderStage>> stages;
+		std::vector<std::shared_ptr<Rendering::Data::Program::StageShader>> stages;
 		for (const StageSpec& spec : kStages)
 		{
 			std::string source = p_parser.Source(p_variant, spec.stage);
@@ -1277,32 +1233,7 @@ namespace Rendering::Resources::Loaders
 				}
 				return nullptr;
 			}
-
-			if (std::getenv("MOON_UNIFORMS") != nullptr)
-			{
-				// Which variant is being compiled, and a hash of its source: two modes that create a
-				// different set of programs are shading with different code (docs §8.66).
-				uint64_t sourceHash = 1469598103934665603ull;
-				for (const char c : source) { sourceHash = (sourceHash ^ static_cast<uint8_t>(c)) * 1099511628211ull; }
-				std::fprintf(stderr, "[variant] material=%s pass=%s stage=%s len=%zu hash=%016llx features=",
-					p_parser.Name().c_str(), p_variant.pass.c_str(), spec.name, source.size(),
-					static_cast<unsigned long long>(sourceHash));
-				for (const std::string& feature : p_variant.features) { std::fprintf(stderr, "%s;", feature.c_str()); }
-				std::fprintf(stderr, "\n");
-				std::fflush(stderr);
-			}
-
-			auto stage = std::make_shared<Rendering::HAL::ShaderStage>(spec.type);
-			stage->Upload(std::move(source));
-			if (const auto result = stage->Compile(); !result.success)
-			{
-				if (p_error != nullptr)
-				{
-					*p_error = std::format("{}<{}> (pass '{}'): {}",
-						p_parser.Name(), spec.name, p_variant.pass, result.message);
-				}
-				return nullptr;
-			}
+			auto stage = std::make_shared<Rendering::Data::Program::StageShader>(spec.type,source);
 			stages.push_back(std::move(stage));
 		}
 

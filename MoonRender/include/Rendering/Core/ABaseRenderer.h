@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include <Rendering/Data/PipelineState.h>
 #include <atomic>
 #include "Rendering/Core/IRenderer.h"
@@ -182,7 +182,5 @@ namespace Rendering::Core
 		Rendering::Data::DescriptorSet* m_perRenderableSet = nullptr;
 	private:
 		static std::atomic_bool s_isDrawing;
-		/** Drawables recorded since the last frame end (a diagnostic for the debug overlay). */
-		static inline std::atomic<uint32_t> s_entityDraws{ 0 };
 	};
 }
