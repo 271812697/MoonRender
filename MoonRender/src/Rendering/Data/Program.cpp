@@ -46,9 +46,7 @@ namespace Rendering::Data
 		, m_attachedShaders(std::move(p_other.m_attachedShaders))
 		, m_descriptorSlots(std::move(p_other.m_descriptorSlots))
 		, m_descriptorSlotsInitialized(p_other.m_descriptorSlotsInitialized)
-		, m_descriptorBindingsDeclared(p_other.m_descriptorBindingsDeclared)
 		, m_descriptorBindings(p_other.m_descriptorBindings)
-		, m_descriptorBindingsConfigured(p_other.m_descriptorBindingsConfigured)
 	{
 		p_other.m_handle.clear();
 		p_other.m_attachedShaders.clear();
@@ -59,15 +57,11 @@ namespace Rendering::Data
 		if (this != &p_other)
 		{
 			Rendering::Backend::Records::DestroyProgram(m_handle);
-
 			m_handle = p_other.m_handle;
 			m_attachedShaders = std::move(p_other.m_attachedShaders);
 			m_descriptorSlots = std::move(p_other.m_descriptorSlots);
 			m_descriptorSlotsInitialized = p_other.m_descriptorSlotsInitialized;
-			m_descriptorBindingsDeclared = p_other.m_descriptorBindingsDeclared;
 			m_descriptorBindings = p_other.m_descriptorBindings;
-			m_descriptorBindingsConfigured = p_other.m_descriptorBindingsConfigured;
-
 			p_other.m_handle.clear();
 			p_other.m_attachedShaders.clear();
 		}
@@ -107,18 +101,14 @@ namespace Rendering::Data
 		// Filament's createProgram: the sources travel with the command, the handle comes back. The
 		// build - compile, link, reflect, declare the slots - runs where the context is, so the
 		// front end treats a recorded link as successful (the executor complains if it is not).
-		std::shared_ptr<const Rendering::Data::DescriptorSetInfo> bindings;
-		if (m_descriptorBindingsConfigured)
-		{
-			bindings = std::make_shared<const Rendering::Data::DescriptorSetInfo>(m_descriptorBindings);
-		}
+		std::shared_ptr<const Rendering::Data::DescriptorSetInfo> bindings
+			= std::make_shared<const Rendering::Data::DescriptorSetInfo>(m_descriptorBindings);
 
 		// A new link means a new program: the binding map is rebuilt on first bind, and the create
 		// command declares the slots right after the link.
 		m_handle = Rendering::Context::Driver::Get().CreateProgramObject(std::move(stages), std::move(bindings));
 		m_descriptorSlots.clear();
 		m_descriptorSlotsInitialized = false;
-		m_descriptorBindingsDeclared = true;
 		return { .success = true };
 
 	}
@@ -127,21 +117,10 @@ namespace Rendering::Data
 	{
 		// Filament's token idea: the program resolves its descriptor slots on first use, inside the
 		// program. Materials only select and bind it.
-		if (!m_descriptorSlotsInitialized && m_descriptorBindingsConfigured)
+		if (!m_descriptorSlotsInitialized )
 		{
 			ComputeDescriptorSlots(m_descriptorBindings);
 		}
-
-		// glUseProgram and the slot declaration belong to the executor. The declaration is lazy,
-		// like the immediate path's: a material's layout can be configured after the link.
-		if (!m_descriptorBindingsDeclared && m_descriptorBindingsConfigured)
-		{
-			Rendering::Context::Driver::Get().DeclareProgramBindingsObject(
-				m_handle,
-				std::make_shared<const Rendering::Data::DescriptorSetInfo>(m_descriptorBindings));
-			m_descriptorBindingsDeclared = true;
-		}
-
 		// By handle, not by name: the GL name is only known after the create command has run, so
 		// asking for it here gave 0 and recorded "bind nothing" (docs/RenderThreadPlan.md §8.64).
 		Rendering::Context::Driver::Get().BindProgramObject(m_handle);
@@ -161,10 +140,10 @@ namespace Rendering::Data
 	void Program::SetDescriptorBindings(const Rendering::Data::DescriptorSetInfo& p_bindings)
 	{
 		m_descriptorBindings = p_bindings;
-		m_descriptorBindingsConfigured = true;
+		//m_descriptorBindingsConfigured = true;
 		m_descriptorSlots.clear();
 		m_descriptorSlotsInitialized = false;
-		m_descriptorBindingsDeclared = false;
+		//m_descriptorBindingsDeclared = false;
 	}
 
 	void Program::ComputeDescriptorSlots(const Rendering::Data::DescriptorSetInfo& p_bindings)

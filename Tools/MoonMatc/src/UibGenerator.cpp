@@ -1,6 +1,6 @@
-// The uniform side of the PerMaterial layout: see UibGenerator.h. Split out of Matc.cpp /
-// ShaderGenerator.cpp - the type mapping, the std140 walk, the engine globals and the block
-// declaration live here.
+// The uniform side of the descriptor sets: see UibGenerator.h. The engine's blocks, the std140
+// walk of a material's parameters and the engine globals live here; the GLSL text they turn into
+// belongs to CodeGenerator.
 
 #include "UibGenerator.h"
 
@@ -15,82 +15,156 @@
 
 namespace Moon::Matc
 {
-	TypeLayout ParameterTypeLayout(ParameterType p_type)
+	using Block = Rendering::Data::BufferInterfaceBlock;
+	using BlockType = Rendering::Data::BufferInterfaceBlock::Type;
+
+	BlockType ParameterBlockType(ParameterType p_type)
 	{
 		switch (p_type)
 		{
-		case ParameterType::Bool: return { 4, 4 };
-		case ParameterType::Bool2: return { 8, 8 };
-		case ParameterType::Bool3: return { 12, 16 };
-		case ParameterType::Bool4: return { 16, 16 };
-		case ParameterType::Int: return { 4, 4 };
-		case ParameterType::Int2: return { 8, 8 };
-		case ParameterType::Int3: return { 12, 16 };
-		case ParameterType::Int4: return { 16, 16 };
-		case ParameterType::UInt: return { 4, 4 };
-		case ParameterType::UInt2: return { 8, 8 };
-		case ParameterType::UInt3: return { 12, 16 };
-		case ParameterType::UInt4: return { 16, 16 };
-		case ParameterType::Float: return { 4, 4 };
-		case ParameterType::Float2: return { 8, 8 };
-		case ParameterType::Float3: return { 12, 16 };
-		case ParameterType::Float4: return { 16, 16 };
-		case ParameterType::Mat2: return { 32, 8 };
-		case ParameterType::Mat3: return { 48, 16 };
-		case ParameterType::Mat4: return { 64, 16 };
-		default: return { 4, 4 };
+		case ParameterType::Bool: return BlockType::BOOL;
+		case ParameterType::Bool2: return BlockType::BOOL2;
+		case ParameterType::Bool3: return BlockType::BOOL3;
+		case ParameterType::Bool4: return BlockType::BOOL4;
+		case ParameterType::Int: return BlockType::INT;
+		case ParameterType::Int2: return BlockType::INT2;
+		case ParameterType::Int3: return BlockType::INT3;
+		case ParameterType::Int4: return BlockType::INT4;
+		case ParameterType::UInt: return BlockType::UINT;
+		case ParameterType::UInt2: return BlockType::UINT2;
+		case ParameterType::UInt3: return BlockType::UINT3;
+		case ParameterType::UInt4: return BlockType::UINT4;
+		case ParameterType::Float: return BlockType::FLOAT;
+		case ParameterType::Float2: return BlockType::FLOAT2;
+		case ParameterType::Float3: return BlockType::FLOAT3;
+		case ParameterType::Float4: return BlockType::FLOAT4;
+		case ParameterType::Mat2: return BlockType::MAT2;
+		case ParameterType::Mat3: return BlockType::MAT3;
+		case ParameterType::Mat4: return BlockType::MAT4;
+		default: return BlockType::FLOAT;
 		}
 	}
 
-	uint32_t RoundUp(uint32_t p_value, uint32_t p_alignment)
+	// ---- the engine's blocks ---------------------------------------------------------------
+
+	/** The per-view block (filament's set 0): what the camera and the frame decide, uploaded once
+	 * per view by EngineBufferRenderFeature. Field for field the C++ mirror in
+	 * MoonRender/include/Core/Rendering/EngineUBO.h, whose static_asserts pin the same offsets. */
+	const Block& UibGenerator::EngineUbo()
 	{
-		return (p_value + p_alignment - 1) / p_alignment * p_alignment;
+		static const Block block = Block::Builder()
+			.Name("EngineUBO")
+			.Field("ubo_View", BlockType::MAT4)
+			.Field("ubo_Projection", BlockType::MAT4)
+			.Field("ubo_ViewPos", BlockType::FLOAT3)
+			.Field("ubo_CameraType", BlockType::INT)
+			.Field("ubo_Time", BlockType::FLOAT)
+			.Field("ubo_ScreenWidth", BlockType::INT)
+			.Field("ubo_ScreenHeight", BlockType::INT)
+			.Field("ubo_enableClip", BlockType::INT)
+			.Field("ubo_plane", BlockType::FLOAT4)
+			.Field("ubo_MirroPlaneMatrix", BlockType::MAT4)
+			.Build();
+		return block;
 	}
+
+	/** The per-view reflection probe data IBL.glsl reads: parallax correction and the IBL
+	 * brightness. The only engine block with an instance name, because its fields (`position`,
+	 * `brightness`) are too generic to be globals. */
+	const Block& UibGenerator::ReflectionUbo()
+	{
+		static const Block block = Block::Builder()
+			.Name("ReflectionUBO")
+			.InstanceName("ubo_ReflectionProbeData")
+			.Field("position", BlockType::FLOAT4)
+			.Field("rotation", BlockType::MAT4)
+			.Field("boxCenter", BlockType::FLOAT4)
+			.Field("boxHalfExtents", BlockType::FLOAT4)
+			.Field("brightness", BlockType::FLOAT)
+			.Field("boxProjection", BlockType::BOOL)
+			.Field("local", BlockType::BOOL)
+			.Build();
+		return block;
+	}
+
+	/** The per-renderable block (filament's set 1): the matrices that change from one drawable to
+	 * the next, uploaded before each draw. */
+	const Block& UibGenerator::ObjectUbo()
+	{
+		static const Block block = Block::Builder()
+			.Name("ObjectUBO")
+			.Field("ubo_Model", BlockType::MAT4)
+			.Field("ubo_UserMatrix", BlockType::MAT4)
+			.Build();
+		return block;
+	}
+
+	const Block* UibGenerator::Find(std::string_view p_name)
+	{
+		if (p_name == "EngineUBO") { return &EngineUbo(); }
+		if (p_name == "ReflectionUBO") { return &ReflectionUbo(); }
+		if (p_name == "ObjectUBO") { return &ObjectUbo(); }
+		return nullptr;
+	}
+
+	Block UibGenerator::MaterialUbo(const std::vector<Parameter>& p_parameters)
+	{
+		Block::Builder builder;
+		builder.Name("MaterialParams");
+
+		for (const Parameter& parameter : p_parameters)
+		{
+			if (IsSamplerType(parameter.type))
+			{
+				continue;
+			}
+			builder.Field(parameter.name, ParameterBlockType(parameter.type), parameter.count);
+		}
+		return builder.Build();
+	}
+
+	// ---- the material's parameters ---------------------------------------------------------
 
 	/** Assigns the std140 offsets of the parameter block and the texture units of the samplers.
 	 *
 	 * The block holds every non-sampler parameter in declaration order (engine-owned `ui:false`
-	 * ones included: they are still uniforms). The generated GLSL declares the same block with
-	 * `binding = 2`, so the driver's std140 layout has to agree with this computation; the
-	 * runtime validates the offsets once when it links a program (see ShaderLoader). */
-	void LayoutParameters(MaterialFile& p_material)
+	 * ones included: they are still uniforms). The offsets come from the block description the
+	 * generated GLSL is emitted from (UibGenerator::MaterialUbo), so what the shader declares and
+	 * what a material instance writes cannot disagree; the runtime additionally validates the
+	 * driver's block against the package once, when it links a program (see ShaderLoader). */
+	void LayoutParameters(MaterialBuilder& p_material)
 	{
-		uint32_t offset = 0;
 		// Per-view IBL samplers keep their fixed units; per-material samplers follow them.
 		uint32_t samplerBinding =
 			Rendering::Data::EngineDescriptorSets::kFirstMaterialTextureSlot;
 
 		for (Parameter& parameter : p_material.parameters)
 		{
-			if (IsSamplerType(parameter.type))
+			if (!IsSamplerType(parameter.type))
 			{
-				parameter.binding = Rendering::Data::EngineDescriptorSets::IsGlobalSampler(parameter.name)
-					? Rendering::Data::EngineDescriptorSets::GlobalSamplerUnit(parameter.name)
-					: samplerBinding++;
 				continue;
 			}
-
-			const TypeLayout layout = ParameterTypeLayout(parameter.type);
-			const uint32_t count = parameter.count > 0 ? parameter.count : 1u;
-
-			if (count > 1)
-			{
-				// std140 arrays round the element size (and therefore the stride) up to 16.
-				offset = RoundUp(offset, 16);
-				parameter.offset = offset;
-				parameter.stride = RoundUp(layout.size, 16);
-				offset += parameter.stride * count;
-			}
-			else
-			{
-				offset = RoundUp(offset, layout.alignment);
-				parameter.offset = offset;
-				parameter.stride = layout.size;
-				offset += layout.size;
-			}
+			parameter.binding = Rendering::Data::EngineDescriptorSets::IsGlobalSampler(parameter.name)
+				? Rendering::Data::EngineDescriptorSets::GlobalSamplerUnit(parameter.name)
+				: samplerBinding++;
 		}
 
-		p_material.parameterBlockSize = RoundUp(offset, 16);
+		const Block block = UibGenerator::MaterialUbo(p_material.parameters);
+		const std::vector<Block::FieldInfo>& fields = block.GetFields();
+
+		size_t field = 0;
+		for (Parameter& parameter : p_material.parameters)
+		{
+			if (IsSamplerType(parameter.type))
+			{
+				continue;
+			}
+			parameter.offset = fields[field].offset;
+			parameter.stride = fields[field].stride;
+			++field;
+		}
+
+		p_material.parameterBlockSize = block.GetSize();
 	}
 
 	/** The resources the lit surface prelude reads, added to the material's parameter table.
@@ -104,7 +178,7 @@ namespace Moon::Matc
 	 * Names are the ones the renderer already sets: the sky pass's IBL cubes, the DFG LUT, the
 	 * shadow pass's map and matrix. A material that declares one of them itself keeps its own
 	 * declaration - the injection only fills the gap. */
-	void InjectEngineGlobals(MaterialFile& p_material)
+	void InjectEngineGlobals(MaterialBuilder& p_material)
 	{
 		if (p_material.shadingModel == "unlit" || p_material.domain != "surface")
 		{
@@ -139,59 +213,6 @@ namespace Moon::Matc
 			parameter.ui = false;
 			p_material.parameters.push_back(std::move(parameter));
 		}
-	}
-
-	/** The material's parameters, as the descriptors the entry point reads.
-	 *
-	 * The non-sampler parameters are one std140 uniform block - the engine's per-material
-	 * descriptor: a single UBO at binding point 2, which a material instance fills by offset.
-	 * Samplers cannot be block members, so they stay separate uniforms with a fixed texture unit
-	 * each (`layout(binding = N)`), the same idea applied to the sampler descriptors. Declared
-	 * for both stages - a parameter only one of them reads is dropped by the compiler.
-	 *
-	 * The declared initialisers move to the runtime: a block member cannot have one, and the
-	 * material's property defaults (parsed from the same declarations, see MAT_PROP) are what
-	 * fills the buffer. */
-	std::string ParametersPrelude(const std::vector<Parameter>& p_parameters, uint32_t p_blockSize)
-	{
-		std::ostringstream out;
-
-		if (p_blockSize > 0)
-		{
-			out << "layout(std140, binding = 3) uniform MaterialParams\n{\n";
-			for (const Parameter& parameter : p_parameters)
-			{
-				if (IsSamplerType(parameter.type))
-				{
-					continue;
-				}
-				out << "    " << ParameterTypeGlsl(parameter.type) << " " << parameter.name;
-				if (parameter.count > 0)
-				{
-					out << "[" << parameter.count << "]";
-				}
-				out << ";\n";
-			}
-			out << "};\n";
-		}
-
-		for (const Parameter& parameter : p_parameters)
-		{
-			if (!IsSamplerType(parameter.type))
-			{
-				continue;
-			}
-			if (Rendering::Data::EngineDescriptorSets::IsGlobalSampler(parameter.name))
-			{
-				// Declared by the per-view prelude, not by the material set.
-				continue;
-			}
-			out << "layout(binding = " << parameter.binding << ") uniform "
-				<< ParameterTypeGlsl(parameter.type) << " " << parameter.name << ";\n";
-		}
-
-		out << "\n";
-		return out.str();
 	}
 
 	UboBlockInfo BuildUniformBlock(const MaterialBuilder& p_material)

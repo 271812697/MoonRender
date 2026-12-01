@@ -14,33 +14,30 @@
  */
 namespace Rendering::Data::EngineDescriptorSets
 {
+	/** One binding of a fixed set. A uniform block is declared by UibGenerator (MoonMatc
+	 * generates its GLSL from the description); a texture only needs its sampler type. */
 	struct Binding
 	{
 		const char* name;
 		DescriptorSetLayout::Kind kind;
 		uint32_t binding;
 		uint32_t slot;
-		/** GLSL file that declares this block (UBOs only). */
-		const char* include = nullptr;
 		/** GLSL sampler type (textures only). */
 		const char* glslType = nullptr;
 	};
 
 	inline constexpr std::array<Binding, 5> kPerViewBindings = {
-		Binding{ "EngineUBO", DescriptorSetLayout::Kind::UniformBuffer, 0, 0,
-			"Common/Buffers/EngineUBO.glsl" },
-		Binding{ "ReflectionUBO", DescriptorSetLayout::Kind::UniformBuffer, 1, 1,
-			"Common/Buffers/ReflectionUBO.glsl" },
+		Binding{ "EngineUBO", DescriptorSetLayout::Kind::UniformBuffer, 0, 0 },
+		Binding{ "ReflectionUBO", DescriptorSetLayout::Kind::UniformBuffer, 1, 1 },
 		// View-owned IBL textures. They are not material parameters: every lit material reads
 		// the same LUT and environment cubes for the current view.
-		Binding{ "_BRDFLut", DescriptorSetLayout::Kind::Texture, 2, 0, nullptr, "sampler2D" },
-		Binding{ "_IrradianceCube", DescriptorSetLayout::Kind::Texture, 3, 1, nullptr, "samplerCube" },
-		Binding{ "_PrefilterCube", DescriptorSetLayout::Kind::Texture, 4, 2, nullptr, "samplerCube" },
+		Binding{ "_BRDFLut", DescriptorSetLayout::Kind::Texture, 2, 0, "sampler2D" },
+		Binding{ "_IrradianceCube", DescriptorSetLayout::Kind::Texture, 3, 1, "samplerCube" },
+		Binding{ "_PrefilterCube", DescriptorSetLayout::Kind::Texture, 4, 2, "samplerCube" },
 	};
 
 	inline constexpr std::array<Binding, 1> kPerRenderableBindings = {
-		Binding{ "ObjectUBO", DescriptorSetLayout::Kind::UniformBuffer, 3, 2,
-			"Common/Buffers/ObjectUBO.glsl" },
+		Binding{ "ObjectUBO", DescriptorSetLayout::Kind::UniformBuffer, 3, 2 },
 	};
 
 	inline constexpr uint32_t kBrdfLutBinding = 2;

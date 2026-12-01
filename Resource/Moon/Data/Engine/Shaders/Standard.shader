@@ -1,4 +1,4 @@
-// Standard: the shaded surface material - PBR from Lighting/PBR.glsl, with the two metalness
+﻿// Standard: the shaded surface material - PBR from Lighting/PBR.glsl, with the two metalness
 // workflows, parallax and normal mapping, distance fade and the edge expansion on top.
 //
 // Written in the material form MoonMatc consumes (see docs/ShaderPipeline.md). All three stages
@@ -36,7 +36,7 @@ material {
     // No variantFilter: the default scene always carries a directional light, so the lighting
     // cases are compiled unconditionally instead of being keyed on "does this scene have a light".
 
-    passes : [ SHADOW_PASS, REFLECTION_PASS ],
+    passes : [ REFLECTION_PASS ],
 
     // One entry per uniform the fragment stage used to declare by hand, same names (the C++
     // side calls SetProperty with them) and the initializer kept as `default`. A uniform the
@@ -119,9 +119,6 @@ material {
         { type : sampler2D, name : u_HeightMap, label : "Height Map", group : "Maps" },
 
         // --- advanced -----------------------------------------------------------------------
-        // SHADOW_PASS only: that variant drops the parallax path (see the #undef below).
-        { type : float, name : u_ShadowClippingThreshold, default : 0.5,
-          label : "Shadow Clipping", group : "Advanced", min : 0.0, max : 1.0, step : 0.001 },
 
         // The renderer owns these: it sets them per frame and they are not material design.
         // The edge expansion reads it in the geometry stage: the width, in pixels, of the
@@ -129,11 +126,6 @@ material {
         { type : float, name : lineWidth, default : 1.0,
           label : "Edge Width", group : "Edges", min : 0.0, max : 4.0, step : 0.1 },
 
-        { type : sampler2D,   name : _ShadowMap, ui : false },
-        { type : mat4,        name : _LightSpaceMatrix, ui : false },
-        { type : samplerCube, name : _IrradianceCube, ui : false },
-        { type : samplerCube, name : _PrefilterCube, ui : false },
-        { type : sampler2D,   name : _BRDFLut, ui : false },
         { type : sampler2D,   name : occlusionTex, ui : false }
     ]
 }
@@ -354,9 +346,6 @@ fragment {
 
     out vec4 FRAGMENT_COLOR;
 
-#if defined(SHADOW_PASS)
-    #undef PARALLAX_MAPPING // Disable parallax mapping in shadow pass
-#endif
 
     void main()
     {
@@ -392,12 +381,6 @@ fragment {
         vec4 albedo = albedoTexel * u_Albedo;
         albedo.a *= texture(u_MaskMap, texCoords).r;
 
-    #if defined(SHADOW_PASS)
-        if (albedo.a < u_ShadowClippingThreshold)
-        {
-            discard;
-        }
-    #else
 
         if (albedo.a < u_AlphaClippingThreshold)
         {
@@ -470,8 +453,6 @@ fragment {
             normal,
             VD,
             fs_in.FragPos,
-            _ShadowMap,
-            _LightSpaceMatrix,
             _IrradianceCube,
             _PrefilterCube,
             _BRDFLut,
@@ -500,6 +481,5 @@ fragment {
         pbr += emissive;
 
         FRAGMENT_COLOR = vec4(pbr, albedo.a);
-    #endif
     }
 }

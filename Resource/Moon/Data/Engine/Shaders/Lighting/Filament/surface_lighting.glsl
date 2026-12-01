@@ -11,11 +11,6 @@
 #include ":Shaders/Lighting/Filament/surface_shading_model_standard.glsl"
 #include ":Shaders/Lighting/Filament/surface_light_indirect.glsl"
 
-// Set by ShadowRenderFeature only for materials that receive shadows. A material that is not
-// a receiver must not look the shadow map up at all: the sampler would read whatever texture
-// unit happens to hold.
-uniform bool u_ReceiveShadows = false;
-
 // Filament surface_light_punctual.fs. Kept here, not in Light.glsl, so the engine's Standard
 // material keeps its own attenuation curve; FilamentPBR is the material compared against
 // Filament.
@@ -79,12 +74,6 @@ LightContribution CalculateFilamentSpotLightContribution(SpotLight light, vec3 f
     return LightContribution(light.color * light.intensity * attenuation, normalize(posToLight));
 }
 
-DirectionalLight GateShadowOnReceiver(DirectionalLight light)
-{
-    light.hasShadow = light.hasShadow && u_ReceiveShadows;
-    return light;
-}
-
 vec3 evaluateFilamentSurface(
     FilamentMaterialInputs material,
     PixelParams pixel,
@@ -93,8 +82,6 @@ vec3 evaluateFilamentSurface(
     vec3 v,
     samplerCube irradianceCube,
     samplerCube prefilterCube,
-    sampler2D shadowMap,
-    mat4 lightSpaceMatrix,
     sampler2D dfgLut)
 {
     vec3 color = vec3(0.0);
@@ -117,14 +104,8 @@ vec3 evaluateFilamentSurface(
             case 1: // Directional
             {
                 const DirectionalLight directionalLight = ExtractDirectionalLight(light);
-#if defined(VARIANT_HAS_SHADOWING)
-                const LightContribution contribution = CalculateDirectionalLightContribution(
-                    GateShadowOnReceiver(directionalLight), fragPos, n, shadowMap, lightSpaceMatrix);
-                color += surfaceShading(pixel, n, v, contribution.L, contribution.radiance);
-#else
                 color += surfaceShading(pixel, n, v, -directionalLight.direction,
                     directionalLight.color * directionalLight.intensity);
-#endif
                 break;
             }
 

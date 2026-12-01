@@ -1,49 +1,9 @@
 #include <format>
 #include <Rendering/Entities/Light.h>
-#include <Rendering/Data/Renderbuffer.h>
 #include <assert.h>
 
 namespace
 {
-	void SetupFramebufferForShadowMapping(
-		Rendering::Data::Framebuffer& p_framebuffer,
-		uint32_t p_resolution
-	)
-	{
-		using namespace Rendering::HAL;
-		using namespace Rendering::Settings;
-
-		const auto renderTexture = std::make_shared<::Rendering::Data::Texture>(
-			ETextureType::TEXTURE_2D,
-			std::format(
-				"{}/Depth",
-				p_framebuffer.GetDebugName()
-			)
-		);
-
-		TextureDesc renderTextureDesc{
-			.width = p_resolution,
-			.height = p_resolution,
-			.minFilter = ETextureFilteringMode::LINEAR,
-			.magFilter = ETextureFilteringMode::LINEAR,
-			.horizontalWrap = ETextureWrapMode::CLAMP_TO_BORDER,
-			.verticalWrap = ETextureWrapMode::CLAMP_TO_BORDER,
-			.internalFormat = EInternalFormat::DEPTH_COMPONENT,
-			.useMipMaps = false,
-			.mutableDesc = MutableTextureDesc{
-				.format = EFormat::DEPTH_COMPONENT,
-				.type = EPixelDataType::FLOAT
-			}
-		};
-
-		renderTexture->Allocate(renderTextureDesc);
-		renderTexture->SetBorderColor(Maths::FVector4::One);
-		p_framebuffer.Attach<::Rendering::Data::Texture>(renderTexture, EFramebufferAttachment::DEPTH);
-		p_framebuffer.Validate();
-		p_framebuffer.SetTargetDrawBuffer(std::nullopt);
-		p_framebuffer.SetTargetReadBuffer(std::nullopt);
-	}
-
 	uint32_t Pack(uint8_t c0, uint8_t c1, uint8_t c2, uint8_t c3)
 	{
 		return (c0 << 24) | (c1 << 16) | (c2 << 8) | c3;
@@ -53,64 +13,6 @@ namespace
 	{
 		return Pack(static_cast<uint8_t>(p_toPack.x * 255.f), static_cast<uint8_t>(p_toPack.y * 255.f), static_cast<uint8_t>(p_toPack.z * 255.f), 0);
 	}
-
-	Rendering::Entities::Camera CreateCamera(
-		const Rendering::Entities::Light& p_light,
-		const Rendering::Data::FrameDescriptor& p_frameDescriptor
-	)
-	{
-		assert(
-			!p_light.shadowFollowCamera || p_frameDescriptor.camera.has_value()&&
-			"Cannot create a camera for the light, no camera found in the frame descriptor!"
-		);
-
-		const auto lightPosition =
-			p_light.shadowFollowCamera ?
-			p_frameDescriptor.camera->transform->GetWorldPosition() + Maths::FVector3::Up * p_light.shadowAreaSize :  // offsets the camera position be positioned on the top plane of the effect area
-			p_light.transform->GetWorldPosition();
-
-		Rendering::Entities::Camera lightCamera;
-		lightCamera.SetNear(0.1f);
-		lightCamera.SetFar(p_light.shadowAreaSize * 2.0f); // x2 because the light will be positioned on the top plane of the effect area (abe the camera)
-		lightCamera.SetSize(p_light.shadowAreaSize);
-		lightCamera.SetProjectionMode(Rendering::Settings::EProjectionMode::ORTHOGRAPHIC);
-		lightCamera.SetPosition(lightPosition);
-		lightCamera.SetRotation(p_light.transform->GetWorldRotation()); // keep the forward from the directional light
-		lightCamera.CacheMatrices(p_light.shadowMapResolution, p_light.shadowMapResolution);
-
-		return lightCamera;
-	}
-}
-
-void Rendering::Entities::Light::PrepareForShadowRendering(const Rendering::Data::FrameDescriptor& p_frameDescriptor)
-{
-	assert(type == Settings::ELightType::DIRECTIONAL && "Cannot prepare shadow buffer for a non directional light! (not supported yet)");
-
-	shadowCamera = CreateCamera(*this, p_frameDescriptor);
-
-	if (!shadowBuffer)
-	{
-		shadowBuffer = std::make_unique<Rendering::Data::Framebuffer>("DirectionalShadow");
-		SetupFramebufferForShadowMapping(*shadowBuffer, static_cast<uint32_t>(shadowMapResolution));
-	}
-	else
-	{
-		shadowBuffer->Resize(shadowMapResolution, shadowMapResolution);
-	}
-
-	lightSpaceMatrix =
-		shadowCamera->GetProjectionMatrix() *
-		shadowCamera->GetViewMatrix();
-
-	assert(IsSetupForShadowRendering()&&"Light failed to setup for shadow rendering!");
-}
-
-bool Rendering::Entities::Light::IsSetupForShadowRendering() const
-{
-	return
-		shadowCamera.has_value() &&
-		shadowBuffer &&
-		lightSpaceMatrix.has_value();
 }
 
 Maths::FMatrix4 Rendering::Entities::Light::GenerateMatrix() const

@@ -3,10 +3,7 @@
 #include <Maths/FMatrix4.h>
 #include <Maths/FTransform.h>
 
-#include <Rendering/Data/FrameDescriptor.h>
-#include <Rendering/Entities/Camera.h>
 #include <Rendering/Entities/Entity.h>
-#include <Rendering/Data/Framebuffer.h>
 #include <Rendering/Resources/Texture.h>
 #include <Rendering/Settings/ELightType.h>
 
@@ -30,20 +27,6 @@ namespace Rendering::Entities
 		float shadowAreaSize = 50.0f;
 		bool shadowFollowCamera = true;
 		int16_t shadowMapResolution = 8192;
-
-		std::unique_ptr<Rendering::Data::Framebuffer> shadowBuffer;
-		std::optional<Rendering::Entities::Camera> shadowCamera;
-		std::optional<Maths::FMatrix4> lightSpaceMatrix;
-
-		/**
-		* Generate and cache light space matrix for the light
-		*/
-		void PrepareForShadowRendering(const Rendering::Data::FrameDescriptor& p_frameDescriptor);
-
-		/**
-		* Returns true if the light is setup for shadow rendering
-		*/
-		bool IsSetupForShadowRendering() const;
 
 		/**
 		* Generate the light matrix, ready to send to the GPU

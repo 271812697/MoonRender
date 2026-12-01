@@ -1225,8 +1225,8 @@ namespace MOON {
 			}
 			// Reset only the parameters the panel edits. Clearing the whole property map and
 			// rebuilding it from the shader defaults also recreated the engine-owned samplers
-			// (_IrradianceCube, _PrefilterCube, _BRDFLut, _ShadowMap, the CAD domain colour
-			// buffer and the depth-peel textures) as null textures: the next draw then bound
+			// (_IrradianceCube, _PrefilterCube, _BRDFLut, the CAD domain colour buffer and the
+			// depth-peel textures) as null textures: the next draw then bound
 			// the empty 2D fallback to their units, which crashed on the CAD material.
 			for (const auto& parameter : mat->MaterialOf()->GetParameters()) {
 				if (parameter.isUi) {

@@ -248,7 +248,7 @@ namespace
 	// Done before code generation and before the package is written, so both sides use the same
 	// numbers. A lit material first gets the engine globals the surface prelude reads, so they
 	// are laid out with the material's own parameters.
-	InjectEngineGlobals(material);
+	//InjectEngineGlobals(material);
 	LayoutParameters(material);
 
 	if (!p_options.dumpVariantsPath.empty())

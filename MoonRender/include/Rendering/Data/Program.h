@@ -89,8 +89,6 @@ namespace Rendering::Data
 		std::vector<StageShader> m_attachedShaders;
 		std::unordered_map<uint64_t, uint32_t> m_descriptorSlots;
 		bool m_descriptorSlotsInitialized = false;
-		bool m_descriptorBindingsDeclared = false;
 		Rendering::Data::DescriptorSetInfo m_descriptorBindings{};
-		bool m_descriptorBindingsConfigured = false;
 	};
 }

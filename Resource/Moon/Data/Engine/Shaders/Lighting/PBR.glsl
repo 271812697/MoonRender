@@ -4,20 +4,6 @@
 #include ":Shaders/Lighting/Light.glsl"
 #include ":Shaders/Lighting/IBL.glsl"
 
-// Whether this material takes part in shadowing. The engine only hands a shadow map
-// to a material that receives shadows; one that never gets a map would otherwise read
-// whatever texture unit 0 happens to hold and turn up with patches that have nothing
-// to do with the geometry in front of it. Off unless the engine turns it on.
-uniform bool u_ReceiveShadows = false;
-
-/** A directional light that carries a shadow only casts it on a material the engine
- * handed a shadow map to; for any other material the lookup has nothing to read. */
-DirectionalLight GateShadowOnReceiver(DirectionalLight light)
-{
-    light.hasShadow = light.hasShadow && u_ReceiveShadows;
-    return light;
-}
-
 //------------------------------------------------------------------------------
 // Filament's standard BRDF (surface_brdf.fs). `perceptualRoughness` is the material
 // value; the microfacet terms take its square (alpha).
@@ -101,8 +87,6 @@ vec3 PBRLighting(
     vec3 normal,
     vec3 viewDir,
     vec3 fragPos,
-    sampler2D shadowMap,
-    mat4 lightSpaceMatrix,
     samplerCube irradianceCube,
     samplerCube prefilterCube,
     sampler2D dfgLut,
@@ -156,14 +140,7 @@ vec3 PBRLighting(
             case 1: // Directional Light
             {
                 const DirectionalLight dirLight = ExtractDirectionalLight(light);
-#if defined(VARIANT_HAS_SHADOWING)
-                const LightContribution contrib = CalculateDirectionalLightContribution(GateShadowOnReceiver(dirLight), fragPos, N, shadowMap, lightSpaceMatrix);
-#else
-                // No shadow variant: make sure the light cannot trigger a lookup.
-                DirectionalLight unshadowed = dirLight;
-                unshadowed.hasShadow = false;
-                const LightContribution contrib = CalculateDirectionalLightContribution(unshadowed, fragPos, N, shadowMap, lightSpaceMatrix);
-#endif
+                const LightContribution contrib = CalculateDirectionalLightContribution(dirLight, fragPos);
                 Lo += CalculateBRDF(contrib, V, N, diffuseColor, f0, energyCompensation, perceptualRoughness);
                 break;
             }

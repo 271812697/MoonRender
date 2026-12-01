@@ -12,7 +12,7 @@
 - **MoonMatc 支持从 archive 解析 include**（2026-10-22）：
   - `Moon::Matc::CompileOptions` 新增 `IncludeResolver`（`std::function<bool(name, text, origin)>`）；
   - `ResolveInclude` 先问 resolver，失败再走磁盘 `includeDirs`；
-  - 生成 stage 的公共 prelude（`Common/Buffers/EngineUBO.glsl`、`Common/Utils.glsl`）也走 resolver；
+  - 生成 stage 的公共 prelude（引擎 UBO 由 `UibGenerator` 生成、`Common/Utils.glsl` 走 resolver）；
   - 编辑器 `MaterialEditorPanel::Apply` / 预览编译，以及 `MaterialDesigner::RecompileMaterialFeatures`（特性切换重编译）都接入基于 `ShaderArchive` 的 resolver；发布版没有 Shaders 文件夹时，源码和 include 都来自 archive。
 
 ## 剩余

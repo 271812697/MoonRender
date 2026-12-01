@@ -1,4 +1,4 @@
-﻿#include <ranges>
+#include <ranges>
 #include <tracy/Tracy.hpp>
 #include <algorithm>
 #include <cstdlib>
@@ -20,8 +20,6 @@
 #include <Core/Rendering/ReflectionRenderPass.h>
 #include <Core/Rendering/SkyBoxRenderPass .h>
 #include <Core/Rendering/SceneRenderer.h>
-#include <Core/Rendering/ShadowRenderFeature.h>
-#include <Core/Rendering/ShadowRenderPass.h>
 #include <Core/Rendering/GbufferPass.h>
 #include <Core/Rendering/HzbBuildPass.h>
 #include <Core/ResourceManagement/ShaderManager.h>
@@ -644,12 +642,6 @@ Core::Rendering::SceneRenderer::SceneRenderer(::Rendering::Context::Driver& p_dr
 	//AddFeature<SsaoRenderFeature, WHITELIST_ONLY>()
 	//	.Include<OpaqueRenderPass>();
 
-	//AddFeature<ShadowRenderFeature, WHITELIST_ONLY>()
-	//	.Include<OpaqueRenderPass>()
-	//	.Include<TransparentRenderPass>()
-	//	.Include<UIRenderPass>();
-
-	//AddPass<ShadowRenderPass>("Shadows", ERenderPassOrder::Shadows);
 	//AddPass<ReflectionRenderPass>("ReflectionRenderPass", ERenderPassOrder::Reflections);
 	AddPass<SkyboxRenderPass>("SkyboxRenderPass",ERenderPassOrder::SkyBox);
 	//AddPass<GbufferPass>("Gbuffer", ERenderPassOrder::Opaque-1);

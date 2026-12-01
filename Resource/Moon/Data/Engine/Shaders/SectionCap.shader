@@ -19,13 +19,11 @@ material {
     depthWrite   : true,
 
     parameters : [
-        // The cap colour and the IBL environment. None of these is set by the draw site any
-        // more, so the old declaration-time defaults are carried over: without them the cap
-        // would be black and unlit instead of the light grey the section view shows.
+        // The cap colour. None of it is set by the draw site any more, so the old
+        // declaration-time defaults are carried over: without them the cap would be black
+        // and unlit instead of the light grey the section view shows. The IBL samplers come
+        // from the per-view prelude (EngineDescriptorSets), so they are not declared here.
         { type : float4,      name : u_Albedo,               default : vec4(1.0) },
-        { type : samplerCube, name : _IrradianceCube },
-        { type : samplerCube, name : _PrefilterCube },
-        { type : sampler2D,   name : _BRDFLut },
         { type : float,       name : u_environmentIntensity, default : 0.5 },
         // Hatching spacing in world units. The pattern is anchored to the section plane, so
         // moving the camera changes only its projection, never its position on the cut.

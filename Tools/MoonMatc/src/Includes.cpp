@@ -25,8 +25,7 @@ namespace Moon::Matc
 	 * would declare the same UBO or helper twice. */
 	bool IsPreludeHeader(const std::string& p_relative)
 	{
-		return p_relative == "Common/Buffers/EngineUBO.glsl"
-			|| p_relative == "Common/Utils.glsl";
+		return p_relative == "Common/Utils.glsl";
 	}
 
 	/** Where one #include points, the way the engine's path parser resolves it: a leading
