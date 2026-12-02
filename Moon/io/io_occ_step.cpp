@@ -150,6 +150,28 @@ namespace MOON {
 		    };
 	        MOON::System::JobSystem::Execute(ctx,lamda);
         }
+		Core::Resources::MaterialAsset* LoadTestMat() {
+			static Core::Resources::MaterialAsset* tempMat = nullptr;
+			if (tempMat == nullptr) {
+				tempMat = new Core::Resources::MaterialAsset();
+				tempMat->SetMaterial(GetShaderService[":Shaders\\Standard.shader"]);
+				// Overrides after SetShader: the state now starts from the material block.
+				tempMat->SetBackfaceCulling(false);
+				tempMat->SetCastShadows(false);
+				tempMat->SetReceiveShadows(false);
+				// IBL: the three pieces Filament's standard model reads.
+				tempMat->SetProperty("u_Albedo", Maths::FVector4{ 1.0, 1.0, 1.0, 1.0 });
+				tempMat->SetProperty("u_AlphaClippingThreshold", 1.0f);
+				tempMat->SetProperty("u_Roughness", 0.3f);
+				tempMat->SetProperty("u_Metallic", 0.8f);
+				// Emission
+				tempMat->SetProperty("u_EmissiveIntensity", 1.0f);
+				tempMat->SetProperty("u_EmissiveColor", Maths::FVector3{ 0.0f,0.0f,0.0f });
+				tempMat->CreateInstance();
+			}
+
+			return tempMat;
+		}
         void IO::ReadSTEPBin(const char* filePath, Core::SceneSystem::Scene* scene)
         {
 			std::string  path(filePath);
@@ -161,28 +183,6 @@ namespace MOON {
 			auto&parent=scene->CreateActor();
 			GetTreeViewSync.Add(&parent);
 			if (domains.size() > 0) {
-				auto tempMat = new Core::Resources::MaterialAsset();
-
-
-				tempMat->SetMaterial(GetShaderService[":Shaders\\Standard.shader"]);
-				// Overrides after SetShader: the state now starts from the material block.
-				tempMat->SetBackfaceCulling(false);
-				tempMat->SetCastShadows(false);
-				tempMat->SetReceiveShadows(false);
-				// IBL: the three pieces Filament's standard model reads.
-				tempMat->SetProperty("_IrradianceCube", GetSceneView.GetRenderer().GetIrradianceCube());
-				tempMat->SetProperty("_PrefilterCube", GetSceneView.GetRenderer().GetPrefilterCube());
-				tempMat->SetProperty("_BRDFLut", GetSceneView.GetRenderer().GetBrdfTexture());
-				tempMat->SetProperty("u_Albedo", Maths::FVector4{ 1.0, 1.0, 1.0, 1.0 });
-
-				tempMat->SetProperty("u_AlphaClippingThreshold", 1.0f);
-				tempMat->SetProperty("u_Roughness", 0.3f);
-				tempMat->SetProperty("u_Metallic", 0.8f);
-				// Emission
-				tempMat->SetProperty("u_EmissiveIntensity", 1.0f);
-				tempMat->SetProperty("u_EmissiveColor", Maths::FVector3{ 0.0f,0.0f,0.0f });
-
-
 				for (int i = 0;i < domains.size();i++) {
 					auto& actor = scene->CreateActor("Domain_" + std::to_string(i));
 					actor.SetParent(parent);
@@ -220,10 +220,9 @@ namespace MOON {
 					modelRender.GetModel()->computeBoxAndShpere();
 
 					auto& matRender = actor.AddComponent<::Core::ECS::Components::CMaterialRenderer>();
-					matRender.SetMaterialAtIndex(0, tempMat->DefaultInstance());
+					matRender.SetMaterialAtIndex(0, LoadTestMat()->DefaultInstance());
 					matRender.UpdateMaterialList();
 					GetTreeViewSync.Add(&actor);
-
 				}
 			}
         }

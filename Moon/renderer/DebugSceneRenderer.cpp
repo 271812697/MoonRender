@@ -1,4 +1,4 @@
-#include <Core/ECS/Components/CCamera.h>
+﻿#include <Core/ECS/Components/CCamera.h>
 #include <Core/ECS/Components/CDirectionalLight.h>
 #include <Core/ECS/Components/CMaterialRenderer.h>
 
@@ -108,11 +108,11 @@ Editor::Rendering::DebugSceneRenderer::DebugSceneRenderer(::Rendering::Context::
 {
 	AddFeature<::Rendering::Features::FrameInfoRenderFeature, ::Rendering::Features::EFeatureExecutionPolicy::ALWAYS>();
 	//AddFeature<::Rendering::Features::DebugShapeRenderFeature, ::Rendering::Features::EFeatureExecutionPolicy::FRAME_EVENTS_ONLY>();
-	AddFeature<Editor::Rendering::DebugModelRenderFeature, ::Rendering::Features::EFeatureExecutionPolicy::NEVER>();
+	//AddFeature<Editor::Rendering::DebugModelRenderFeature, ::Rendering::Features::EFeatureExecutionPolicy::NEVER>();
 	//AddFeature<OutlineRenderFeature, ::Rendering::Features::EFeatureExecutionPolicy::NEVER>();
 
 	AddPass<PointRenderPass>("PointDraw", ::Rendering::Settings::ERenderPassOrder::Opaque).SetEnabled(false);	
-	AddPass<GridRenderPass>("Grid", ::Rendering::Settings::ERenderPassOrder::Opaque);
+	//AddPass<GridRenderPass>("Grid", ::Rendering::Settings::ERenderPassOrder::Opaque);
 	// Path tracing is disabled: its constructor still built render targets and buffers (an enabled
 	// flag stops the draw, not the construction), and the pass is going to be rewritten. Nothing
 	// else references it, so it is simply not created.

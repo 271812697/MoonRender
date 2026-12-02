@@ -1,4 +1,5 @@
-#include <algorithm>
+﻿#include <algorithm>
+#include <tracy/Tracy.hpp>
 
 #include <glad/glad.h>
 
@@ -48,6 +49,7 @@ namespace Rendering::Data
 
 	bool Descriptor::IsValid() const
 	{
+		ZoneScoped;
 		if (const BufferInfo* buffer = GetBuffer())
 		{
 			return static_cast<bool>(buffer->handle) && buffer->size > 0;
@@ -77,38 +79,23 @@ namespace Rendering::Data
 
 	void Descriptor::Bind(uint32_t p_slot) const
 	{
+		ZoneScoped;
 		// The bind is a command whenever there is a driver to record into (Filament's
 		// bindDescriptorSet): the GL call belongs to the batch that binds the drawable, and the
 		// recording side must not issue it - with a render thread there is no context there, and
 		// without one the pending batch would still be ahead of it (docs/RenderThreadPlan.md §8.72).
 		::Rendering::Context::Driver* const driver = ::Rendering::HAL::CurrentDriver();
-		const bool viaCommand = driver != nullptr;
-
 		if (const BufferInfo* buffer = GetBuffer())
 		{
-			if (viaCommand)
-			{
-				::Rendering::Backend::BindDescriptorRequest request;
-				request.kind = buffer->type == BufferType::ShaderStorage
-					? ::Rendering::Backend::BindDescriptorRequest::Kind::ShaderStorageBuffer
-					: ::Rendering::Backend::BindDescriptorRequest::Kind::UniformBuffer;
-				request.handleId = buffer->handle.GetId();
-				request.slot = p_slot;
-				request.offset = buffer->offset;
-				request.size = buffer->size;
-				driver->BindDescriptor(request);
-				return;
-			}
-
-			const uint32_t name = ::Rendering::Backend::Records::BufferName(buffer->handle);
-			if (name == 0)
-			{
-				return;
-			}
-			const GLenum target = buffer->type == BufferType::ShaderStorage
-				? GL_SHADER_STORAGE_BUFFER : GL_UNIFORM_BUFFER;
-			glBindBufferRange(target, p_slot, name, buffer->offset, buffer->size);
-			return;
+			::Rendering::Backend::BindDescriptorRequest request;
+			request.kind = buffer->type == BufferType::ShaderStorage
+				? ::Rendering::Backend::BindDescriptorRequest::Kind::ShaderStorageBuffer
+				: ::Rendering::Backend::BindDescriptorRequest::Kind::UniformBuffer;
+			request.handleId = buffer->handle.GetId();
+			request.slot = p_slot;
+			request.offset = buffer->offset;
+			request.size = buffer->size;
+			driver->BindDescriptor(request);
 		}
 
 		if (const TextureInfo* texture = GetTexture())
@@ -119,30 +106,17 @@ namespace Rendering::Data
 				? texture->handle.GetId()
 				: (texture->direct != nullptr ? texture->direct->GetHandle().GetId() : 0);
 
-			// A descriptor can still name a texture whose object was deleted (a resource reloaded
-			// while an instance still points at the old one). Binding a stale name is a GL error
-			// on every draw; skip it instead.
-			if (viaCommand)
+			if (handleId == 0)
 			{
-				if (handleId == 0)
-				{
-					return;
-				}
-
-				::Rendering::Backend::BindDescriptorRequest request;
-				request.kind = ::Rendering::Backend::BindDescriptorRequest::Kind::Texture;
-				request.handleId = handleId;
-				request.slot = p_slot;
-				driver->BindDescriptor(request);
 				return;
 			}
 
-			// No driver: this is the side that owns the context, so the name is here.
-			const uint32_t name = ::Rendering::Backend::Records::TextureName(handleId);
-			if (name != 0 && glIsTexture(name))
-			{
-				glBindTextureUnit(p_slot, name);
-			}
+			::Rendering::Backend::BindDescriptorRequest request;
+			request.kind = ::Rendering::Backend::BindDescriptorRequest::Kind::Texture;
+			request.handleId = handleId;
+			request.slot = p_slot;
+			driver->BindDescriptor(request);
+				
 		}
 	}
 

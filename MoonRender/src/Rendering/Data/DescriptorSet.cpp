@@ -1,5 +1,6 @@
-#include <Rendering/Data/DescriptorSet.h>
+﻿#include <Rendering/Data/DescriptorSet.h>
 #include <Rendering/Data/EngineDescriptorSets.h>
+#include <tracy/Tracy.hpp>
 
 #include <cstdlib>
 #include <iostream>
@@ -125,6 +126,7 @@ namespace Rendering::Data
 		const Rendering::Data::Program& p_program,
 		uint32_t p_set) const
 	{
+		ZoneScoped;
 		for (uint32_t binding = 0; binding < m_descriptors.size(); ++binding)
 		{
 			const Descriptor& descriptor = m_descriptors[binding];
@@ -135,12 +137,6 @@ namespace Rendering::Data
 			const uint32_t slot = p_program.GetDescriptorSlot(p_set, binding);
 			if (slot != std::numeric_limits<uint32_t>::max())
 			{
-				if (std::getenv("MOON_DEBUG_BINDINGS") != nullptr)
-				{
-					std::cout << "[DescriptorSet] set " << p_set << " binding " << binding
-						<< " -> slot " << slot << " ("
-						<< (descriptor.IsBuffer() ? "buffer" : "texture") << ")" << std::endl;
-				}
 				descriptor.Bind(slot);
 			}
 		}

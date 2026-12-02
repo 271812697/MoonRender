@@ -1,4 +1,4 @@
-#include <algorithm>
+﻿#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstdio>
@@ -690,7 +690,9 @@ void Rendering::Data::MaterialInstance::ReleaseDescriptorSet()
 void Rendering::Data::MaterialInstance::BindParameterBlock(
 	const Rendering::Data::Program& p_program)
 {
-	EnsureDescriptorSet();
+	ZoneScoped;
+	//Zonesaasd
+	//EnsureDescriptorSet();
 
 	// Per-material descriptor set (filament's PER_MATERIAL): the array is indexed by the
 	// normalized binding point, and the program's binding map says which GL slot it got.
@@ -939,22 +941,22 @@ void Rendering::Data::MaterialInstance::Bind(
 	{
 		return;
 	}
-	if (std::getenv("MOON_UNIFORMS") != nullptr)
-	{
-		// Which variant this bind asks for: the feature set decides the shader, and a set that
-		// differs between runs explains "same draw state, different pixels" (docs §8.65).
-		static int binds = 0;
-		const auto& features = p_featureSetOverride.value_or(FeaturesOf());
-		if (binds < 400 && !features.empty())
-		{
-			++binds;
-			std::fprintf(stderr, "[mi] pass=%s features=",
-				p_pass.has_value() ? std::string(p_pass.value()).c_str() : "<any>");
-			for (const auto& feature : features) { std::fprintf(stderr, "%s;", feature.c_str()); }
-			std::fprintf(stderr, "\n");
-			std::fflush(stderr);
-		}
-	}
+	//if (std::getenv("MOON_UNIFORMS") != nullptr)
+	//{
+	//	// Which variant this bind asks for: the feature set decides the shader, and a set that
+	//	// differs between runs explains "same draw state, different pixels" (docs §8.65).
+	//	static int binds = 0;
+	//	const auto& features = p_featureSetOverride.value_or(FeaturesOf());
+	//	if (binds < 400 && !features.empty())
+	//	{
+	//		++binds;
+	//		std::fprintf(stderr, "[mi] pass=%s features=",
+	//			p_pass.has_value() ? std::string(p_pass.value()).c_str() : "<any>");
+	//		for (const auto& feature : features) { std::fprintf(stderr, "%s;", feature.c_str()); }
+	//		std::fprintf(stderr, "\n");
+	//		std::fflush(stderr);
+	//	}
+	//}
 
 	auto& program = material->GetVariant(
 		p_pass,

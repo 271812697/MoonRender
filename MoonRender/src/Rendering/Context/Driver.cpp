@@ -1,4 +1,4 @@
-
+﻿
 #include <Rendering/Context/Driver.h>
 
 #include <atomic>
@@ -33,8 +33,8 @@ namespace
 	 * commands, and recording is append-only - nothing runs from inside it any more, so the ring has
 	 * to hold everything between two Execute() calls (docs/RenderThreadPlan.md §8.72). 64 KB was not
 	 * enough, and a full ring used to have to run what it had, mid-frame. */
-	constexpr size_t kRequiredCommandBytes = 1024 * 1024;
-	constexpr size_t kCommandRingBytes = 8 * 1024 * 1024;
+	constexpr size_t kRequiredCommandBytes = 32*1024 * 1024;
+	constexpr size_t kCommandRingBytes = 64 * 1024 * 1024;
 }
 
 Rendering::Context::Driver& Rendering::Context::Driver::Get()
