@@ -44,6 +44,13 @@ DECL_DRIVER_COMMAND(PipelineState, (::Rendering::Data::PipelineState p_state), (
 DECL_DRIVER_COMMAND(DrawMesh, (const ::Rendering::Backend::DrawMeshRequest& p_request), (p_request))
 DECL_DRIVER_COMMAND(SetClearColor, (float p_red, float p_green, float p_blue, float p_alpha), (p_red, p_green, p_blue, p_alpha))
 DECL_DRIVER_COMMAND(Clear, (bool p_colorBuffer, bool p_depthBuffer, bool p_stencilBuffer), (p_colorBuffer, p_depthBuffer, p_stencilBuffer))
+// ---- GPU profiling: a zone is a pair of commands --------------------------------
+// The timestamps have to be taken where the GL calls happen, i.e. on the thread the batch
+// is executed on - not where the pass was recorded. Profiling.h turns TracyGpuZone into this
+// pair, so a pass keeps one line at its top and the zone still covers its GL work.
+DECL_DRIVER_COMMAND(BeginGpuZone, (const void* p_sourceLocation), (p_sourceLocation))
+DECL_DRIVER_COMMAND(EndGpuZone, (const void* p_sourceLocation), (p_sourceLocation))
+
 // ---- Textures: the driver API (Filament's createTexture / allocateTextureObject /
 // update2DImage / generateMipmaps) ----------------------------------------------------------
 //

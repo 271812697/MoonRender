@@ -285,6 +285,9 @@ void Rendering::Context::Driver::ExecuteAll()
 		m_openGLDriver->Execute(batch.tail, batch.head);
 	}
 	m_commandQueue->ReleaseBuffers(batches);
+	// The GPU zones the batches opened were closed by now: hand them to Tracy here, on the
+	// side that executed them (the only thread whose GPU context can collect them).
+	m_gfxBackend->CollectGpuZones();
 }
 
 void Rendering::Context::Driver::SetRenderThreadActive(bool p_active)
@@ -325,6 +328,9 @@ bool Rendering::Context::Driver::WaitAndExecute()
 		m_openGLDriver->Execute(batch.tail, batch.head);
 		m_commandQueue->ReleaseBuffer(batch);
 	}
+	// The GPU zones the batch opened were closed by now: hand them to Tracy here, on the
+	// side that executed them (the only thread whose GPU context can collect them).
+	m_gfxBackend->CollectGpuZones();
 	return true;
 }
 
@@ -374,6 +380,9 @@ bool Rendering::Context::Driver::Execute()
 		m_openGLDriver->Execute(batch.tail, batch.head);
 		m_commandQueue->ReleaseBuffer(batch);
 	}
+	// The GPU zones the batch opened were closed by now: hand them to Tracy here, on the
+	// side that executed them (the only thread whose GPU context can collect them).
+	m_gfxBackend->CollectGpuZones();
 	return true;
 }
 

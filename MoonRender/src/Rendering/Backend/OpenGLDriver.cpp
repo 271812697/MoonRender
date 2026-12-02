@@ -6,6 +6,10 @@
 
 #include <glad/glad.h>
 
+// Tracy's GPU context lives on this thread (GLBackend::Init made it here), so this is
+// the only place a GPU zone can be opened: the recording side only names them.
+#include <tracy/TracyOpenGL.hpp>
+
 
 #include <Rendering/Backend/CommandStream.h>
 
@@ -70,6 +74,78 @@ namespace
 }
 namespace Rendering::Backend
 {
+	/** The GPU zones open in the batch being executed, innermost last. Each entry owns the
+	 * Tracy scope whose construction takes the begin timestamp and whose destruction takes the
+	 * end one; the commands only carry the name the scope is created with. */
+	struct OpenGLDriver::GpuZones
+	{
+		struct Entry
+		{
+			const void* sourceLocation = nullptr;
+			std::unique_ptr<tracy::GpuCtxScope> scope;
+		};
+
+		std::vector<Entry> entries;
+	};
+
+	OpenGLDriver::OpenGLDriver(::Rendering::HAL::Backend& p_backend) noexcept
+		: m_backend(p_backend)
+	{
+	}
+
+	OpenGLDriver::~OpenGLDriver() = default;
+
+	void OpenGLDriver::BeginGpuZone(const void* p_sourceLocation)
+	{
+	#if defined(TRACY_ENABLE)
+		if (m_gpuZones == nullptr)
+		{
+			m_gpuZones = std::make_unique<GpuZones>();
+		}
+		GpuZones::Entry entry;
+		entry.sourceLocation = p_sourceLocation;
+		entry.scope = std::make_unique<tracy::GpuCtxScope>(
+			static_cast<const tracy::SourceLocationData*>(p_sourceLocation), true);
+		m_gpuZones->entries.push_back(std::move(entry));
+	#else
+		(void)p_sourceLocation;
+	#endif
+	}
+
+	void OpenGLDriver::EndGpuZone(const void* p_sourceLocation)
+	{
+	#if defined(TRACY_ENABLE)
+		if (m_gpuZones == nullptr || m_gpuZones->entries.empty())
+		{
+			return;
+		}
+		if (m_gpuZones->entries.back().sourceLocation != p_sourceLocation)
+		{
+			// Nested zones closed out of order: the tracer would attribute the span to the
+			// wrong pass, so say so rather than hiding it.
+			std::fprintf(stderr, "[gpu zone] close does not match the open zone\n");
+			std::fflush(stderr);
+		}
+		m_gpuZones->entries.pop_back();
+	#else
+		(void)p_sourceLocation;
+	#endif
+	}
+
+	void OpenGLDriver::CloseOpenGpuZones()
+	{
+	#if defined(TRACY_ENABLE)
+		if (m_gpuZones == nullptr || m_gpuZones->entries.empty())
+		{
+			return;
+		}
+		std::fprintf(stderr, "[gpu zone] %zu zone(s) left open at the end of a batch\n",
+			m_gpuZones->entries.size());
+		std::fflush(stderr);
+		m_gpuZones->entries.clear();
+	#endif
+	}
+
 	void OpenGLDriver::Execute(void* p_begin, void* p_end)
 	{
 		if (p_begin == nullptr || p_begin == p_end)
@@ -99,6 +175,10 @@ namespace Rendering::Backend
 				}
 			}
 		}
+
+		// A batch is a frame: every zone it opened was closed by the command that followed
+		// its pass. One that was not must not outlive the batch and nest under the next frame.
+		CloseOpenGpuZones();
 	}
 
 	void OpenGLDriver::ResetAppliedState(const ::Rendering::Data::PipelineState& p_state)
@@ -1054,18 +1134,6 @@ void OpenGLDriver::DrawVertexArray(const ::Rendering::Backend::DrawVertexArrayRe
 		}
 
 		const auto& mesh = *p_request.mesh;
-		if (std::getenv("MOON_FRAME_TRACE") != nullptr)
-		{
-			const GLubyte* ver = glGetString(GL_VERSION);
-			std::fprintf(stderr, "[dm] mesh=%p sub=%d vao=%u idx=%u vtx=%u inst=%u prim=%d pass=%s\n",
-				static_cast<const void*>(p_request.mesh), p_request.subIndex,
-				mesh.GetVertexArrayId(p_request.subIndex),
-				mesh.GetIndexCount(p_request.subIndex),
-				mesh.GetVertexCount(), p_request.instances, static_cast<int>(p_request.primitiveMode),
-				::Rendering::Utils::FrameTrace::GetPass());
-			std::fprintf(stderr, "[dm]   context=%s\n", ver != nullptr ? "current" : "MISSING");
-			std::fflush(stderr);
-		}
 		m_backend.BindVertexArray(mesh.GetVertexArrayId(p_request.subIndex));
 
 		// MOON_FRAME_TRACE: a draw that produces nothing says nothing. For the geometry sized

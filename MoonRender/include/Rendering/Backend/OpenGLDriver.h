@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <unordered_map>
 
@@ -42,7 +43,8 @@ namespace Rendering::Backend
 	class OpenGLDriver
 	{
 	public:
-		explicit OpenGLDriver(::Rendering::HAL::Backend& p_backend) noexcept : m_backend(p_backend) {}
+		explicit OpenGLDriver(::Rendering::HAL::Backend& p_backend) noexcept;
+		~OpenGLDriver();
 
 		OpenGLDriver(const OpenGLDriver&) = delete;
 		OpenGLDriver& operator=(const OpenGLDriver&) = delete;
@@ -70,6 +72,11 @@ namespace Rendering::Backend
 		void DrawMesh(const ::Rendering::Backend::DrawMeshRequest& p_request);
 		void SetClearColor(float p_red, float p_green, float p_blue, float p_alpha);
 		void Clear(bool p_colorBuffer, bool p_depthBuffer, bool p_stencilBuffer);
+		/** Opens/closes one GPU profiling zone. The pair travels as commands (see
+		 * Profiling.h), so the timestamps are taken here - where the GL calls happen and the
+		 * GPU context of this thread lives - instead of on the thread that recorded the pass. */
+		void BeginGpuZone(const void* p_sourceLocation);
+		void EndGpuZone(const void* p_sourceLocation);
 		/** glTextureParameterfv(GL_TEXTURE_BORDER_COLOR): a sampler parameter on a texture the
 		 * caller only holds a handle for. */
 		void CopyFramebufferColorObject(
@@ -259,5 +266,12 @@ namespace Rendering::Backend
 		 * it here before anywhere else. */
 		std::unordered_map<uint32_t, uint32_t> m_frameProgramDraws;
 		uint32_t m_frameIndex = 0;
+		/** The zones that are open in the batch being executed. Opaque on purpose: the
+		 * Tracy scope type only exists in the translation unit that talks to it. */
+		struct GpuZones;
+		std::unique_ptr<GpuZones> m_gpuZones;
+		/** Ends the zones a batch left open (a pass that did not reach its closing command),
+		 * so the next batch does not nest under them. */
+		void CloseOpenGpuZones();
 	};
 }
