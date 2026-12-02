@@ -12,6 +12,7 @@
 #include "feature/FeatureBody.h"
 #include <algorithm>
 #include <functional>
+#include <unordered_map>
 #include <unordered_set>
 #include <QTimer>
 
@@ -469,6 +470,11 @@ namespace MOON {
 					temp->setCheckable(true);
 					temp->setCheckState(cur->IsActive()?Qt::Checked:Qt::Unchecked);
 					temp->setData(QVariant::fromValue((void*)cur), Qt::UserRole);
+					// The feature this row stands for, stamped while the actor is alive:
+					// the sort below reads it back instead of following the pointer.
+					if (Feature* feature = dynamic_cast<Feature*>(cur)) {
+						temp->setData(QVariant::fromValue(static_cast<void*>(feature)), kFeatureRole);
+					}
 					parent->appendRow( temp);
 
 					QModelIndex index = this->indexFromItem(temp);
@@ -505,19 +511,23 @@ namespace MOON {
 		// Where a feature sits in the chain of its own body, by identity: a body is the
 		// one list that has the order right, and every body's features hang under that
 		// body's node - so this runs for the scene root and for each body node under it.
-		const auto chainIndexOf = [](const Feature* p_feature) {
-			const FeatureBody* body = p_feature != nullptr ? p_feature->getBody() : nullptr;
+		//
+		// The table is built from the bodies, not from the rows: a row can outlive the
+		// actor it stands for (a scene that is replaced frees its actors before the tree
+		// is rebuilt), and following such a row's pointer to ask its body is a read of
+		// freed memory. The row's own pointer is only ever compared against this table.
+		std::unordered_map<const Feature*, int> chainIndex;
+		for (const FeatureBody* body : FeatureBody::All()) {
 			if (body == nullptr) {
-				return -1;
+				continue;
 			}
 			const std::vector<Feature*>& chain = body->getFeatures();
 			for (int i = 0; i < static_cast<int>(chain.size()); ++i) {
-				if (chain[i] == p_feature) {
-					return i;
+				if (chain[i] != nullptr) {
+					chainIndex.emplace(chain[i], i);
 				}
 			}
-			return -1;
-			};
+		}
 		const std::function<void(QStandardItem*)> sortUnder = [&](QStandardItem* root) {
 		if (root == nullptr || root->rowCount() < 2) {
 			return;
@@ -527,16 +537,20 @@ namespace MOON {
 		std::vector<std::pair<int, QStandardItem*>> featureItems;
 		for (int row = 0; row < root->rowCount(); ++row) {
 			QStandardItem* item = root->child(row);
-			auto* feature = item != nullptr
-				? dynamic_cast<Feature*>(getActorFromItem(item))
-				: nullptr;
+			if (item == nullptr) {
+				continue;
+			}
+			// Read back what the row was made with, never the actor: a plain actor (an
+			// imported model, a light) has no feature here and keeps its place.
+			auto* feature = static_cast<Feature*>(item->data(kFeatureRole).value<void*>());
 			if (feature == nullptr) {
 				continue;
 			}
+			const auto known = chainIndex.find(feature);
 			featureItems.emplace_back(
 				// Not in a body's chain (one that was created but not committed yet,
 				// say): after every feature that is.
-				chainIndexOf(feature) >= 0 ? chainIndexOf(feature) : 1000000,
+				known != chainIndex.end() ? known->second : 1000000,
 				item);
 			featureSlots.push_back(row);
 		}
@@ -670,6 +684,9 @@ namespace MOON {
 		item->setCheckable(true);
 		item->setCheckState(actor->IsActive() ? Qt::Checked : Qt::Unchecked);
 		item->setData(QVariant::fromValue((void*)actor), Qt::UserRole);
+		if (Feature* feature = dynamic_cast<Feature*>(actor)) {
+			item->setData(QVariant::fromValue(static_cast<void*>(feature)), kFeatureRole);
+		}
 		// Whether this row carries a name of its own (see flags()): the actor is alive
 		// here, and the answer is kept on the item so that painting a row never has to
 		// follow the pointer again - a row can outlive the actor it stands for.

@@ -51,6 +51,11 @@ namespace MOON
 		 * - from the actor, which is alive there - and read back while the tree paints:
 		 * asking the actor then is not safe, because a row can outlive it. */
 		static constexpr int kRenamableRole = Qt::UserRole + 5;
+		/** Where a row keeps the feature it stands for (nullptr for a plain actor: an
+		 * imported model, a light, a body). Written when the row is made and read back
+		 * while the features are sorted - a row can outlive its actor, so the sort only
+		 * ever compares this pointer against the live chain and never follows it. */
+		static constexpr int kFeatureRole = Qt::UserRole + 6;
 		QStandardItem* sceneRoot();
 		QStandardItem* actorItem(Core::ECS::Actor* actor);
 	
@@ -83,6 +88,7 @@ namespace MOON
                 item->setData(QVariant(), Qt::UserRole);
                 item->setData(QVariant(), Qt::UserRole + 1);
                item->setData(QVariant(), EntityTreeModel::kRenamableRole);
+               item->setData(QVariant(), EntityTreeModel::kFeatureRole);
                 item->setCheckState(Qt::Unchecked);
                 item->setCheckable(false);
                 item->setEditable(false);

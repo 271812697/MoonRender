@@ -134,6 +134,11 @@ namespace MOON {
 		if (!addLightFlag) {
 			addLightFlag = true;
 			GetService(Editor::Core::Context).sceneManager.LoadDefaultScene();
+			// Replacing the scene frees every actor the tree still has rows for, and those
+			// rows outlive them until the tree is rebuilt. A rebuild is asked for here so
+			// the rows that go with the old scene do not get sorted (or renamed) with a
+			// pointer that no longer points at an actor.
+			GetTreeViewSync.Refresh();
 			scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
 			scene->FindActorByName("Directional Light")->GetComponent<Core::ECS::Components::CDirectionalLight>()->SetIntensity(1.0f);
 		    scene->FindActorByName("Directional Light")->GetComponent<Core::ECS::Components::CDirectionalLight>()->GetData().castShadows = true;
