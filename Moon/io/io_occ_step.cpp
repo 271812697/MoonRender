@@ -220,7 +220,7 @@ namespace MOON {
 					modelRender.GetModel()->computeBoxAndShpere();
 
 					auto& matRender = actor.AddComponent<::Core::ECS::Components::CMaterialRenderer>();
-					matRender.SetMaterialAtIndex(0, LoadTestMat()->DefaultInstance());
+					matRender.SetMaterialInstanceAtIndex(0, LoadTestMat()->CreateInstance());
 					matRender.UpdateMaterialList();
 					GetTreeViewSync.Add(&actor);
 				}
