@@ -39,8 +39,11 @@ namespace MOON
 	class OnViewParameter : public QObject
 	{
 	public:
-		explicit OnViewParameter(std::string p_label);
-		~OnViewParameter() override = default;
+		/** p_showLabel false builds the box as the input alone: a tool that already says
+		 * what the number means (a handle beside its arrow, for instance) does not need
+		 * the label repeated next to it. */
+		explicit OnViewParameter(std::string p_label, bool p_showLabel = true);
+		~OnViewParameter() override;
 
 		const std::string& label() const { return m_label; }
 
@@ -95,13 +98,14 @@ namespace MOON
 		bool valueFromText(double& p_out) const;
 
 		std::string m_label;
+		/** False: the box is the input alone. */
+		bool m_showLabel = true;
 		double m_value = 0.0;
 		bool m_isSet = false;
 		bool m_hasFinishedEditing = false;
 		bool m_visible = true;
 		float m_x = 0.0f;
 		float m_y = 0.0f;
-		bool m_isEditing = false;
 		bool m_wantsFocus = false;
 		bool m_settingText = false;   // a change of the text that is not the user's
 		/** The set this box belongs to; it holds the tool's callbacks. */
@@ -128,8 +132,9 @@ namespace MOON
 		/** The input was given back to the mouse (escape). */
 		std::function<void(int)> onReleased;
 
-		/** Adds a box. The widgets are children of the viewport. */
-		OnViewParameter& add(const std::string& p_label);
+		/** Adds a box. The widgets are children of the viewport. p_showLabel false shows
+		 * the input alone (see OnViewParameter). */
+		OnViewParameter& add(const std::string& p_label, bool p_showLabel = true);
 		void clear();
 
 		int size() const { return static_cast<int>(m_parameters.size()); }

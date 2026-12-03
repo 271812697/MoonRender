@@ -74,6 +74,7 @@ class AxisTranslationWidget::Internal {
 		}
 		mInternal->viewData.setTriangleFace("Arrow", f, {255,255,255,0});
 		setActive(true);
+		configureOnViewParameters();
 	}
 	AxisTranslationWidget::~AxisTranslationWidget()
 	{
@@ -108,6 +109,8 @@ class AxisTranslationWidget::Internal {
 			renderer->popMatrix();
 		}
 		renderer->popEnableLit();
+
+		updateOnViewParameter();
 	}
 	void AxisTranslationWidget::setUpOrigin(float x, float y, float z)
 	{
@@ -146,6 +149,82 @@ class AxisTranslationWidget::Internal {
 			face->model.block(0, 3, 3, 1) = mInternal->center;
 		}
 	}
+
+	void AxisTranslationWidget::configureOnViewParameters()
+	{
+		// No label: the arrow already says what the number is, and the box is a bare
+		// input field beside its tip.
+		m_onViewParameters.add("length", false);
+		if (OnViewParameter* parameter = m_onViewParameters.at(0)) {
+			parameter->setVisible(false);
+		}
+
+		// Typing edits the text only: the number is applied when it is confirmed (enter),
+		// so the owner is rebuilt once per accepted value instead of once per keystroke.
+		m_onViewParameters.onEditingFinished = [this](int, double p_value) {
+			setLength(static_cast<float>(p_value));
+			InvokeEvent(AxisTranslationEvent::LengthChange);
+			endLengthEdit();
+		};
+		// Escape (or the mouse leaving the handle) drops what was typed without touching
+		// the length: nothing was applied while the text was being edited.
+		m_onViewParameters.onReleased = [this](int) {
+			if (OnViewParameter* parameter = m_onViewParameters.at(0)) {
+				parameter->setValue(getLength());
+			}
+		};
+	}
+
+	void AxisTranslationWidget::updateOnViewParameter()
+	{
+		OnViewParameter* parameter = m_onViewParameters.at(0);
+		if (parameter == nullptr) {
+			return;
+		}
+
+		// Visible while the handle is hovered or dragged, and kept up while the box has
+		// the keyboard: the mouse can leave the arrow on its way to the box, and hiding
+		// it then would make the number impossible to reach.
+		const bool shown = mState != Stop || m_onViewParameters.isEditing();
+		parameter->setVisible(shown);
+		if (shown && m_sceneView != nullptr) {
+			// The box sits next to the arrow tip, the way FreeCAD puts the spin box next
+			// to the point the number belongs to. The tip is in world space; the box is
+			// a Qt child of the viewport, so it takes viewport pixels.
+			const Maths::FVector2 screen = m_sceneView->worldToScreen(Maths::FVector3{
+				mInternal->center.x(), mInternal->center.y(), mInternal->center.z() });
+			parameter->setScreenPosition(screen.x + 18.0f, screen.y - 12.0f);
+			if (!parameter->isSet()) {
+				parameter->setValue(getLength());
+			}
+		}
+		m_onViewParameters.update();
+	}
+
+	void AxisTranslationWidget::endLengthEdit()
+	{
+		if (mState != AxisT) {
+			return;
+		}
+		mState = Hot;
+		mInternal->viewData.setTriangleFace("Arrow", Eigen::Vector4<uint8_t>(255, 255, 255, 0));
+	}
+
+	void AxisTranslationWidget::onSetActive(bool p_flag)
+	{
+		if (p_flag) {
+			return;
+		}
+		// A handle that goes away must not leave its box behind: the box is a child of
+		// the viewport, not of this widget, so nothing else would take it down.
+		mState = Stop;
+		if (OnViewParameter* parameter = m_onViewParameters.at(0)) {
+			parameter->release();
+			parameter->setVisible(false);
+		}
+		m_onViewParameters.update();
+	}
+
 	void AxisTranslationWidget::onLeftMousePressed()
 	{
 		if(mState==Hot) {
@@ -153,6 +232,12 @@ class AxisTranslationWidget::Internal {
 				mState = AxisT;
 				mInternal->viewData.setTriangleFace("Arrow", Eigen::Vector4<uint8_t>(255, 0, 255, 255));
 				mInternal->transLatePick.startPick(mInternal->normal, mInternal->center);
+				// The drag is also the moment to type a length: the box takes the
+				// keyboard, released so that this drag starts from the mouse's value.
+				if (OnViewParameter* parameter = m_onViewParameters.at(0)) {
+					parameter->release();
+					parameter->setFocus();
+				}
 			}
 		}
 	}
@@ -185,6 +270,10 @@ class AxisTranslationWidget::Internal {
 			if (mInternal->curHitTarget == "") {
 				mState = Stop;
 				mInternal->viewData.setTriangleFace("Arrow", Eigen::Vector4<uint8_t>(255, 255, 255, 0));
+				// The keyboard goes back to the viewport with the handle.
+				if (OnViewParameter* parameter = m_onViewParameters.at(0)) {
+					parameter->release();
+				}
 			}
 		}
 		else if (mState==AxisT) {

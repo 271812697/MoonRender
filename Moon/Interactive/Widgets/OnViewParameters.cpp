@@ -31,8 +31,21 @@ namespace MOON
 		}
 	}
 
-	OnViewParameter::OnViewParameter(std::string p_label) : m_label(std::move(p_label))
+	OnViewParameter::OnViewParameter(std::string p_label, bool p_show_label)
+		: m_label(std::move(p_label)), m_showLabel(p_show_label)
 	{
+	}
+
+	OnViewParameter::~OnViewParameter()
+	{
+		// The frame is parented to the viewport, not to this QObject, so its lifetime is
+		// not tied to ours by Qt: take it down with us. The destroyed connection below
+		// clears the pointers when the viewport got there first.
+		if (m_frame != nullptr) {
+			delete m_frame;
+			m_frame = nullptr;
+			m_edit = nullptr;
+		}
 	}
 
 	void OnViewParameter::buildWidget(QWidget* p_parent)
@@ -42,20 +55,43 @@ namespace MOON
 		}
 
 		m_frame = new QWidget(p_parent);
+		// The frame lives under the viewport, so the viewport may destroy it before this
+		// object: forget it then instead of holding a dangling pointer.
+		QObject::connect(m_frame, &QObject::destroyed, this, [this]() {
+			m_frame = nullptr;
+			m_edit = nullptr;
+		});
 		// The mouse goes straight through the box and into the viewport under it, the way
 		// FreeCAD's spin box does: the box is there to be typed in, and clicking next to it
 		// is still how the geometry is placed with the cursor.
 		m_frame->setAttribute(Qt::WA_TransparentForMouseEvents);
-		m_frame->setStyleSheet(
-			"QWidget { background: rgba(38, 38, 43, 210); border-radius: 3px; }"
-			"QLabel { color: #c8c8cc; }"
-			"QLineEdit { background: rgba(22, 22, 26, 220); color: #ffffff;"
-			" border: 1px solid #6c6c74; border-radius: 2px; padding: 1px 3px; }");
+		if (m_showLabel) {
+			m_frame->setStyleSheet(
+				"QWidget { background: rgba(38, 38, 43, 210); border-radius: 3px; }"
+				"QLabel { color: #c8c8cc; }"
+				"QLineEdit { background: rgba(22, 22, 26, 220); color: #ffffff;"
+				" border: 1px solid #6c6c74; border-radius: 2px; padding: 1px 3px; }");
+		}
+		else {
+			// The input alone: no pill, no fill, no label - only the digits and a border.
+			// The digits are dark because the viewport they sit over is light; on a dark
+			// scene this is the colour to change.
+			m_frame->setStyleSheet(
+				"QWidget { background: transparent; }"
+				"QLineEdit { background: transparent; color: #1c1c1c;"
+				" border: 1px solid rgba(40, 40, 40, 200); border-radius: 2px;"
+				" padding: 1px 3px; selection-background-color: rgba(42, 130, 218, 180);"
+				" selection-color: #ffffff; }");
+		}
 
 		auto* layout = new QHBoxLayout(m_frame);
-		layout->setContentsMargins(6, 2, 6, 2);
-		layout->setSpacing(6);
-		layout->addWidget(new QLabel(QString::fromStdString(m_label), m_frame));
+		const int marginX = m_showLabel ? 6 : 0;
+		const int marginY = m_showLabel ? 2 : 0;
+		layout->setContentsMargins(marginX, marginY, marginX, marginY);
+		layout->setSpacing(m_showLabel ? 6 : 0);
+		if (m_showLabel) {
+			layout->addWidget(new QLabel(QString::fromStdString(m_label), m_frame));
+		}
 
 		m_edit = new QLineEdit(m_frame);
 		m_edit->setFixedWidth(78);
@@ -246,12 +282,11 @@ namespace MOON
 				m_edit->setSelection(0, m_edit->text().size());
 			}
 		}
-		m_isEditing = m_edit->hasFocus();
 	}
 
-	OnViewParameter& OnViewParameters::add(const std::string& p_label)
+	OnViewParameter& OnViewParameters::add(const std::string& p_label, bool p_show_label)
 	{
-		m_parameters.emplace_back(std::make_unique<OnViewParameter>(p_label));
+		m_parameters.emplace_back(std::make_unique<OnViewParameter>(p_label, p_show_label));
 		OnViewParameter& parameter = *m_parameters.back();
 		parameter.m_owner = this;
 		parameter.buildWidget(BoxParent());
@@ -359,6 +394,12 @@ namespace MOON
 	void OnViewParameters::update()
 	{
 		for (auto& parameter : m_parameters) {
+			// The set can be configured before the viewport exists (a handler built at
+			// start-up, for instance): build its box on the first update that can reach a
+			// parent, instead of leaving it without a widget forever.
+			if (parameter->m_frame == nullptr) {
+				parameter->buildWidget(BoxParent());
+			}
 			parameter->update();
 		}
 	}
