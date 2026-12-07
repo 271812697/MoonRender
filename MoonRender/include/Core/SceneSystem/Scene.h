@@ -14,7 +14,7 @@
 #include <Core/ECS/Managers/LightManager.h>
 #include <Core/ECS/Managers/MaterialRendererManager.h>
 #include <Core/ECS/Managers/ReflectionProbeManager.h>
-#include <Core/ECS/Components/CModelRenderer.h>
+
 #include <Core/SceneSystem/BvhService.h>
 #include <Core/SceneSystem/Intersection.h>
 #include <Rendering/Geometry/bbox.h>

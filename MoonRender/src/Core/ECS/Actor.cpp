@@ -2,8 +2,8 @@
 #include <tinyxml2.h>
 
 #include <Core/ECS/Actor.h>
-#include <Core/ECS/Components/CMaterialRenderer.h>
-#include <Core/ECS/Components/CModelRenderer.h>
+
+
 
 #include <Core/SceneSystem/Scene.h>
 
@@ -18,7 +18,7 @@ Core::ECS::Actor::Actor(int64_t p_actorID, const std::string& p_name, const std:
 	m_name(p_name),
 	m_tag(p_tag),
 	m_playing(p_playing),
-	transform(*this)
+	transform()
 {
 	CreatedEvent.Invoke(*this);
 }
@@ -102,7 +102,7 @@ void Core::ECS::Actor::SetScene(Core::SceneSystem::Scene& p_scene)
 	}
 
 	// the transform is a member of the actor, not a store entry: attach it explicitly
-	transform.OnAttachToScene(p_scene);
+	transform.Attach(p_scene.GetTransformManager(), m_entity);
 	m_componentRegistry->AttachComponents(m_entity, p_scene);
 }
 
@@ -120,7 +120,7 @@ void Core::ECS::Actor::DetachFromScene()
 			m_entityInfo = nullptr;
 		}
 
-		transform.OnDetachFromScene();
+		transform.Detach();
 		m_componentRegistry->DetachComponents(m_entity);
 		m_scene = nullptr;
 	}
@@ -421,12 +421,6 @@ bool Core::ECS::Actor::RemoveComponent(Core::ECS::Components::AComponent& p_comp
 
 bool Core::ECS::Actor::HasComponent(const std::string& compName)const
 {
-	// the transform is a member of the actor, not a store entry
-	if (const_cast<Components::CTransform&>(transform).GetName() == compName)
-	{
-		return true;
-	}
-
 	bool found = false;
 	ForEachComponent([&](Components::AComponent& component)
 	{
@@ -441,7 +435,6 @@ bool Core::ECS::Actor::HasComponent(const std::string& compName)const
 std::vector<Core::ECS::Components::AComponent*> Core::ECS::Actor::GetComponents()
 {
 	std::vector<Components::AComponent*> result;
-	result.push_back(&transform);
 	ForEachComponent([&result](Components::AComponent& component)
 	{
 		result.push_back(&component);
@@ -463,15 +456,17 @@ void Core::ECS::Actor::OnSerialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNo
 	tinyxml2::XMLNode* componentsNode = p_doc.NewElement("components");
 	actorNode->InsertEndChild(componentsNode);
 
-	/* The transform is a member of the actor (it predates the stores). It is written first so
-	 * that the component order of the files stays the same. */
+	/* The pose is the entity's transform row (stage S6 of docs/FeatureRebuild.md): written from
+	 * the row, because the actor only keeps a handle to it now. */
 	{
 		tinyxml2::XMLNode* componentNode = p_doc.NewElement("component");
 		componentsNode->InsertEndChild(componentNode);
-		Core::Helpers::Serializer::SerializeString(p_doc, componentNode, "type", typeid(Components::CTransform).name());
+		Core::Helpers::Serializer::SerializeString(p_doc, componentNode, "type", "Transform");
 		tinyxml2::XMLElement* data = p_doc.NewElement("data");
 		componentNode->InsertEndChild(data);
-		transform.OnSerialize(p_doc, data);
+		Core::Helpers::Serializer::SerializeVec3(p_doc, data, "position", transform.GetLocalPosition());
+		Core::Helpers::Serializer::SerializeQuat(p_doc, data, "rotation", transform.GetLocalRotation());
+		Core::Helpers::Serializer::SerializeVec3(p_doc, data, "scale", transform.GetLocalScale());
 	}
 
 	ForEachComponent([&](Components::AComponent& component)
@@ -523,16 +518,19 @@ void Core::ECS::Actor::OnDeserialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XML
 			while (currentComponent)
 			{
 				std::string componentType = currentComponent->FirstChildElement("type")->GetText();
-				Core::ECS::Components::AComponent* component = nullptr;
+				tinyxml2::XMLElement* data = currentComponent->FirstChildElement("data");
 
-				// TODO: Use component name instead of typeid (unsafe)
-				if (componentType == typeid(Components::CTransform).name())			component = &transform;
-
-				else if (componentType == typeid(Components::CModelRenderer).name())			component = &AddComponent<Core::ECS::Components::CModelRenderer>();
-				else if (componentType == typeid(Components::CMaterialRenderer).name())		component = &AddComponent<Core::ECS::Components::CMaterialRenderer>();
-
-				if (component)
-					component->OnDeserialize(p_doc, currentComponent->FirstChildElement("data"));
+				// The pose lives in the entity's transform row (stage S6). Nothing else is read
+				// any more: what a scene carries is the managers' rows.
+				if (componentType == "Transform" && data != nullptr)
+				{
+					transform.SetLocalPosition(
+						Core::Helpers::Serializer::DeserializeVec3(p_doc, data, "position"));
+					transform.SetLocalRotation(
+						Core::Helpers::Serializer::DeserializeQuat(p_doc, data, "rotation"));
+					transform.SetLocalScale(
+						Core::Helpers::Serializer::DeserializeVec3(p_doc, data, "scale"));
+				}
 
 				currentComponent = currentComponent->NextSiblingElement("component");
 			}

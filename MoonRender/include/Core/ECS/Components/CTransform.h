@@ -1,5 +1,4 @@
 ﻿#pragma once
-#include "Core/ECS/Components/AComponent.h"
 #include "Core/ECS/Managers/TransformManager.h"
 #include "Rendering/Entities/ITransform.h"
 #include <Maths/FTransform.h>
@@ -18,21 +17,17 @@ namespace Core::ECS::Components
 	 *
 	 * It also implements Rendering::Entities::ITransform, so cameras/lights hold a pointer to
 	 * this component instead of a Maths::FTransform&. */
-	class CTransform : public AComponent, public ::Rendering::Entities::ITransform
+	class CTransform : public ::Rendering::Entities::ITransform
 	{
 	public:
-		CTransform(ECS::Actor& p_owner, struct Maths::FVector3 p_localPosition = Maths::FVector3(0.0f, 0.0f, 0.0f), Maths::FQuaternion p_localRotation = Maths::FQuaternion::Identity, struct Maths::FVector3 p_localScale = Maths::FVector3(1.0f, 1.0f, 1.0f));
-		~CTransform() override;
+		CTransform(struct Maths::FVector3 p_localPosition = Maths::FVector3(0.0f, 0.0f, 0.0f), Maths::FQuaternion p_localRotation = Maths::FQuaternion::Identity, struct Maths::FVector3 p_localScale = Maths::FVector3(1.0f, 1.0f, 1.0f));
+		~CTransform();
 
-		/* ECS plumbing: called when the actor enters / leaves a scene. */
-		void OnAttachToScene(Core::SceneSystem::Scene& p_scene) override;
-		void OnDetachFromScene() override;
-
+		/* ECS plumbing: the actor calls these when it enters / leaves a scene. */
 		void Attach(Core::ECS::TransformManager& p_manager, utils::Entity p_entity);
 		void Detach();
 		bool IsAttached() const;
 
-		std::string GetName() override;
 		void SetParent(CTransform& p_parent);
 		bool RemoveParent();
 		bool HasParent() const;
@@ -61,8 +56,6 @@ namespace Core::ECS::Components
 		Maths::FVector3 GetLocalForward() const;
 		Maths::FVector3 GetLocalUp() const;
 		Maths::FVector3 GetLocalRight() const;
-		virtual void OnSerialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_node) override;
-		virtual void OnDeserialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_node) override;
 	private:
 		void SetLocalMatrix(const Maths::FMatrix4& p_matrix);
 

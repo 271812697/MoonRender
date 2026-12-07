@@ -1,5 +1,5 @@
-#include <Core/ECS/Components/CMaterialRenderer.h>
-#include <Core/ECS/Components/CModelRenderer.h>
+#include <Ecs/MaterialOps.h>
+#include <Ecs/RenderableOps.h>
 #include <Core/SceneSystem/Intersection.h>
 #include "DebugSceneRenderer.h"
 #include "GridRenderPass.h"

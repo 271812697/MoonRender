@@ -1,5 +1,5 @@
 ﻿#include <ranges>
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/MaterialOps.h>
 #include <Core/Rendering/EngineDrawableDescriptor.h>
 #include "GizmoRenderPass.h"
 #include "Core/Global/ServiceLocator.h"

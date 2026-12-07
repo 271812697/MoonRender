@@ -3,6 +3,7 @@
 #include "Core/SceneSystem/Scene.h"
 #include "feature/Feature.h"
 #include "feature/FeatureOps.h"
+#include <Ecs/RenderableOps.h>
 #include "core/component/CTopoShape.h"
 #include "core/JobSystem.h"
 #include "io_occ_step.h"
@@ -10,7 +11,7 @@
 
 #include "core/Global/ServiceLocator.h"
 #include "editor/UI/TreeViewPanel/treesync.h"
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/MaterialOps.h>
 #include <renderer/SceneView.h>
 namespace MOON {
     // ?? STEP ????????
@@ -191,8 +192,8 @@ namespace MOON {
 					actor.SetParent(parent);
 					auto faceModel = new ::Rendering::Resources::Model(std::string("_faceModel") + std::to_string(i));
 
-					auto& modelRender = actor.AddComponent<Core::ECS::Components::CModelRenderer>();
-					modelRender.SetModel(faceModel);
+					// The model is a row of the scene's RenderableManager (stage S6).
+					Ecs::SetModel(actor, faceModel);
 					std::vector<::Rendering::Geometry::Vertex> meshVertices;
 					meshVertices.reserve(domains[i].vertex.size());
 					for (const auto& source : domains[i].vertex)
@@ -219,12 +220,11 @@ namespace MOON {
 						0,
 						::Rendering::Settings::EPrimitiveMode::TRIANGLES);
 
-					modelRender.GetModel()->AddMesh(mesh);
-					modelRender.GetModel()->computeBoxAndShpere();
+					// The model the row holds (stage S6): the same one Ecs::SetModel above put there.
+					Ecs::ModelOf(actor)->AddMesh(mesh);
+					Ecs::ModelOf(actor)->computeBoxAndShpere();
 
-					auto& matRender = actor.AddComponent<::Core::ECS::Components::CMaterialRenderer>();
-					matRender.SetMaterialInstanceAtIndex(0, LoadTestMat()->CreateInstance());
-					matRender.UpdateMaterialList();
+					Ecs::SetMaterialInstanceAtIndex(actor, 0, LoadTestMat()->CreateInstance());
 					GetTreeViewSync.Add(actor.GetEntity());
 				}
 			}

@@ -3,13 +3,14 @@
 #include "editor/UI/TreeViewPanel/treesync.h"
 #include "renderer/SceneView.h"
 #include "Core/Global/ServiceLocator.h"
-#include "Core/ECS/Components/CMaterialRenderer.h"
+#include <Ecs/MaterialOps.h>
 #include <Ecs/LightManager.h>
+#include <Ecs/RenderableOps.h>
 #include "Settings/DebugSetting.h"
 #include "io/io_occ_step.h"
 #include "core/log.h"
 #include "Core/Global/ServiceLocator.h"
-#include "Core/ECS/Components/CMaterialRenderer.h"
+#include <Ecs/MaterialOps.h>
 #include <Core/ResourceManagement/MaterialManager.h>
 #include <Core/ResourceManagement/ModelManager.h>
 #include <Core/ResourceManagement/ShaderManager.h>
@@ -193,11 +194,10 @@ namespace MOON {
 		
 				auto& actor = scene->CreateActor(sceneName);
 				GetTreeViewSync.Add(actor.GetEntity());
-				actor.AddComponent<Core::ECS::Components::CModelRenderer>().SetModel(model);
+				// The model is a row of the scene's RenderableManager (stage S6) - no component.
+				Ecs::SetModel(actor, model);
 				//actor.GetComponent<Core::ECS::Components::CTransform>()->SetMatrix(xform.data);
-				auto& materilaRener = actor.AddComponent<Core::ECS::Components::CMaterialRenderer>();
-				materilaRener.SetMaterialAtIndex(0, tempMat->DefaultInstance());
-				materilaRener.UpdateMaterialList();
+				Ecs::SetMaterialAtIndex(actor, 0, tempMat->DefaultInstance());
 			}
 
 		}
@@ -902,17 +902,15 @@ namespace MOON {
 							actor.SetName(name);
 
 							auto mesh = Core::Global::ServiceLocator::Get<Core::ResourceManagement::ModelManager>().GetResource(prims[i].path);
-							actor.AddComponent<Core::ECS::Components::CModelRenderer>().SetModel(mesh);
+							Ecs::SetModel(actor, mesh);
 
-							actor.GetComponent<Core::ECS::Components::CTransform>()->SetMatrix(localMat.data);
-							auto& materilaRener = actor.AddComponent<Core::ECS::Components::CMaterialRenderer>();
+							actor.transform.SetMatrix(localMat.data);
 							if (prims[i].materialIndex < 0) {
 								assert(false);
 							}
 
 							auto mat = Core::Global::ServiceLocator::Get<Core::ResourceManagement::MaterialManager>().GetResource(materilaMap[prims[i].materialIndex < 0 ? 0 : prims[i].materialIndex]);
-							materilaRener.SetMaterialAtIndex(0, mat->DefaultInstance());
-							materilaRener.UpdateMaterialList();
+							Ecs::SetMaterialAtIndex(actor, 0, mat->DefaultInstance());
 
 						}
 					}
@@ -925,7 +923,7 @@ namespace MOON {
 						GetTreeViewSync.Add(actor.GetEntity());
 						actor.SetParent(*scene->FindActorByID(parentActorIdx));
 						actor.SetName(name);
-						actor.GetComponent<Core::ECS::Components::CTransform>()->SetMatrix(localMat.data);
+						actor.transform.SetMatrix(localMat.data);
 						for (size_t i = 0; i < gltfNode.children.size(); i++)
 						{
 							indexStack.push_back(gltfNode.children[i]);

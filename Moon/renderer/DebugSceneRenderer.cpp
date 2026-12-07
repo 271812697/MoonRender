@@ -1,4 +1,4 @@
-﻿#include <Core/ECS/Components/CMaterialRenderer.h>
+﻿#include <Ecs/MaterialOps.h>
 
 #include <Core/Rendering/EngineDrawableDescriptor.h>
 #include <Core/Rendering/ReflectionRenderFeature.h>

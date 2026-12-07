@@ -6,8 +6,8 @@
 #include <filesystem>
 #include <vector>
 
-#include <Core/ECS/Components/CMaterialRenderer.h>
-#include <Core/ECS/Components/CModelRenderer.h>
+#include <Ecs/MaterialOps.h>
+#include <Ecs/RenderableOps.h>
 #include <Ecs/LightManager.h>
 #include <Ecs/PostProcessManager.h>
 #include <Core/Rendering/PostProcess/BloomEffect.h>
@@ -663,10 +663,8 @@ void Editor::Panels::PreviewView::BuildPreviewMesh()
 		m_previewActor->transform.SetLocalPosition(
 			{ -center.x * scale, -center.y * scale, -center.z * scale });
 
-		if (auto* renderer = m_previewActor->GetComponent<::Core::ECS::Components::CModelRenderer>())
-		{
-			renderer->SetModel(m_previewModel.get());
-		}
+		// The model of the preview target is a row of the scene's RenderableManager (stage S6).
+		Ecs::SetModel(*m_previewActor, m_previewModel.get());
 	}
 
 	delete previous;
@@ -676,11 +674,11 @@ void Editor::Panels::PreviewView::BuildScene()
 {
 	using namespace ::Core::ECS::Components;
 
-	// The actor that shows the material. The model renderer goes in first: the material renderer
-	// reads the model's material list while constructing.
+	// The actor that shows the material. The model goes on its renderable row first (stage S6:
+	// the row, not a component), the material renderer reads it while constructing.
 	m_previewActor = &m_scene.CreateActor("Preview Target");
-	m_previewActor->AddComponent<CModelRenderer>().SetModel(m_previewModel.get());
-	m_previewActor->AddComponent<CMaterialRenderer>();
+	Ecs::SetModel(*m_previewActor, m_previewModel.get());
+	Ecs::EnsureMaterials(*m_previewActor);
 
 	// The rig the scene view builds around its focus (see SceneView::Update): a key, a fill and
 	// two rims, plus a head light on the camera. Only the intensities live here - the positions
@@ -864,10 +862,7 @@ void Editor::Panels::PreviewView::SetMaterial(::Core::Resources::MaterialAsset* 
 {
 	m_material = p_material;
 
-	auto* materials = m_previewActor != nullptr
-		? m_previewActor->GetComponent<::Core::ECS::Components::CMaterialRenderer>()
-		: nullptr;
-	if (materials == nullptr)
+	if (m_previewActor == nullptr || Ecs::MaterialsOf(*m_previewActor) == nullptr)
 	{
 		return;
 	}
@@ -887,11 +882,11 @@ void Editor::Panels::PreviewView::SetMaterial(::Core::Resources::MaterialAsset* 
 
 		// Fill every slot: a loaded model (the material sphere) may split its geometry by
 		// material, and the preview shows the same material on all of it.
-		materials->FillWithMaterial(*m_previewInstance);
+		Ecs::FillWithMaterial(*m_previewActor, *m_previewInstance);
 	}
 	else
 	{
-		materials->RemoveAllMaterials();
+		Ecs::RemoveAllMaterials(*m_previewActor);
 	}
 }
 

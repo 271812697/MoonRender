@@ -15,7 +15,7 @@
 #include <ThirdParty/imgui/imgui/imgui.h>
 #include "core/ViewTool.h"
 
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/MaterialOps.h>
 #include "Core/Global/ServiceLocator.h"
 #include <tracy/Tracy.hpp>
 namespace MOON {

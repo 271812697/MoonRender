@@ -3,8 +3,8 @@
 #include <iostream>
 #include "renderer/SceneView.h"
 #include <Core/ResourceManagement/MaterialManager.h>
-#include <Core/ECS/Components/CMaterialRenderer.h>
-#include <Core/ECS/Components/CModelRenderer.h>
+#include <Ecs/MaterialOps.h>
+#include <Ecs/RenderableOps.h>
 #include "Core/ResourceManagement/ModelManager.h"
 #include "editor/UI/TreeViewPanel/treesync.h"
 #include "Core/Global/ServiceLocator.h"

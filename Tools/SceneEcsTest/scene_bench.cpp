@@ -9,7 +9,7 @@
 // Build: see CMakeLists.txt (scene_bench target).
 
 #include <Core/SceneSystem/Scene.h>
-#include <Core/ECS/Components/CModelRenderer.h>
+#include <Ecs/RenderableOps.h>
 
 #include <Ecs/ManagerSet.h>
 
@@ -114,7 +114,7 @@ int main(int argc, char** argv)
 		auto s0 = Clock::now();
 		Core::ECS::Actor& actor = scene->CreateActor("Actor" + std::to_string(i));
 		auto s1 = Clock::now();
-		actor.AddComponent<Core::ECS::Components::CModelRenderer>();
+		Ecs::EnsureRenderable(actor);
 		auto s2 = Clock::now();
 		actor.transform.SetLocalPosition({ static_cast<float>(i), 0.0f, 0.0f });
 		auto s3 = Clock::now();
@@ -145,7 +145,7 @@ int main(int argc, char** argv)
 	size_t found = 0;
 	for (Core::ECS::Actor* actor : actors)
 	{
-		found += actor->GetComponent<Core::ECS::Components::CModelRenderer>() != nullptr ? 1 : 0;
+		found += scene->GetRenderableManager().HasComponent(actor->GetEntity()) ? 1 : 0;
 	}
 	auto t4 = Clock::now();
 

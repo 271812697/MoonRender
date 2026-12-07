@@ -1,7 +1,7 @@
 #pragma once
 #include <Rendering/Data/PipelineState.h>
 #include <Core/ECS/Actor.h>
-#include <Core/ECS/Components/CModelRenderer.h>
+#include <Ecs/RenderableOps.h>
 #include <Core/Rendering/SceneRenderer.h>
 #include <Core/Resources/MaterialAsset.h>
 #include <Core/SceneSystem/SceneManager.h>

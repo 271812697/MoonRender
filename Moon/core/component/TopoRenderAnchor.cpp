@@ -3,8 +3,8 @@
 #include "core/component/CTopoShape.h"
 
 #include <Core/ECS/Actor.h>
-#include <Core/ECS/Components/CMaterialRenderer.h>
-#include <Core/ECS/Components/CModelRenderer.h>
+#include <Ecs/MaterialOps.h>
+#include <Ecs/RenderableOps.h>
 #include <Core/Global/ServiceLocator.h>
 #include <Core/ResourceManagement/MaterialManager.h>
 #include <Core/ResourceManagement/ModelManager.h>
@@ -39,7 +39,9 @@ namespace
 		Core::ECS::Actor& p_anchor)
 	{
 		auto* model = new ::Rendering::Resources::Model(p_modelName);
-		p_anchor.GetComponent<Core::ECS::Components::CModelRenderer>()->SetModel(model);
+		// The model goes on the entity's renderable row (stage S6 of docs/FeatureRebuild.md):
+		// the row is made on demand, and there is no component object to ask.
+		Ecs::SetModel(p_anchor, model);
 		Core::Global::ServiceLocator::Get<Core::ResourceManagement::ModelManager>()
 			.RegisterResource(p_modelName, model);
 		(void)p_ownerName;
@@ -76,8 +78,8 @@ namespace MOON
 			{
 				child->SetTag("TopoRender");
 				child->SetParent(p_owner);
-				child->AddComponent<Core::ECS::Components::CModelRenderer>();
-				child->AddComponent<Core::ECS::Components::CMaterialRenderer>();
+				// Both rows are made on demand: the renderable by Ecs::SetModel below, the
+				// materials by Ecs::SetMaterialInstanceAtIndex (stage S6).
 			}
 
 			const std::string suffix = std::to_string(p_owner.GetID());
@@ -88,33 +90,26 @@ namespace MOON
 			// The four CAD materials are assets (CADFace / CADFaceTransparent / CADLine /
 			// CADPoint under :Materials/), so the resource manager already holds the one instance
 			// of each that the document shares: every shape just draws with its own instance.
-			auto& faceRenderer = *anchor.faces
-				->GetComponent<Core::ECS::Components::CMaterialRenderer>();
-			auto& edgeRenderer = *anchor.edges
-				->GetComponent<Core::ECS::Components::CMaterialRenderer>();
-			auto& vertexRenderer = *anchor.vertices
-				->GetComponent<Core::ECS::Components::CMaterialRenderer>();
+
 
 			if (auto* faceMaterial = LoadCadMaterial(":Materials/CADFace.mat"))
 			{
-				faceRenderer.SetMaterialInstanceAtIndex(0, faceMaterial->CreateInstance());
+				Ecs::SetMaterialInstanceAtIndex(*anchor.faces, 0, faceMaterial->CreateInstance());
 			}
 			if (auto* transparentMaterial = LoadCadMaterial(":Materials/CADFaceTransparent.mat"))
 			{
-				faceRenderer.SetMaterialInstanceAtIndex(1, transparentMaterial->CreateInstance());
+				Ecs::SetMaterialInstanceAtIndex(*anchor.faces, 1, transparentMaterial->CreateInstance());
 			}
 			if (auto* lineMaterial = LoadCadMaterial(":Materials/CADLine.mat"))
 			{
-				edgeRenderer.SetMaterialInstanceAtIndex(0, lineMaterial->CreateInstance());
+				Ecs::SetMaterialInstanceAtIndex(*anchor.edges, 0, lineMaterial->CreateInstance());
 			}
 			if (auto* pointMaterial = LoadCadMaterial(":Materials/CADPoint.mat"))
 			{
-				vertexRenderer.SetMaterialInstanceAtIndex(0, pointMaterial->CreateInstance());
+				Ecs::SetMaterialInstanceAtIndex(*anchor.vertices, 0, pointMaterial->CreateInstance());
 			}
 
-			faceRenderer.UpdateMaterialList();
-			edgeRenderer.UpdateMaterialList();
-			vertexRenderer.UpdateMaterialList();
+
 
 			// The colour the shape carries goes on the material now that there is one: the
 			// component is made before these render anchors are, so a colour that arrived earlier
@@ -155,13 +150,9 @@ namespace MOON
 				{
 					continue;
 				}
-				if (auto* renderer
-					= child->GetComponent<Core::ECS::Components::CModelRenderer>())
+				if (auto* model = Ecs::ModelOf(*child))
 				{
-					if (auto* model = renderer->GetModel())
-					{
-						model->ClearMeshes();
-					}
+					model->ClearMeshes();
 				}
 			}
 		}

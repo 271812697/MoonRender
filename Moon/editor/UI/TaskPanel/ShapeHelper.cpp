@@ -14,7 +14,7 @@
 #include "feature/FeatureBody.h"
 #include "feature/FeatureOps.h"
 #include <algorithm>
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/MaterialOps.h>
 #include <tracy/Tracy.hpp>
 #include <GProp_GProps.hxx>
 #include <BRepGProp.hxx>
@@ -151,8 +151,8 @@ namespace MOON {
 				Part::TopoShape& topo = topoComp->GetTopoShape();
 				topo.setShape(mInternal->m_previewShape);
 				topoComp->discretizationShape();
-				auto MatRender = mInternal->m_previewActor->GetChild("AllFaces")->GetComponent<Core::ECS::Components::CMaterialRenderer>();
-				::Rendering::Data::MaterialInstance* tempMat = MatRender->GetMaterialAtIndex(0);
+				auto* previewFaces = mInternal->m_previewActor->GetChild("AllFaces");
+				::Rendering::Data::MaterialInstance* tempMat = Ecs::MaterialAtIndex(*previewFaces, 0);
 				tempMat->SetProperty("u_Albedo", Maths::FVector4(mPreviewOption.r, mPreviewOption.g, mPreviewOption.b, mPreviewOption.a));
 				if (mPreviewOption.isTransparent) {
 					// Both styles are spelled out completely: a panel can switch

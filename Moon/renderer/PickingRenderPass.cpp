@@ -1,5 +1,5 @@
 #include <ranges>
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/MaterialOps.h>
 #include "core/component/TopoRenderAnchor.h"
 #include <cstring>
 #include <glad/glad.h>

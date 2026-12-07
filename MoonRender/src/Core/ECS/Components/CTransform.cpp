@@ -5,23 +5,12 @@
 
 #include <utils/Entity.h>
 
-Core::ECS::Components::CTransform::CTransform(ECS::Actor& p_owner, Maths::FVector3 p_localPosition, Maths::FQuaternion p_localRotation, Maths::FVector3 p_localScale) :
-	AComponent(p_owner)
+Core::ECS::Components::CTransform::CTransform(Maths::FVector3 p_localPosition, Maths::FQuaternion p_localRotation, Maths::FVector3 p_localScale)
 {
 	m_transform.GenerateMatricesLocal(p_localPosition, p_localRotation, p_localScale);
 }
 
 Core::ECS::Components::CTransform::~CTransform()
-{
-	Detach();
-}
-
-void Core::ECS::Components::CTransform::OnAttachToScene(Core::SceneSystem::Scene& p_scene)
-{
-	Attach(p_scene.GetTransformManager(), owner.GetEntity());
-}
-
-void Core::ECS::Components::CTransform::OnDetachFromScene()
 {
 	Detach();
 }
@@ -80,11 +69,6 @@ void Core::ECS::Components::CTransform::Detach()
 bool Core::ECS::Components::CTransform::IsAttached() const
 {
 	return m_manager != nullptr && m_instance != 0;
-}
-
-std::string Core::ECS::Components::CTransform::GetName()
-{
-	return "Transform";
 }
 
 void Core::ECS::Components::CTransform::SetParent(CTransform& p_parent)
@@ -392,22 +376,4 @@ Maths::FVector3 Core::ECS::Components::CTransform::GetLocalRight() const
 	}
 
 	return m_transform.GetLocalRight();
-}
-
-void Core::ECS::Components::CTransform::OnSerialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_node)
-{
-	Core::Helpers::Serializer::SerializeVec3(p_doc, p_node, "position", GetLocalPosition());
-	Core::Helpers::Serializer::SerializeQuat(p_doc, p_node, "rotation", GetLocalRotation());
-	Core::Helpers::Serializer::SerializeVec3(p_doc, p_node, "scale", GetLocalScale());
-}
-
-void Core::ECS::Components::CTransform::OnDeserialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_node)
-{
-	Maths::FVector3 const position = Core::Helpers::Serializer::DeserializeVec3(p_doc, p_node, "position");
-	Maths::FQuaternion const rotation = Core::Helpers::Serializer::DeserializeQuat(p_doc, p_node, "rotation");
-	Maths::FVector3 const scale = Core::Helpers::Serializer::DeserializeVec3(p_doc, p_node, "scale");
-
-	SetLocalPosition(position);
-	SetLocalRotation(rotation);
-	SetLocalScale(scale);
 }

@@ -10,7 +10,7 @@
 #include <Rendering/Backend/BackendResources.h>
 #include <Rendering/Context/Driver.h>
 #include <Rendering/Resources/Texture.h>
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/MaterialOps.h>
 #include <Core/Global/ServiceLocator.h>
 #include <Core/ResourceManagement/MaterialManager.h>
 #include <Core/ResourceManagement/ModelManager.h>
@@ -491,13 +491,13 @@ namespace Core::SceneSystem
 				if (inst.meshID != i) continue;
 				auto actor = scene->GetActor(inst.entity);
 				if (!actor) break;
-				auto matList = actor->GetComponent<::Core::ECS::Components::CMaterialRenderer>();
-				if (!matList && actor->GetParent())
+				// The materials are a row of the scene's MaterialManager (stage S6); a topology
+				// leaf takes them from the anchor it hangs under.
+				auto* mat = Ecs::MaterialAtIndex(*actor, 0);
+				if (mat == nullptr && actor->GetParent() != nullptr)
 				{
-					matList = actor->GetParent()->GetComponent<::Core::ECS::Components::CMaterialRenderer>();
+					mat = Ecs::MaterialAtIndex(*actor->GetParent(), 0);
 				}
-				if (!matList) break;
-				auto mat = matList->GetMaterialAtIndex(0);
 				if (!mat) break;
 				auto prop = mat->GetProperty("domainColorTex");
 				if (!prop.has_value()) break;
@@ -754,9 +754,9 @@ namespace Core::SceneSystem
 					auto mid = triMeshInstances[instanceId].meshID;
 					auto actor = scene->GetActor(triMeshInstances[instanceId].entity);
 					if (actor->HasComponent("CTopoShape")) {
-						auto matList = actor->GetChild("AllFaces")->GetComponent<Core::ECS::Components::CMaterialRenderer>();
-						if (matList) {
-							auto mat = matList->GetMaterialAtIndex(0);
+						auto* faces = actor->GetChild("AllFaces");
+						if (faces != nullptr) {
+							auto mat = Ecs::MaterialAtIndex(*faces, 0);
 							if (mat) {
 								mat->AddFeature("TRIANGLE_INFO");
 								auto& tfo=it.second;

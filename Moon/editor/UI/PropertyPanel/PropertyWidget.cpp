@@ -1,8 +1,8 @@
 #pragma once
 #include "PropertyWidget.h"
 #include "core/ECS/Actor.h"
-#include "core/ECS/Components/CMaterialRenderer.h"
-#include "Core/ECS/Components/CModelRenderer.h"
+#include <Ecs/MaterialOps.h>
+#include <Ecs/RenderableOps.h>
 #include <Ecs/LightManager.h>
 #include <Ecs/PostProcessManager.h>
 #include <Core/Rendering/PostProcess/BloomEffect.h>
@@ -343,10 +343,17 @@ namespace MOON {
 		}
 		Ecs::PostProcessManager* m_stacks = nullptr;
 	};
+	/** The transform section of the actor inspector.
+	 *
+	 * The pose is the entity's TransformManager row; the actor only keeps a handle to it (see
+	 * CTransform). Stage S6 of docs/FeatureRebuild.md: the handle is no longer a component, so
+	 * the panel adds this section for every actor instead of finding it in a store. */
 	class TransFormPropertyComponent:public ActorPropertyComponent
 	{
 	public:
-		TransFormPropertyComponent(Core::ECS::Components::CTransform* comp):ActorPropertyComponent(comp) {
+		TransFormPropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+			: ActorPropertyComponent(p_entity, QStringLiteral("Transform"))
+			, m_actor(p_scene.GetActor(p_entity)) {
 			mProperties.push_back(new FVec3Property("position", this));
 			mProperties.push_back(new FVec3Property("scale", this));
 			mProperties.push_back(new FVec3Property("rotation", this));
@@ -355,39 +362,47 @@ namespace MOON {
 
 		}
 		virtual QVariant getPropertyValue(const QString& propertyName)override {
-			auto comp = dynamic_cast<Core::ECS::Components::CTransform*>(component);
+			if (m_actor == nullptr) {
+				return QVariant();
+			}
+			Core::ECS::Components::CTransform& transform = m_actor->transform;
 			if (propertyName == "position")
-				return QVariant::fromValue(comp->GetWorldPosition());
+				return QVariant::fromValue(transform.GetWorldPosition());
 			else if (propertyName == "scale")
-				return QVariant::fromValue(comp->GetWorldScale());
+				return QVariant::fromValue(transform.GetWorldScale());
 			else if (propertyName == "rotation") {
-				return QVariant::fromValue(comp->GetWorldRotation().EulerAngles());
+				return QVariant::fromValue(transform.GetWorldRotation().EulerAngles());
 			}
 			return QVariant();
 		}
 		virtual void setPropertyValue(const QString& propertyName, const QVariant& value)override {
-			auto comp = dynamic_cast<Core::ECS::Components::CTransform*>(component);
+			if (m_actor == nullptr) {
+				return;
+			}
+			Core::ECS::Components::CTransform& transform = m_actor->transform;
 			if (propertyName == "position") {
-				comp->SetWorldPosition(value.value<Maths::FVector3>());
+				transform.SetWorldPosition(value.value<Maths::FVector3>());
 			}
 			else if (propertyName == "scale") {
-				comp->SetWorldScale(value.value<Maths::FVector3>());
+				transform.SetWorldScale(value.value<Maths::FVector3>());
 			}
 			else if (propertyName == "rotation") {
 				auto euler=value.value<Maths::FVector3>();
-				comp->SetWorldRotation(Maths::FQuaternion(euler));
+				transform.SetWorldRotation(Maths::FQuaternion(euler));
 			}
 			// A feature hands its shape to the features built on top of it together with
 			// this transform (see Feature::getWorldTopoShape), so they have to be rebuilt
 			// when it changes - otherwise only what is drawn would move.
 			// "Which feature is this entity" (feature/FeatureOps.h), not "is this actor one".
-			if (Feature* feature = FeatureOps::FeatureOfEntity(comp->owner.GetEntity())) {
+			if (Feature* feature = FeatureOps::FeatureOfEntity(m_entity)) {
 				CORE_INFO(
 					"[Feature] {0}: transform changed, rebuilding the features on top of it",
 					feature->GetName());
 				FeatureBody::Active()->populateFeature(feature);
 			}
 		}
+	private:
+		Core::ECS::Actor* m_actor = nullptr;
 	};
 	/** The name the inspector gives a light, by the type in its row: the section used to be
 	 * named after the component class it came from, and there is no class any more (stage S6). */
@@ -752,9 +767,10 @@ namespace MOON {
 	class MaterialPropertyComponent :public ActorPropertyComponent
 	{
 	public:
-		MaterialPropertyComponent(Core::ECS::Components::CMaterialRenderer* comp) :ActorPropertyComponent(comp),
-			m_renderer(comp) {
-			mat = comp->GetMaterialAtIndex(0);
+		MaterialPropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+			: ActorPropertyComponent(p_entity, QStringLiteral("Material Renderer")),
+			m_actor(p_scene.GetActor(p_entity)) {
+			mat = m_actor != nullptr ? Ecs::MaterialAtIndex(*m_actor, 0) : nullptr;
 			BuildForm();
 		}
 		virtual ~MaterialPropertyComponent() = default;
@@ -947,14 +963,12 @@ namespace MOON {
 		int MaterialSlotCount() const
 		{
 			int count = 2;
-			if (m_renderer != nullptr)
+			if (m_actor != nullptr)
 			{
-				if (auto* modelRenderer = m_renderer->owner.GetComponent<Core::ECS::Components::CModelRenderer>())
+				// The model is the actor's renderable row (stage S6), not a component.
+				if (auto* model = Ecs::ModelOf(*m_actor))
 				{
-					if (auto* model = modelRenderer->GetModel())
-					{
-						count = std::max(count, static_cast<int>(model->GetMaterialNames().size()));
-					}
+					count = std::max(count, static_cast<int>(model->GetMaterialNames().size()));
 				}
 			}
 			return std::min(count, 8);
@@ -964,11 +978,11 @@ namespace MOON {
 		 * when the slot holds an asset, "instance of <asset>" when it holds an instance of one. */
 		QString MaterialNameAt(int p_index) const
 		{
-			if (m_renderer == nullptr)
+			if (m_actor == nullptr)
 			{
 				return {};
 			}
-			auto* instance = m_renderer->GetMaterialAtIndex(static_cast<uint8_t>(p_index));
+			auto* instance = Ecs::MaterialAtIndex(*m_actor, static_cast<uint8_t>(p_index));
 			if (instance == nullptr)
 			{
 				return QStringLiteral("<none>");
@@ -991,11 +1005,11 @@ namespace MOON {
 		 * slot holds one, the definition's when it holds an instance of it. */
 		QString MaterialKeyAt(int p_index) const
 		{
-			if (m_renderer == nullptr)
+			if (m_actor == nullptr)
 			{
 				return {};
 			}
-			auto* instance = m_renderer->GetMaterialAtIndex(static_cast<uint8_t>(p_index));
+			auto* instance = Ecs::MaterialAtIndex(*m_actor, static_cast<uint8_t>(p_index));
 			if (instance == nullptr)
 			{
 				return {};
@@ -1015,11 +1029,11 @@ namespace MOON {
 		 * has no u_Albedo (an unlit line material, for instance). */
 		QColor AlbedoAt(int p_index) const
 		{
-			if (m_renderer == nullptr)
+			if (m_actor == nullptr)
 			{
 				return {};
 			}
-			auto* instance = m_renderer->GetMaterialAtIndex(static_cast<uint8_t>(p_index));
+			auto* instance = Ecs::MaterialAtIndex(*m_actor, static_cast<uint8_t>(p_index));
 			if (instance == nullptr)
 			{
 				return {};
@@ -1036,17 +1050,17 @@ namespace MOON {
 		/** Empties the slot: nothing is drawn for the sub-ranges that read it. */
 		void ClearMaterialAt(int p_index)
 		{
-			if (m_renderer == nullptr)
+			if (m_actor == nullptr)
 			{
 				return;
 			}
-			m_renderer->RemoveMaterialAtIndex(static_cast<uint8_t>(p_index));
+			Ecs::RemoveMaterialAtIndex(*m_actor, static_cast<uint8_t>(p_index));
 		}
 		/** p_path is either a resource key (what the slot's drop-down hands over) or a file path
 		 * (what a drag from the content browser hands over); both have to end up as the same key. */
 		void AssignMaterialAt(int p_index, const QString& p_path)
 		{
-			if (m_renderer == nullptr)
+			if (m_actor == nullptr)
 			{
 				return;
 			}
@@ -1063,14 +1077,14 @@ namespace MOON {
 				return;
 			}
 
-			m_renderer->SetMaterialInstanceAtIndex(static_cast<uint8_t>(p_index), material->CreateInstance());
+			Ecs::SetMaterialInstanceAtIndex(*m_actor, static_cast<uint8_t>(p_index), material->CreateInstance());
 			if (p_index == 0)
 			{
 				// The parameter form below the list edits slot 0.
-				mat = m_renderer->GetMaterialAtIndex(0);
+				mat = Ecs::MaterialAtIndex(*m_actor, 0);
 			}
 
-			CORE_INFO("[Material] {} assigned to slot {} of {}", key, p_index, m_renderer->owner.GetName());
+			CORE_INFO("[Material] {} assigned to slot {} of {}", key, p_index, m_actor->GetName());
 		}
 
 		void BuildForm() {
@@ -1255,19 +1269,23 @@ namespace MOON {
 		}
 
 		::Rendering::Data::MaterialInstance* mat = nullptr;
-		Core::ECS::Components::CMaterialRenderer* m_renderer = nullptr;
+		Core::ECS::Actor* m_actor = nullptr;
 		QWidget* m_form = nullptr;
 		std::map<QString, std::string> m_uniformNames;
 		std::map<QString, std::string> m_featureNames;
 		std::set<std::string> m_colorNames;
 	};
-	/** A model renderer's meshes: what the actor draws, how heavy each mesh is, and which material
-	 * slot every sub-range reads. Read-only: the geometry comes from the document / the import. */
+	/** The meshes of an actor: what it draws, how heavy each mesh is, and which material slot
+	 * every sub-range reads. Read-only: the geometry comes from the document / the import.
+	 *
+	 * The model is the actor's renderable row (stage S6 of docs/FeatureRebuild.md), asked for by
+	 * entity; there is no component object to hold. */
 	class ModelRendererPropertyComponent : public ActorPropertyComponent
 	{
 	public:
-		ModelRendererPropertyComponent(Core::ECS::Components::CModelRenderer* p_component)
-			: ActorPropertyComponent(p_component), m_renderer(p_component)
+		ModelRendererPropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+			: ActorPropertyComponent(p_entity, QStringLiteral("Model Renderer"))
+			, m_scene(&p_scene)
 		{
 		}
 
@@ -1282,7 +1300,9 @@ namespace MOON {
 			title->setMargin(6);
 			layout->addWidget(title);
 
-			auto* model = m_renderer != nullptr ? m_renderer->GetModel() : nullptr;
+			// The model of the actor's renderable row (stage S6): asked by entity.
+			auto* actor = m_scene->GetActor(m_entity);
+			auto* model = actor != nullptr ? Ecs::ModelOf(*actor) : nullptr;
 			if (model == nullptr)
 			{
 				auto* hint = new QLabel(QStringLiteral("This actor has no model."), container);
@@ -1320,21 +1340,13 @@ namespace MOON {
 		}
 
 	private:
-		Core::ECS::Components::CModelRenderer* m_renderer = nullptr;
+		Core::SceneSystem::Scene* m_scene = nullptr;
 	};
 
 	ActorPropertyComponent* transferActorPropertyComponent(Core::ECS::Components::AComponent* comp) {
-
-		if (auto trans = dynamic_cast<Core::ECS::Components::CTransform*>(comp)) {
-			return new  TransFormPropertyComponent(trans);
-		}
-		else if (auto renderer = dynamic_cast<Core::ECS::Components::CModelRenderer*>(comp)) {
-			return new ModelRendererPropertyComponent(renderer);
-		}
-		else if (auto trans = dynamic_cast<Core::ECS::Components::CMaterialRenderer*>(comp)) {
-			return new  MaterialPropertyComponent(trans);
-		}
-		else if (auto trans = dynamic_cast<Core::ECS::Components::CTopoShape*>(comp)) {
+		// The transform is not here: it is the actor's own handle, and the panel adds its
+		// section for every actor (stage S6 of docs/FeatureRebuild.md).
+		if (auto trans = dynamic_cast<Core::ECS::Components::CTopoShape*>(comp)) {
 			return new TopoShapePropertyComponent(trans);
 		}
 		return new ActorPropertyComponent(comp);
@@ -1448,6 +1460,11 @@ namespace MOON {
 						}
 						m_comps.push_back({ collpase ,p});
 					};
+					// The transform first, as it always was: it is the actor's handle, not a store
+					// row, so nothing enumerates it (stage S6 of docs/FeatureRebuild.md).
+					if (scene != nullptr && scene->GetActor(m_selectedEntity) != nullptr) {
+						addSection(new TransFormPropertyComponent(*scene, m_selectedEntity));
+					}
 					for (auto* ptr : ComponentsOf(m_selectedEntity)) {
 						addSection(transferActorPropertyComponent(ptr));
 					}
@@ -1460,6 +1477,17 @@ namespace MOON {
 					if (scene != nullptr
 						&& scene->GetPostProcessManager().HasComponent(m_selectedEntity)) {
 						addSection(new PostProcessStackPropertyComponent(*scene, m_selectedEntity));
+					}
+					// ...and for the renderable: what the actor draws is a row of the
+					// RenderableManager, not a component (stage S6).
+					if (scene != nullptr
+						&& scene->GetRenderableManager().HasComponent(m_selectedEntity)) {
+						addSection(new ModelRendererPropertyComponent(*scene, m_selectedEntity));
+					}
+					// The materials are a row of the scene's MaterialManager (stage S6).
+					if (scene != nullptr
+						&& scene->GetMaterialRendererManager().HasComponent(m_selectedEntity)) {
+						addSection(new MaterialPropertyComponent(*scene, m_selectedEntity));
 					}
 				
 					layout_->addStretch();
@@ -1478,11 +1506,8 @@ namespace MOON {
 			if (scene == nullptr) {
 				return components;
 			}
-			// The transform handle lives on the editor object while the actor is alive; the
-			// rows of the stores are the components themselves.
-			if (auto* actor = scene->GetActor(entity)) {
-				components.push_back(&actor->transform);
-			}
+			// The transform is not enumerated here: the actor keeps it as a handle, and the
+			// panel adds its section for every actor (see TransFormPropertyComponent).
 			for (Core::ECS::IComponentStore* store : scene->GetComponentStores()) {
 				if (auto* component = store->Get(entity)) {
 					components.push_back(component);

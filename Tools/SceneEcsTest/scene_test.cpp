@@ -21,7 +21,7 @@
 // development tool, not something to ship.
 
 #include <Core/SceneSystem/Scene.h>
-#include <Core/ECS/Components/CModelRenderer.h>
+#include <Ecs/RenderableOps.h>
 #include <Core/ECS/Managers/TransformManager.h>
 
 #include <tinyxml2.h>
@@ -67,15 +67,13 @@ int main()
 	CHECK(b.transform.GetWorldPosition().x == 10.0f);
 	CHECK(b.transform.GetWorldPosition().y == 1.0f);
 
-	// ---- components live in the scene's store --------------------------------------------
-	auto& modelRenderer = a.AddComponent<Core::ECS::Components::CModelRenderer>();
-	CHECK(a.GetComponent<Core::ECS::Components::CModelRenderer>() == &modelRenderer);
-	CHECK(a.HasComponent("Model Renderer"));
-	CHECK(a.GetComponents().size() == 2);              // transform + model renderer
-
-	// adding twice returns the same object
-	auto& again = a.AddComponent<Core::ECS::Components::CModelRenderer>();
-	CHECK(&again == &modelRenderer);
+	// ---- entity rows live in the scene's managers -----------------------------------------
+	// Stage S6 of docs/FeatureRebuild.md: the component objects are being deleted, and what
+	// remains is the rows the managers keep per entity. This is the renderable one, which is
+	// made on demand by the same call the component used to make.
+	CHECK(!scene->GetRenderableManager().HasComponent(a.GetEntity()));
+	Ecs::EnsureRenderable(a);
+	CHECK(scene->GetRenderableManager().HasComponent(a.GetEntity()));
 
 	// ---- hierarchy bookkeeping -----------------------------------------------------------
 	CHECK(a.GetChildren().size() == 1);
@@ -114,16 +112,15 @@ int main()
 	CHECK(loadedA != nullptr);
 	CHECK(loadedA->transform.GetWorldPosition().x == 4.0f);
 	CHECK(loadedA->transform.GetWorldPosition().y == 5.0f);
-	CHECK(loadedA->GetComponent<Core::ECS::Components::CModelRenderer>() != nullptr);
+	// (The material renderer component is gone: its row is what a live scene carries now.)
 
-	// ---- component removal releases the store entry --------------------------------------
+	// ---- a row that is dropped is gone (the manager's own bookkeeping) --------------------
 	Core::ECS::Actor& c = scene->CreateActor("C");
-	auto& cRenderer = c.AddComponent<Core::ECS::Components::CModelRenderer>();
-	CHECK(c.HasComponent("Model Renderer"));
-	CHECK(c.RemoveComponent<Core::ECS::Components::CModelRenderer>());
-	CHECK(c.GetComponent<Core::ECS::Components::CModelRenderer>() == nullptr);
-	CHECK(!c.HasComponent("Model Renderer"));
-	CHECK(!c.RemoveComponent<Core::ECS::Components::CModelRenderer>());   // already gone
+	CHECK(!scene->GetRenderableManager().HasComponent(c.GetEntity()));
+	Ecs::EnsureRenderable(c);
+	CHECK(scene->GetRenderableManager().HasComponent(c.GetEntity()));
+	scene->GetRenderableManager().Destroy(c.GetEntity());
+	CHECK(!scene->GetRenderableManager().HasComponent(c.GetEntity()));
 
 	// ---- an actor can leave the scene and come back --------------------------------------
 	Entity ec = c.GetEntity();

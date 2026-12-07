@@ -2,11 +2,12 @@
 #include <string>
 #include <tinyxml2.h>
 #include <tracy/Tracy.hpp>
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/MaterialOps.h>
 #include <Core/Global/ServiceLocator.h>
 #include <Core/ResourceManagement/MaterialManager.h>
 #include <Core/ResourceManagement/ModelManager.h>
 #include <Core/SceneSystem/Scene.h>
+#include <Ecs/RenderableOps.h>
 #include <Core/SceneSystem/BvhService.h>
 
 
@@ -71,42 +72,42 @@ void Core::SceneSystem::Scene::AddDefaultSkysphere()
 {
 	auto& skysphere = CreateActor("Skysphere");
 	skysphere.SetTag("SkyBox");
-	auto& materialRenderer = skysphere.AddComponent<ECS::Components::CMaterialRenderer>();
-	auto& modelRenderer = skysphere.AddComponent<ECS::Components::CModelRenderer>();
-	modelRenderer.SetFrustumBehaviour(ECS::Components::CModelRenderer::EFrustumBehaviour::DISABLED);
+
+	// The renderable is a row of the scene's RenderableManager now (stage S6 of
+	// docs/FeatureRebuild.md): no component object, nothing staged.
+	Ecs::SetFrustumBehaviour(skysphere, Ecs::RenderableManager::EFrustumBehaviour::DISABLED);
 
 	auto skysphereMaterial = Global::ServiceLocator::Get<ResourceManagement::MaterialManager>().GetResource(":Materials\\Skysphere.mat");
 	auto sphereModel = Global::ServiceLocator::Get<ResourceManagement::ModelManager>().GetResource(":Models\\Sphere.fbx");
 	
 	if (skysphereMaterial)
 	{
-		materialRenderer.SetMaterialAtIndex(0, skysphereMaterial->DefaultInstance());
+		Ecs::SetMaterialAtIndex(skysphere, 0, skysphereMaterial->DefaultInstance());
 	}
 
 	if (sphereModel)
 	{
-		modelRenderer.SetModel(sphereModel);
+		Ecs::SetModel(skysphere, sphereModel);
 	}
 }
 
 void Core::SceneSystem::Scene::AddDefaultAtmosphere()
 {
 	auto& atmosphere = CreateActor("Atmoshpere");
-	auto& materialRenderer = atmosphere.AddComponent<ECS::Components::CMaterialRenderer>();
-	auto& modelRenderer = atmosphere.AddComponent<ECS::Components::CModelRenderer>();
-	modelRenderer.SetFrustumBehaviour(ECS::Components::CModelRenderer::EFrustumBehaviour::DISABLED);
+
+	Ecs::SetFrustumBehaviour(atmosphere, Ecs::RenderableManager::EFrustumBehaviour::DISABLED);
 
 	auto atmosphereMaterial = Global::ServiceLocator::Get<ResourceManagement::MaterialManager>().GetResource(":Materials\\Atmosphere.mat");
 	auto sphereModel = Global::ServiceLocator::Get<ResourceManagement::ModelManager>().GetResource(":Models\\Sphere.fbx");
 
 	if (atmosphereMaterial)
 	{
-		materialRenderer.SetMaterialAtIndex(0, atmosphereMaterial->DefaultInstance());
+		Ecs::SetMaterialAtIndex(atmosphere, 0, atmosphereMaterial->DefaultInstance());
 	}
 
 	if (sphereModel)
 	{
-		modelRenderer.SetModel(sphereModel);
+		Ecs::SetModel(atmosphere, sphereModel);
 	}
 }
 

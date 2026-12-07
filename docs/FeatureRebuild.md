@@ -1246,9 +1246,9 @@ S6 要删 `AComponent` / `ComponentStore` / `ComponentRegistry`，让"一个 ent
 | 组件 | `GetComponent<T>` | `AddComponent<T>` | 数据在哪 |
 |---|---|---|---|
 | `CTopoShape` | 12 | 1 | Moon 侧 `TopoShapeManager`（句柄），staging 是 rollback 路径 |
-| `CTransform` | 4 | 0 | `Ecs::TransformManager`；但 `transform.` 成员访问还有 **37 处** |
-| `CModelRenderer` | 10 | 9 | `Ecs::RenderableManager` |
-| `CMaterialRenderer` | 12 | 9 | `Ecs::MaterialManager` |
+| ~~`CTransform`~~ | 0 | 0 | **不再是组件**，见 §4c.9：保留为 actor 指向 `TransformManager` 行的句柄 |
+| ~~`CModelRenderer`~~ | 0 | 0 | **已删**，见 §4c.7：换成 `Ecs::RenderableOps` 的自由函数 |
+| ~~`CMaterialRenderer`~~ | 0 | 0 | **已删**，见 §4c.8：换成 `Ecs::MaterialOps` 的自由函数 |
 | ~~`CLight`（+ 5 个子类）~~ | 0 | 0 | **已删**，见 §4c.5：灯型是 `Ecs::LightManager` 行里的字段 |
 | ~~`CPostProcessStack`~~ | 0 | 0 | **已删**，见 §4c.6：整个 stack 就是 `Ecs::PostProcessManager` 的行 |
 | ~~`CCamera`~~ | 0 | 0 | **已删**，见 §4c.4 |
@@ -1372,7 +1372,121 @@ bloom / auto-exposure / tonemapping / FXAA 四块设置），组件类只是句�
 人工回归：视口后处理（bloom/tonemap）还在；属性面板选中后处理节点，拖动 exposure/passes 有效；
 材质预览球的曝光没变。
 
-**还剩 3 个 `AComponent` 子类**：`CTransform`、`CModelRenderer`、`CMaterialRenderer`（+ `CTopoShape`）。
+**还剩 2 个 `AComponent` 子类**：`CTransform`、`CMaterialRenderer`（+ Moon 侧 `CTopoShape`）。下一条见 §4c.7。
+
+### 4c.7 第五刀：`CModelRenderer` 删掉了（2026-12-07）
+
+模型渲染是 `Ecs::RenderableManager` 的行（模型指针 / frustum 行为 / 自定义包围球），组件只是句柄。
+这一刀新建了一个小模块 [RenderableOps.h](MoonRender/include/Ecs/RenderableOps.h)（`Ecs::` 命名空间）：
+`EnsureRenderable` / `ModelOf` / `SetModel` / `SetFrustumBehaviour` / `ModelBoundingBox`。**不 staging**：
+不在场景里的 actor 没有行，谁把它放回来谁再给模型（和前面几条同一个规则）。
+
+- 创建：`Scene` 的 skysphere / atmosphere、`TopoRenderAnchor` 的三个子锚点、`CTopoShape` 的拓扑子 actor、
+  `CGeometryLine`、`io_occ_step`、`parsescene` 两处、`PreviewView` 的预览球 → 全部 `Ecs::SetModel(actor, model)`；
+- 读取：`CTopoShape` 4 处、`TopoRenderAnchor::ClearModels`、`CMaterialRenderer::OnSerialize`、
+  属性面板的槽位数 → `Ecs::ModelOf(actor)`；
+- `SceneRenderer` 里 `using enum CModelRenderer::EFrustumBehaviour` → `Ecs::RenderableManager::EFrustumBehaviour`；
+- **属性面板第三块"枚举行"**：`ModelRendererPropertyComponent` 改成 `(Scene&, entity)`，
+  按 `Ecs::RenderableManager` 的行列出 mesh；
+- **一个有利的事实**：`CMaterialRenderer::UpdateMaterialList()` 现在**已经是空函数**（旧的镜像字段删光了），
+  所以"设模型要顺带刷新材质列表"这条耦合其实早就没有行为了，删 `SetModel` 不需要补它；
+- `CModelRenderer.h/.cpp` 删除；`Actor::AddComponentByName` 分支、8 个只 include 的地方改成
+  `<Ecs/RenderableOps.h>`；
+- **无头测试**：`scene_test`/`scene_bench` 上一轮才把通用组件换成 `CModelRenderer`，这一轮再换成
+  `CMaterialRenderer`（名字 "Material Renderer"）——下一个被删的时候还要换，记着这点。
+
+**验证**：构建 exit 0、`Moon.exe` 重新链接；三个无头测试（重编译后）都 `OK`。
+人工回归（这一步影响面最大）：导入的模型、天空球、大气、材质预览球都还画得出来；
+CAD 形状的面/边/点三层还在（`CTopoShape` 现在是按 entity 读模型）；属性面板里的 "Model Renderer"
+分节能列出 mesh 数量。
+
+### 4c.8 第六刀：`CMaterialRenderer` 删掉了（2026-12-07）
+
+材质渲染是 `Ecs::MaterialManager` 的一行（`MaterialData`：材质实例表 + 它拥有的实例 + user matrix +
+可见性 flags），组件只是句柄。新建 [MaterialOps.h](MoonRender/include/Ecs/MaterialOps.h)（`Ecs::` 命名
+空间）：`EnsureMaterials` / `MaterialsOf` / `SetMaterialAtIndex` / `SetMaterialInstanceAtIndex` /
+`FillWithMaterial` / `FillWithMaterialInstance` / `MaterialAtIndex` / `RemoveMaterialAtIndex` /
+`RemoveMaterialByInstance` / `RemoveAllMaterials` / 可见性 flags / user matrix。**不 staging**。
+
+- 转换的调用点：`CGeometryLine`、`CTopoShape`（3 处读槽位）、`TopoRenderAnchor`（子锚点 + 4 个 CAD 材质）、
+  `ShapeHelper`（预览）、`viewertitlebar`（WITH_EDGE 开关）、`parsescene`（2 处）、`io_occ_step`、
+  `Scene`（天球/大气）、`BvhService`（2 处：叶子从锚点取、AllFaces 取）、`PreviewView`
+  （建行 / SetMaterial 的填充与清空）、贴图面板；
+- **`UpdateMaterialList()` 早就是空函数**，8 个调用点直接删掉；
+- **属性面板第四块"枚举行"**：`MaterialPropertyComponent` 改成 `(Scene&, entity)`：8 个槽位的
+  读取/赋值/清空/拖拽都走 `Ecs::Material*`，参数表照旧编辑槽位 0；
+- **无头测试**：`scene_test` 里"组件存在 store 里 / 移除组件"那几段已经没有组件可用了，改成
+  **行的断言**（`Ecs::EnsureRenderable` + `RenderableManager::HasComponent/Destroy`）；
+  `scene_bench` 的 "type lookup" 也改成按 entity 查行；
+- `CMaterialRenderer.h/.cpp` 删除；`Actor::AddComponentByName` 里最后一条材质分支删掉
+  （现在只剩 `CTransform`）；20 多个只 include 的文件改成 `<Ecs/MaterialOps.h>`。
+
+**验证**：构建 exit 0、`Moon.exe` 重新链接；三个无头测试（重编译后）都 `OK`。
+人工回归：CAD 的**面/边/点颜色**、导入模型的材质、天空球/大气、预览球都正常；属性面板材质分节的
+8 个槽位能看、能换、能清空、能拖 `.mat` 进去，参数表拖动实时生效；工具栏的 WITH_EDGE 开关有效。
+
+**只剩 1 个 `AComponent` 子类**：`CTransform`（+ Moon 侧 `CTopoShape`）。下一个就是 `CTransform`，
+之后删基础设施。
+
+### 4c.9 第七刀：`CTransform` 不再是组件（2026-12-07）
+
+它和前面几个不一样：它是 `Actor` 的**成员**，不是 store 里的对象。所以这一刀没有去改那 24 处
+`actor.transform.X`，而是**把它从 `AComponent` 上摘下来**——它保留为"actor 指向 `TransformManager`
+行的句柄"，只是不再是一个组件：
+
+- `class CTransform : public ITransform`（去掉 `AComponent`）：构造不再要 `Actor&`，删掉
+  `OnAttachToScene/OnDetachFromScene`（`Actor` 直接调 `transform.Attach(p_scene.GetTransformManager(), m_entity)`
+  和 `transform.Detach()`）、删掉 `GetName` 和两个序列化虚函数；
+- `Actor::HasComponent`/`GetComponents` 不再把这个成员算成组件；`Actor::GetComponent<T>` 里那个
+  `is_same_v<T, CTransform>` 特例删掉（否则它的 `static_assert(AComponent)` 会挡住编译）；
+- **位姿还是要能存**：`scene_test` 的"序列化→反序列化后位姿还在"立刻抓到了我把序列化一起删掉这件事。
+  现在 `Actor::OnSerialize` 把位姿**从行里**写成 `type="Transform"` 的一段，`OnDeserialize` 读回来写进行
+  —— 没有组件，序列化照样是"按 entity 取行"；
+- **属性面板**：transform 分节改成 `(Scene&, entity)`，由面板**对每个 actor 主动加**（它不再出现在
+  store 枚举里），分节顺序仍然排第一；
+- `parsescene` 两处 `GetComponent<CTransform>()->SetMatrix(...)` → `actor.transform.SetMatrix(...)`。
+
+**结果：`MoonRender` 里已经没有任何 `AComponent` 子类了。** 只剩 Moon 侧两个：
+`CTopoShape`、`CGeometryLine`。
+
+**验证**：构建 exit 0、`Moon.exe` 重新链接；三个无头测试（重编译后）都 `OK`——其中 `scene_test`
+真的失败过一次（位姿丢失），补了按行的序列化才绿，这条检查值得留着。
+人工回归：属性面板 position/rotation/scale 拖动仍然移动物体、上层特征跟着重建；导入 glTF 的节点
+位姿正确；拾取/显示不变。
+
+### 4c.10 第八刀：`CGeometryLine` 删掉了（2026-12-07，死代码）
+
+先数调用点再动手的收益：**全仓库没有任何 `AddComponent<CGeometryLine>` / `GetComponent<CGeometryLine>`**，
+只有一个 `#include`（`DrawSketchDefaultHandler.h`）。它最后一次被用到的时候还是"草图几何画成线"，
+现在草图的绘制走 `SketcherObjWidget`，线框走 `TopoRenderAnchor` 的边层。
+
+- `CGeometryLine.h/.cpp` 删除（含它内部那段 `buildLines`——上一刀里我们刚把里面的 `SetModel` /
+  `SetMaterialAtIndex` 改成行调用，等于白改，但没关系：删掉更彻底）；
+- 那个 include 换成 `<Ecs/MaterialOps.h>`。
+
+**验证**：构建 exit 0、`Moon.exe` 重新链接；三个无头测试都 `OK`。
+
+### 4c.11 最后一刀（下一步）：`CTopoShape`
+
+它是最后一个 `AComponent` 子类，也是唯一需要设计决策的。查明的现状：
+
+- **谁在用**：`TopoActor` 建它（`AddComponent`）、`SelectionManager` 拿它当
+  `unordered_map<CTopoShape*, …>` 的 **key**、`FeatureOps::FeatureShapeHandle` 返回它、
+  `ViewTool`/`DatumLineTask`/`ShapeHelper`/`EntityTreeModel`/`exportFile`/面板各一处。共 ~30 处；
+- **数据已经在行里**：`Part::TopoShapeData` 在 `MOON::EcsContext` 的 `Part::TopoShapeManager`，
+  组件只是句柄 + staging 副本（actor 离开场景时把行拷回 `m_staging`）。
+
+**做法（沿用 `CTransform` 的"摘掉 AComponent、保留为句柄"）**：
+1. `class CTopoShape`（去掉 `AComponent`），构造仍然要 `Actor&`（它内部大量用 owner 建子 actor）；
+   `m_staging` 保留——句柄归 `TopoActor` 所有，生命周期和 actor 一样，staging 语义不变；
+2. `MOON::TopoActor` 持 `std::unique_ptr<CTopoShape> m_shape`，构造时建（替代 `AddComponent`），
+   暴露 `CTopoShape* GetShapeHandle() const`；
+3. 加一个自由函数 `MOON::TopoShapeHandleOf(Actor*)`（内部 `dynamic_cast<TopoActor*>`，模式与
+   `treeViewpanel.cpp:531` 已有的一致），30 处调用点改成它；`FeatureOps::FeatureShapeHandle`
+   （现已存在）改成用它，`SelectionManager` 的 `CTopoShape*` key 不用动（同一 actor 一个句柄，指针
+   身份仍成立）；
+4. 属性面板 topo shape 分节改成按 actor 加（和 transform 一样），`ComponentsOf()` 就空了——
+   **那时它可以整个删掉**，`AComponent`/`ComponentStore`/`ComponentRegistry` 一起走。
 
 ## 5. 文件角色（照着找代码）
 
@@ -1493,16 +1607,17 @@ Build\SceneEcsTest\Release\moon_ecs_test.exe
 | 检查点 | 内容 | 状态 |
 |---|---|---|
 | **A. 数据层** | 每个 manager 按 entity 存数据，scene 负责 GC | ✅ 完成（11 个 manager：8 引擎侧 + 3 Moon 侧） |
-| **B. 组件层拆除**（S6） | 删 `AComponent`/`ComponentStore`/`ComponentRegistry`；属性面板枚举行 | 🟡 4 类已删，剩 4 类 + `CTopoShape` |
+| **B. 组件层拆除**（S6） | 删 `AComponent`/`ComponentStore`/`ComponentRegistry`；属性面板枚举行 | 🟡 只剩 `CTopoShape`（见 §4c.11）；`MoonRender` 侧已无组件 |
 | **C. 对象层拆除**（最终目标） | 删 `Actor`，编辑器只剩 entity + 行 | 🔴 未开始 |
 | D.（可选） | 删 `Feature`/`FeatureBody` 句柄，call site 直接持 entity | 🔴 未开始 |
 
-**B 剩下的（实测调用点）**：`CModelRenderer` 10 读/9 建、`CMaterialRenderer` 12/9、
-`CTransform` 4 + **24 处 `transform.`**、`CTopoShape`（Moon 侧）12/1；属性面板还差 4 个分节
-（transform / topo shape / model / material），和 `ComponentsOf()` 的"枚举 store"；最后删基础设施
-（`AComponent` 69 引用、`ComponentStore` 34、`ComponentRegistry` 26、`AddComponent` 21、
-`GetComponent` 39、按名 `HasComponent` 8、`ForEachComponent` 13、`GetComponents` 4）。
-→ 约 **4~6 次**本节这种规模的推进。
+**B 剩下的（2026-12-07 更新：只剩 `CTopoShape` 一个）**：`CTopoShape` ~30 处（12 处
+`GetComponent`、`SelectionManager` 的指针 key、`FeatureOps::FeatureShapeHandle`、面板 1 个分节），
+做法见 §4c.11。它摘掉之后：`ComponentsOf()` 清空、属性面板只剩"按行加的分节"，然后删基础设施
+（`AComponent`、`ComponentStore`、`ComponentRegistry`、`AddComponent`、`GetComponent`、按名
+`HasComponent`、`ForEachComponent`、`GetComponents`、`Actor::AddComponentByName`——它现在一条分支
+都没有了，是死代码）。`CGeometryLine` 已删（§4c.10，死代码）。
+→ 约 **2 次**本节这种规模的推进，I 量最大的是 `CTopoShape` 本身。
 
 **C 的量**：`Core::ECS::Actor` **193 处 / 36 个文件**；场景对象 API：`CreateActor` 38、
 `Scene::GetActor` 30、`RemoveActor` 11、`GetActors` 3、`FindActorByName/Tag` 18；

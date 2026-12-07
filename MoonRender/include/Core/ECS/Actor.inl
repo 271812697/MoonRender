@@ -61,14 +61,6 @@ namespace Core::ECS
 	{
 		static_assert(std::is_base_of<Components::AComponent, T>::value, "T should derive from AComponent");
 
-		if constexpr (std::is_same_v<T, Components::CTransform>)
-		{
-			// the transform is a member of the actor, it has no store
-			return const_cast<Components::CTransform*>(&transform);
-		}
-		else
-		{
-			return m_componentRegistry ? m_componentRegistry->GetComponentStore<T>().Get(m_entity) : nullptr;
-		}
+		return m_componentRegistry ? m_componentRegistry->GetComponentStore<T>().Get(m_entity) : nullptr;
 	}
 }

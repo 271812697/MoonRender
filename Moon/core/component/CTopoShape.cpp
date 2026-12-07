@@ -7,10 +7,10 @@
 #include "core/component/CTopoShape.h"
 #include "core/component/TopoShapeManager.h"
 #include "core/EcsContext.h"
-#include <Core/ECS/Components/CModelRenderer.h>
+#include <Ecs/RenderableOps.h>
 #include <Core/Global/ServiceLocator.h>
 #include <Core/ResourceManagement/MaterialManager.h>
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/MaterialOps.h>
 #include "TopoShape.h"
 #include "Core/ResourceManagement/ModelManager.h"
 #include "Interactive/Im3DRenderer.h"
@@ -145,8 +145,7 @@ namespace Core::ECS::Components
 			if (faces == nullptr) {
 				return nullptr;
 			}
-			auto* renderer = faces->GetComponent<Core::ECS::Components::CMaterialRenderer>();
-			return renderer != nullptr ? renderer->GetMaterialAtIndex(0) : nullptr;
+			return Ecs::MaterialAtIndex(*faces, 0);
 		}
 	}
 
@@ -232,13 +231,10 @@ namespace Core::ECS::Components
             return;
         }
         Core::ECS::Actor* faces = owner.GetChild("AllFaces");
-        auto* materialRenderer = faces != nullptr
-            ? faces->GetComponent<Core::ECS::Components::CMaterialRenderer>()
-            : nullptr;
-        if (materialRenderer == nullptr) {
+        if (faces == nullptr) {
             return;
         }
-        ::Rendering::Data::MaterialInstance* material = materialRenderer->GetMaterialAtIndex(0);
+        ::Rendering::Data::MaterialInstance* material = Ecs::MaterialAtIndex(*faces, 0);
         if (material == nullptr) {
             return;
         }
@@ -451,7 +447,7 @@ namespace Core::ECS::Components
                     faceMesh->AddSubRangeBuffer();
                     faceMesh->AddMaterial(1,1);
                 }
-                auto model = faceChild->GetComponent<Core::ECS::Components::CModelRenderer>()->GetModel();
+                auto model = Ecs::ModelOf(*faceChild);
                 model->GetMaterialNames().emplace_back("Face");
                 model->ClearMeshes();
                 model->AddMesh(faceMesh);
@@ -486,8 +482,7 @@ namespace Core::ECS::Components
                 }
                 domainColorTex->Allocate(desc);
                 // 创建并注册默认材质
-                auto& materialRenderer = *faceChild->GetComponent <Core::ECS::Components::CMaterialRenderer>();
-                ::Rendering::Data::MaterialInstance* tempMat = materialRenderer.GetMaterialAtIndex(0);
+                ::Rendering::Data::MaterialInstance* tempMat = Ecs::MaterialAtIndex(*faceChild, 0);
                 tempMat->SetProperty("domainColorTex", domainColorTex);
                 // The colour table stays with the shape: it is what the hover and the
                 // selection write over, and the material already draws it.
@@ -632,7 +627,7 @@ namespace Core::ECS::Components
                     ::Rendering::Settings::EPrimitiveMode::LINES);
                 D().lineMesh = lineMesh;
                 //lineMesh->ComputeBoundingSphereAndBox();
-                auto lineModel = edgeChild->GetComponent<Core::ECS::Components::CModelRenderer>()->GetModel();
+                auto lineModel = Ecs::ModelOf(*edgeChild);
                 lineModel->GetMaterialNames().emplace_back("Line");
                 lineModel->ClearMeshes();
                 lineModel->AddMesh(lineMesh);
@@ -726,8 +721,7 @@ namespace Core::ECS::Components
                     0,
                     ::Rendering::Settings::EPrimitiveMode::POINTS);
                 D().vertexMesh = vertexMesh;
-                auto* vertexModel = vertexChild
-                    ->GetComponent<Core::ECS::Components::CModelRenderer>()->GetModel();
+                auto* vertexModel = Ecs::ModelOf(*vertexChild);
                 vertexModel->GetMaterialNames().emplace_back("Point");
                 vertexModel->ClearMeshes();
                 vertexModel->AddMesh(vertexMesh);
@@ -1182,7 +1176,7 @@ namespace Core::ECS::Components
 				D().curTransparentChildMesh.push_back(D().childMeshInfos[id]);
             }
         }
-        auto model = owner.GetChild("AllFaces")->GetComponent<Core::ECS::Components::CModelRenderer>()->GetModel();
+        auto model = Ecs::ModelOf(*owner.GetChild("AllFaces"));
         auto mesh = model->GetMesh(0);
         mesh->UploadIndices(D().curOpaqueChildMesh, 0);
         mesh->UploadIndices(D().curTransparentChildMesh, 1);

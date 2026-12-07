@@ -6,8 +6,8 @@
 #include <glad/glad.h>
 #include <cstdint>
 #include <cstring>
-#include <Core/ECS/Components/CModelRenderer.h>
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/RenderableManager.h>
+#include <Ecs/MaterialOps.h>
 #include <Core/Global/ServiceLocator.h>
 #include <Core/Rendering/FramebufferUtil.h>
 #include <Core/Rendering/EngineBufferRenderFeature.h>
@@ -829,7 +829,7 @@ SceneRenderer::SceneDrawablesDescriptor Core::Rendering::SceneRenderer::ParseSce
 				};
 
 				auto bounds = [&]() -> std::optional<::Rendering::Geometry::BoundingSphere> {
-					using enum CModelRenderer::EFrustumBehaviour;
+					using enum ::Ecs::RenderableManager::EFrustumBehaviour;
 					switch (renderables.GetFrustumBehaviour(instance))
 					{
 					case MESH_BOUNDS: return mesh->GetBoundingSphere();

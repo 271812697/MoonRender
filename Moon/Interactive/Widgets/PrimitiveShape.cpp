@@ -10,8 +10,8 @@
 #include "Interactive/MathUtil/MathUtil.h"
 #include "Interactive/Interactive/CallbackCommand.h"
 #include "renderer/SceneView.h"
-#include <Core/ECS/Components/CModelRenderer.h>
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/RenderableOps.h>
+#include <Ecs/MaterialOps.h>
 #include "core/component/CTopoShape.h"
 #include "core/component/TopoShapeActor.h"
 #include "TopoShape.h"
