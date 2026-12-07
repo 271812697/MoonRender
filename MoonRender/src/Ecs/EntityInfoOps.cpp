@@ -1,0 +1,66 @@
+#include <Ecs/EntityInfoOps.h>
+
+#include <Core/SceneSystem/Scene.h>
+#include <Ecs/EntityInfoManager.h>
+#include <Ecs/TransformManager.h>
+
+#include <vector>
+
+namespace Ecs
+{
+	Entity ParentOf(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+	{
+		if (p_entity.isNull())
+		{
+			return {};
+		}
+		TransformManager& transforms = p_scene.GetTransformManager();
+		TransformManager::Instance const instance = transforms.GetInstance(p_entity);
+		if (instance == 0)
+		{
+			return {};
+		}
+		TransformManager::Instance const parent = transforms.GetParent(instance);
+		return parent != 0 ? transforms.GetEntity(parent) : Entity{};
+	}
+
+	void SetActiveRecursive(Core::SceneSystem::Scene& p_scene, Entity p_entity, bool p_active)
+	{
+		EntityInfoManager& infos = p_scene.GetEntityInfoManager();
+		TransformManager& transforms = p_scene.GetTransformManager();
+
+		std::vector<Entity> stack;
+		std::vector<Entity> children;
+		stack.push_back(p_entity);
+		while (!stack.empty())
+		{
+			Entity const current = stack.back();
+			stack.pop_back();
+			if (current.isNull())
+			{
+				continue;
+			}
+			if (infos.HasComponent(current))
+			{
+				infos.SetActiveSelf(current, p_active);
+			}
+
+			TransformManager::Instance const instance = transforms.GetInstance(current);
+			if (instance == 0)
+			{
+				continue;
+			}
+			size_t const count = transforms.GetChildCount(instance);
+			if (count == 0)
+			{
+				continue;
+			}
+			children.resize(count);
+			size_t const written = transforms.GetChildren(instance, children.data(), count);
+			for (size_t i = 0; i < written; ++i)
+			{
+				stack.push_back(children[i]);
+			}
+		}
+	}
+}

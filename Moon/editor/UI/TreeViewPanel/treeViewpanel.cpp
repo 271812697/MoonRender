@@ -63,6 +63,26 @@ namespace MOON {
 			return scene != nullptr ? scene->GetActor(p_entity) : nullptr;
 		}
 
+		/** The parent entity, read from the transform hierarchy (stage C of
+		 * docs/FeatureRebuild.md): the chain the menu walks does not need the editor objects. */
+		::Ecs::Entity ParentOf(::Ecs::Entity p_entity)
+		{
+			if (p_entity.isNull()) {
+				return {};
+			}
+			auto* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
+			if (scene == nullptr) {
+				return {};
+			}
+			::Ecs::TransformManager& transforms = scene->GetTransformManager();
+			const ::Ecs::TransformManager::Instance instance = transforms.GetInstance(p_entity);
+			if (instance == 0) {
+				return {};
+			}
+			const ::Ecs::TransformManager::Instance parent = transforms.GetParent(instance);
+			return parent != 0 ? transforms.GetEntity(parent) : ::Ecs::Entity{};
+		}
+
 		/** What the row under the cursor stands for: the entity the tree stamped on it. */
 		::Ecs::Entity EntityOf(const QModelIndex& p_index)
 		{
@@ -340,22 +360,23 @@ namespace MOON {
 		}
 		// The row names an entity; the menu edits what the editor object behind it holds,
 		// so it is resolved here - the one place that needs it.
-		Core::ECS::Actor* actor = ActorOf(EntityOf(index));
+		const ::Ecs::Entity clicked = EntityOf(index);
+		Core::ECS::Actor* actor = ActorOf(clicked);
 
 		// The feature the clicked row belongs to: a feature's own row carries it, and a
 		// row below it (a face, an edge, a render anchor) reaches it through its parents.
 		// Renaming from any of them renames that feature, which is what is meant by it.
 		// All of it by entity (feature/FeatureOps.h), not by "is this actor a feature".
 		Feature* named = FeatureOps::FeatureOfEntity(EntityOf(index));
-		for (Core::ECS::Actor* parent = actor != nullptr ? actor->GetParent() : nullptr;
-			parent != nullptr && named == nullptr;
-			parent = parent->GetParent()) {
-			named = FeatureOps::FeatureOfEntity(parent->GetEntity());
+		for (::Ecs::Entity parent = ParentOf(clicked);
+			!parent.isNull() && named == nullptr;
+			parent = ParentOf(parent)) {
+			named = FeatureOps::FeatureOfEntity(parent);
 		}
-		FeatureBody* clickedBody = FeatureBody::Of(actor);
+		FeatureBody* clickedBody = FeatureBody::OfEntity(clicked);
 		QMenu menu(this);
 		QAction* remove = menu.addAction(QString());
-		remove->setEnabled(canDeleteActor(actor));
+		remove->setEnabled(canDeleteEntity(clicked));
 		// A feature and a body both carry a name of their own - it is what the tree shows
 		// and what a document writes down - so either can be renamed here.
 		QAction* rename = menu.addAction(QString());
@@ -459,8 +480,8 @@ namespace MOON {
 			}
 			return;
 		}
-		if (chosen == remove && actor != nullptr) {
-			deleteActor(actor);
+		if (chosen == remove && !clicked.isNull()) {
+			deleteEntity(clicked);
 			return;
 		}
 		if (feature == nullptr || chainIndex < 0) {
@@ -473,20 +494,20 @@ namespace MOON {
 			body->moveFeature(feature, chainIndex + 1);
 		}
 	}
-	bool TreeViewPanel::canDeleteActor(Core::ECS::Actor* p_actor) const
+	bool TreeViewPanel::canDeleteEntity(::Ecs::Entity p_entity) const
 	{
-		if (p_actor == nullptr) {
+		if (p_entity.isNull()) {
 			// The items of a sketch - its curves and its constraints - stand for the
-			// sketch object rather than for an actor.
+			// sketch object rather than for an entity.
 			return false;
 		}
-		if (FeatureBody::Of(p_actor) != nullptr) {
+		if (FeatureBody::OfEntity(p_entity) != nullptr) {
 			// A body is the chain itself: deleting the node would leave its features
 			// without the body that rebuilds them, so it is not something this menu
 			// removes (its features can be deleted one by one instead).
 			return false;
 		}
-		if (FeatureOps::FeatureOfEntity(p_actor->GetEntity()) != nullptr) {
+		if (FeatureOps::FeatureOfEntity(p_entity) != nullptr) {
 			return true;
 		}
 		// A light, a camera, a post process stack or a reflection probe is part of how
@@ -496,7 +517,7 @@ namespace MOON {
 		// probe are rows there now, and the light/post process rows are what the components
 		// will become.
 		if (Core::SceneSystem::Scene* scene = GetService(Editor::Panels::SceneView).GetScene()) {
-			const ::Ecs::Entity entity = p_actor->GetEntity();
+			const ::Ecs::Entity entity = p_entity;
 			if (scene->GetLightManager().HasComponent(entity)
 				|| scene->GetCameraManager().HasComponent(entity)
 				|| scene->GetPostProcessManager().HasComponent(entity)
@@ -508,21 +529,21 @@ namespace MOON {
 		// solid/shell groups and the face/edge leaves are how the feature is drawn and
 		// picked, so deleting one of them on its own would leave the feature looking
 		// for something that is no longer there.
-		for (Core::ECS::Actor* parent = p_actor->GetParent();
-			parent != nullptr;
-			parent = parent->GetParent()) {
-			if (FeatureOps::FeatureOfEntity(parent->GetEntity()) != nullptr) {
+		for (::Ecs::Entity parent = ParentOf(p_entity);
+			!parent.isNull();
+			parent = ParentOf(parent)) {
+			if (FeatureOps::FeatureOfEntity(parent) != nullptr) {
 				return false;
 			}
 		}
 		return true;
 	}
-	void TreeViewPanel::deleteActor(Core::ECS::Actor* p_actor)
+	void TreeViewPanel::deleteEntity(::Ecs::Entity p_entity)
 	{
-		if (p_actor == nullptr) {
+		if (p_entity.isNull()) {
 			return;
 		}
-		const ::Ecs::Entity entity = p_actor->GetEntity();
+		const ::Ecs::Entity entity = p_entity;
 		if (Feature* feature = FeatureOps::FeatureOfEntity(entity)) {
 			deleteFeatureChain(feature);
 			return;
@@ -535,9 +556,6 @@ namespace MOON {
 		GetTreeViewSync.Remove(entity);
 		if (scene != nullptr) {
 			scene->RemoveEntity(entity);
-		}
-		else {
-			delete p_actor;
 		}
 		refreshSelectionAfterRemoval();
 	}

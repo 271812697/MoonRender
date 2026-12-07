@@ -14,6 +14,7 @@
 #include "feature/FeatureOps.h"
 #include <Ecs/EntityInfoManager.h>
 #include <Ecs/TransformManager.h>
+#include <Ecs/EntityInfoOps.h>
 #include <algorithm>
 #include <functional>
 #include <unordered_map>
@@ -550,27 +551,21 @@ namespace MOON {
 			const ::Ecs::Entity entity = getEntityFromItem(item);
 			if (!entity.isNull()) {
 				const bool checked = item->checkState() == Qt::Checked;
-				// The eye below the row's name. It goes through the editor object when there
-				// is one, because switching an actor off is not only its own flag: the
-				// descendants follow it and the enable/disable callbacks run (see
-				// Actor::SetActive). The manager is the fallback for a row whose actor is
-				// already gone.
-				if (Core::ECS::Actor* actor = ActorOf(entity)) {
-					actor->SetActive(checked);
-				}
-				else if (Core::SceneSystem::Scene* scene = CurrentScene()) {
-					scene->GetEntityInfoManager().SetActiveSelf(entity, checked);
-				}
-				// Walk up the hierarchy and refresh the TopoShape render buffer
-				// whenever any node of a topo actor is toggled. The topology
-				// leaves (Face_*/Edge_*) can now live at arbitrary depth below
-				// the topo actor (Solid/Shell groups), so a plain parent lookup
-				// is no longer enough.
-				for (Core::ECS::Actor* cur = ActorOf(entity);
-					cur; cur = cur->HasParent() ? cur->GetParent() : nullptr) {
-					if (MOON::TopoShapeHandleOf(cur) != nullptr) {
-						MOON::TopoShapeHandleOf(cur)->updateChildBuffer();
-						break;
+				// The eye below the row's name. The flag is the entity's own row, and the
+				// descendants follow it - that is what Actor::SetActive meant (stage C of
+				// docs/FeatureRebuild.md), now done from the rows.
+				Core::SceneSystem::Scene* scene = CurrentScene();
+				if (scene != nullptr) {
+					::Ecs::SetActiveRecursive(*scene, entity, checked);
+					// Walk up the hierarchy and refresh the TopoShape render buffer whenever any
+					// node of a topo actor is toggled. The topology leaves (Face_*/Edge_*) can
+					// live at arbitrary depth below the topo actor (Solid/Shell groups), so a
+					// plain parent lookup is no longer enough.
+					for (::Ecs::Entity cur = entity; !cur.isNull(); cur = ::Ecs::ParentOf(*scene, cur)) {
+						if (auto* handle = MOON::TopoShapeHandleOf(ActorOf(cur))) {
+							handle->updateChildBuffer();
+							break;
+						}
 					}
 				}
 			}
@@ -989,7 +984,7 @@ namespace MOON {
 				if (wanted.empty() || wanted == actor->GetName()) {
 					return false;  // nothing to change: the row keeps its text
 				}
-				if (FeatureBody* body = FeatureBody::Of(actor)) {
+				if (FeatureBody* body = FeatureBody::OfEntity(actor->GetEntity())) {
 					// A body's name is what the tree shows it as and what a document
 					// writes into its <Body> node, and it has to tell the bodies apart.
 					for (FeatureBody* other : FeatureBody::All()) {

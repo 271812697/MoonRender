@@ -15,6 +15,7 @@
 #include "feature/FeatureOps.h"
 #include <algorithm>
 #include <Ecs/MaterialOps.h>
+#include <Ecs/EntityInfoOps.h>
 #include <tracy/Tracy.hpp>
 #include <GProp_GProps.hxx>
 #include <BRepGProp.hxx>
@@ -198,13 +199,14 @@ namespace MOON {
 			//hide other features
 			auto& view = GetService(Editor::Panels::SceneView);
 			auto scene = view.GetScene();	
-			for (auto& ac : scene->GetActors()) {
+			for (const ::Ecs::Entity entity : scene->GetEntities()) {
 				// A feature is an entity (feature/FeatureOps.h): asking the entity, not the actor,
 				// is what keeps this working once a feature is drawn through an anchor actor.
-				if (FeatureOps::FeatureOfEntity(ac->GetEntity()) != nullptr
-					&& ac->GetEntity() != feature->GetEntity()) {
-					ac->SetActive(false);
-					GetTreeViewSync.Update(ac->GetEntity());
+				if (FeatureOps::FeatureOfEntity(entity) != nullptr
+					&& entity != feature->GetEntity()) {
+					// Same flag on the descendants as Actor::SetActive used to write (stage C).
+					::Ecs::SetActiveRecursive(*scene, entity, false);
+					GetTreeViewSync.Update(entity);
 				}
 			}
 			// The feature this panel belongs to is the tip again: it was taken out of
@@ -217,11 +219,10 @@ namespace MOON {
 			//add to treeview if not exist and discterize shape
 			feature->makeDone();
 			//clear preview
-			auto preActor = scene->FindActorByName("TopoShapePreview");
-			if (preActor) {
-				GetTreeViewSync.Remove(preActor->GetEntity());
-				scene->RemoveActor(preActor);
-				delete preActor;
+			const ::Ecs::Entity preview = scene->FindEntityByName("TopoShapePreview");
+			if (!preview.isNull()) {
+				GetTreeViewSync.Remove(preview);
+				scene->RemoveEntity(preview);
 			}
 		}
 	}

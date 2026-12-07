@@ -1626,6 +1626,54 @@ entity 列表）。**注意**：改 `Scene.h` 会让大半个工程重编（这�
 **验证**：构建 exit 0；三个无头测试 `OK`。人工回归：树里删除普通对象（灯、导入的模型）与
 删除一个带子对象的链；删除拓扑形状（`TopoActor`）后场景和树都不留残影。
 
+### 4d.5 第五刀：树视图的菜单/删除按 entity，`FeatureBody::Of(Actor*)` 删掉（2026-12-07）
+
+上一刀记下的阻塞点：树要靠 `FeatureBody::Of(Actor*)`。这一刀把它拆掉：
+
+- **`FeatureBody::Of(const Actor*)` 删除**（`OfEntity(entity)` 本来就有），三个调用点改成
+  `FeatureBody::OfEntity(...)`；
+- **`TreeViewPanel::canDeleteActor` / `deleteActor` → `canDeleteEntity(Entity)` /
+  `deleteEntity(Entity)`**：右键菜单从"被点中那一行的 entity"出发，父链用一个新 helper
+  `ParentOf(entity)` 走 **transform 行**（`GetParent` → `GetEntity`），不再沿 `Actor::GetParent`；
+  "是不是 body / 是不是特征 / 是不是灯·相机·后处理·探针"全部按 entity 问；
+- 现在树的**命令路径**（重命名、删除、父链判断）都只拿 entity；`Actor*` 只剩
+  `ActorOf(entity)` 这个桥，给 CAD 特征链（`FeatureOps::FeatureOfEntity` 之后那段）用。
+
+**验证**：构建 exit 0；三个无头测试 `OK`。人工回归：右键菜单四项（删除/重命名/复制 body/设为活动
+body）的可用状态；删除普通对象、删除特征、删除带子对象的链；body 节点不可删。
+
+### 4d.6 第六刀：可见性切换也走行，新增 `Ecs::EntityInfoOps`（2026-12-07）
+
+`Actor::SetActive` 不只是写一个 flag：它把**同一状态递归写进所有后代**（`RecursiveSetActive`）。
+树的"眼睛"一直调它，所以这是树最后一条依赖 `Actor` 的命令。
+
+- 新模块 [EntityInfoOps.h](MoonRender/include/Ecs/EntityInfoOps.h)：
+  `ParentOf(scene, entity)`（读 transform 行的父）和
+  `SetActiveRecursive(scene, entity, flag)`（迭代遍历 transform 子节点，逐个
+  `EntityInfoManager::SetActiveSelf`）——都是行操作，不碰编辑器对象；
+- 树的 `onCheckStageChange` 改用它；原来那段"往上找 TopoShape 刷新缓冲"的循环也改成
+  `ParentOf` 走行，只在拿句柄时还过一下 `ActorOf(cur)`；
+- 顺手扫了一遍 `IsActive`/`SetActive` 的调用点：**大多数不是 `Actor` 的**（工具、手柄、`Feature`
+  自己都有同名方法）。真正还是 `Actor` 的集中在 `CTopoShape`（面/边/点三个子锚点）和
+  `ShapeHelper`，那是下一刀的事。
+
+**验证**：构建 exit 0；三个无头测试 `OK`。人工回归：树里点"眼睛"——单独关一个节点、关一个父节点
+看子节点是否一起变灰（`SetActiveRecursive` 的语义）、关掉一个拓扑形状的某层（面/边/点）看视口。
+
+### 4d.7 第七刀：`ShapeHelper`（任务面板的"隐藏其他特征"）改走 entity（2026-12-07）
+
+上一刀扫出来 `ShapeHelper` 还有两处 `Actor`：`ac->SetActive(false)` 和清理预览形状。两处都换了：
+
+- "隐藏其他特征"：`for (const ::Ecs::Entity entity : scene->GetEntities())`，判断用
+  `FeatureOps::FeatureOfEntity(entity)`，写入用 `Ecs::SetActiveRecursive(*scene, entity, false)`；
+- "清理预览形状"：`FindActorByName("TopoShapePreview")` → **`FindEntityByName`**，
+  `RemoveActor` + `delete` → **`RemoveEntity`**（§4d.4 开的那扇门，第一次在 Moon 侧用上）。
+
+顺手确认了一件事：`Feature::IsActive/SetActive` 是**特征自己的**（行），不是 `Actor` 的，不用动。
+
+**验证**：构建 exit 0；三个无头测试 `OK`。人工回归：打开一个草图/拉伸任务面板——其它特征应当消失、
+本特征与预览形状正常；关掉面板后其它特征回来。
+
 ## 5. 文件角色（照着找代码）
 
 | 文件 | 职责 |

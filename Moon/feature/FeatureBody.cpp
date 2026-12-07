@@ -329,14 +329,6 @@ namespace MOON {
 		return p_base;
 	}
 
-	FeatureBody* FeatureBody::Of(const Core::ECS::Actor* p_anchor)
-	{
-		if (p_anchor == nullptr) {
-			return nullptr;
-		}
-		return OfEntity(p_anchor->GetEntity());
-	}
-
 	FeatureBody* FeatureBody::OfEntity(::Ecs::Entity p_entity)
 	{
 		if (p_entity.isNull()) {

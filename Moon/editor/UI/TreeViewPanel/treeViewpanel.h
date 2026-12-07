@@ -66,8 +66,8 @@ namespace MOON {
 		 * no feature. The nodes under a feature - its render anchors, the solid and
 		 * shell groups and the face/edge leaves - are how the feature is displayed,
 		 * and the menu keeps the entry turned off for them. */
-		bool canDeleteActor(Core::ECS::Actor* p_actor) const;
-		void deleteActor(Core::ECS::Actor* p_actor);
+		bool canDeleteEntity(::Ecs::Entity p_entity) const;
+		void deleteEntity(::Ecs::Entity p_entity);
 		/** Deletes a feature together with every feature built on top of it. */
 		void deleteFeatureChain(Feature* p_feature);
 		/** Takes what was selected out of the selection and the property panel when
