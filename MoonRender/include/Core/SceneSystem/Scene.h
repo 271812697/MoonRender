@@ -44,6 +44,10 @@ namespace Core::SceneSystem
 		void LateUpdate(float p_deltaTime);
 		ECS::Actor& CreateActor();
 		ECS::Actor& CreateActor(const std::string& p_name, const std::string& p_tag = "");
+		/** Creates the entity (and the editor object that still stands for it) and returns the
+		 * entity - what a caller that only needs an entity asks for (stage C of
+		 * docs/FeatureRebuild.md). */
+		ECS::Entity CreateEntity(const std::string& p_name, const std::string& p_tag = "");
 		void RemoveActor(ECS::Actor* p_target);
 		/** Removes the entity from the scene and destroys the editor object behind it - what a
 		 * consumer that only has an entity (the tree, a pick, a document) needs. Stage C of

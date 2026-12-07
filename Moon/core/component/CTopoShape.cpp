@@ -387,7 +387,7 @@ namespace Core::ECS::Components
                         auto& actor = scene->CreateActor("Face_" + std::to_string(i), "TopoFace");
                         const auto& ss = D().faceSolidShell[i];
                         actor.SetParent(*getOrCreateTopoGroup(ss.second, "Faces"));
-                        D().faceActors.push_back(&actor);
+                        D().faceActors.push_back(actor.GetEntity());
                         domainId.push_back(actor.GetID());
                         // ss.first is the 0-based solid ordinal (matches the
                         // Solid_k actors in the topology tree); -1 = free face.
@@ -589,8 +589,8 @@ namespace Core::ECS::Components
                     for (size_t s = 0; s < shells.size(); s++) {
                         auto& actor = scene->CreateActor("Edge_" + std::to_string(i), "TopoEdge");
                         actor.SetParent(*getOrCreateTopoGroup(shells[s], "Edges"));
-                        D().edgeActors.push_back(&actor);
-                        D().edgeLeafActors[i].push_back(&actor);
+                        D().edgeActors.push_back(actor.GetEntity());
+                        D().edgeLeafActors[i].push_back(actor.GetEntity());
                         if (s == 0) {
                             subLineId = actor.GetID() * 1.0f;
                         }
@@ -687,8 +687,8 @@ namespace Core::ECS::Components
                         auto& actor = scene.CreateActor(
                             "Vertex_" + std::to_string(i - 1), "TopoVertex");
                         actor.SetParent(*getOrCreateTopoGroup(shells[s], "Vertices"));
-                        D().vertexActors.push_back(&actor);
-                        D().vertexLeafActors[i - 1].push_back(&actor);
+                        D().vertexActors.push_back(actor.GetEntity());
+                        D().vertexLeafActors[i - 1].push_back(actor.GetEntity());
                         if (s == 0) {
                             subVertexId = actor.GetID() * 1.0f;
                         }
@@ -791,21 +791,33 @@ namespace Core::ECS::Components
         // detaches itself from the parent's children list before the parent is
         // deleted (Actor::~Actor recursively deletes children otherwise).
         std::vector<Core::ECS::Actor*> toDestroy;
-        toDestroy.insert(toDestroy.end(), D().faceActors.begin(), D().faceActors.end());
-        toDestroy.insert(toDestroy.end(), D().edgeActors.begin(), D().edgeActors.end());
-        toDestroy.insert(toDestroy.end(), D().vertexActors.begin(), D().vertexActors.end());
+        // The row names entities now (stage C of docs/FeatureRebuild.md), so the leaves to
+        // destroy are resolved through the scene.
+        const auto collectLeaves = [&scene, &toDestroy](const auto& p_entities) {
+            for (const ::Ecs::Entity entity : p_entities) {
+                if (Core::ECS::Actor* leaf = scene.GetActor(entity)) {
+                    toDestroy.push_back(leaf);
+                }
+            }
+        };
+        collectLeaves(D().faceActors);
+        collectLeaves(D().edgeActors);
+        collectLeaves(D().vertexActors);
         std::vector<Core::ECS::Actor*> shells;
         std::vector<Core::ECS::Actor*> solids;
         std::vector<Core::ECS::Actor*> fallbacks;
-        for (auto* group : D().topoGroupList) {
-            if (group->GetTag() == "Shell") {
-                shells.push_back(group);
-            }
-            else if (group->GetTag() == "Solid") {
-                solids.push_back(group);
-            }
-            else {
-                fallbacks.push_back(group);
+        for (const ::Ecs::Entity entity : D().topoGroupList) {
+            if (Core::ECS::Actor* group = scene.GetActor(entity)) {
+                const std::string& tag = scene.GetEntityInfoManager().GetTag(entity);
+                if (tag == "Shell") {
+                    shells.push_back(group);
+                }
+                else if (tag == "Solid") {
+                    solids.push_back(group);
+                }
+                else {
+                    fallbacks.push_back(group);
+                }
             }
         }
         toDestroy.insert(toDestroy.end(), shells.begin(), shells.end());
@@ -947,35 +959,31 @@ namespace Core::ECS::Components
         if (shellIndex < 0) {
             // Faces/edges without a shell ancestor: group them under a single
             // fallback group (e.g. "Faces" / "Edges").
-            auto* group = D().fallbackGroups[fallbackName];
-            if (!group) {
+            ::Ecs::Entity& groupEntity = D().fallbackGroups[fallbackName];
+            if (groupEntity.isNull()) {
                 auto& actor = scene.CreateActor(fallbackName, "TopoGroup");
                 actor.SetParent(owner);
-                D().topoGroupList.push_back(&actor);
-                group = &actor;
-                D().fallbackGroups[fallbackName] = group;
+                D().topoGroupList.push_back(actor.GetEntity());
+                groupEntity = actor.GetEntity();
             }
-            return group;
+            return scene.GetActor(groupEntity);
         }
 
         auto it = D().shellGroups.find(shellIndex);
-        Core::ECS::Actor* shellActor = nullptr;
-        if (it != D().shellGroups.end()) {
-            shellActor = it->second;
-        }
-        else {
+        Core::ECS::Actor* shellActor = it != D().shellGroups.end() ? scene.GetActor(it->second) : nullptr;
+        if (shellActor == nullptr) {
             Core::ECS::Actor* parent = &owner;
             const int solidIdx = (shellIndex >= 0 && shellIndex < static_cast<int>(D().shellSolid.size()))
                 ? D().shellSolid[shellIndex] : -1;
             if (solidIdx >= 0) {
                 const std::string solidName = "Solid_" + std::to_string(solidIdx);
-                auto* solidActor = D().solidGroups[solidIdx];
+                auto* solidActor = scene.GetActor(D().solidGroups[solidIdx]);
                 if (!solidActor) {
                     auto& actor = scene.CreateActor(solidName, "Solid");
                     actor.SetParent(owner);
-                    D().topoGroupList.push_back(&actor);
+                    D().topoGroupList.push_back(actor.GetEntity());
                     solidActor = &actor;
-                    D().solidGroups[solidIdx] = solidActor;
+                    D().solidGroups[solidIdx] = actor.GetEntity();
                 }
                 parent = solidActor;
             }
@@ -983,9 +991,9 @@ namespace Core::ECS::Components
             const std::string shellName = "Shell_" + std::to_string(shellIndex);
             auto& actor = scene.CreateActor(shellName, "Shell");
             actor.SetParent(*parent);
-            D().topoGroupList.push_back(&actor);
+            D().topoGroupList.push_back(actor.GetEntity());
             shellActor = &actor;
-            D().shellGroups[shellIndex] = shellActor;
+            D().shellGroups[shellIndex] = actor.GetEntity();
         }
 
         // The shell actor is always freshly created during this rebuild, so
@@ -995,7 +1003,7 @@ namespace Core::ECS::Components
         if (!group) {
             auto& actor = scene.CreateActor(fallbackName, "TopoGroup");
             actor.SetParent(*shellActor);
-            D().topoGroupList.push_back(&actor);
+            D().topoGroupList.push_back(actor.GetEntity());
             group = &actor;
         }
         return group;
@@ -1150,17 +1158,24 @@ namespace Core::ECS::Components
 
     void CTopoShape::updateChildMesh()
     {
+        if (owner.GetScene() == nullptr) {
+            // Detached: there is no row and no mesh to re-upload (the shape is discretized before
+            // it is in a scene, and asking the scene then would dereference nothing).
+            return;
+        }
 		D().curOpaqueChildMesh.clear();
 		D().curTransparentChildMesh.clear();
         for (int i = 0;i < D().curOpaqueChildMeshIndex.size();i++) {
 			int id = D().curOpaqueChildMeshIndex[i];
-            if (id < static_cast<int>(D().faceActors.size()) && D().faceActors[id]->IsActive()) {
+            if (id < static_cast<int>(D().faceActors.size())
+                && owner.GetScene()->GetEntityInfoManager().IsActive(D().faceActors[id])) {
 				D().curOpaqueChildMesh.push_back(D().childMeshInfos[id]);
             }   
         }
         for (int i = 0; i < D().curTransparentChildMeshIndex.size(); i++) {
 			int id = D().curTransparentChildMeshIndex[i];
-            if (id < static_cast<int>(D().faceActors.size()) && D().faceActors[id]->IsActive()) {
+            if (id < static_cast<int>(D().faceActors.size())
+                && owner.GetScene()->GetEntityInfoManager().IsActive(D().faceActors[id])) {
 				D().curTransparentChildMesh.push_back(D().childMeshInfos[id]);
             }
         }
@@ -1189,8 +1204,8 @@ namespace Core::ECS::Components
         std::vector<uint32_t> visibleIndices;
         for (size_t i = 0; i < edgeCount; ++i) {
             bool visible = false;
-            for (auto* actor : D().edgeLeafActors[i]) {
-                if (actor->IsActive()) {
+            for (const ::Ecs::Entity leaf : D().edgeLeafActors[i]) {
+                if (owner.GetScene()->GetEntityInfoManager().IsActive(leaf)) {
                     visible = true;
                     break;
                 }
@@ -1224,8 +1239,8 @@ namespace Core::ECS::Components
         visibleIndices.reserve(allIndices.size());
         for (size_t i = 0; i < vertexCount; ++i) {
             bool visible = false;
-            for (auto* actor : D().vertexLeafActors[i]) {
-                if (actor->IsActive()) {
+            for (const ::Ecs::Entity leaf : D().vertexLeafActors[i]) {
+                if (owner.GetScene()->GetEntityInfoManager().IsActive(leaf)) {
                     visible = true;
                     break;
                 }

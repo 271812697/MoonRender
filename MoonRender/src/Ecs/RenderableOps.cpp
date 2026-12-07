@@ -7,45 +7,53 @@
 
 namespace Ecs
 {
+	RenderableManager::Instance EnsureRenderable(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+	{
+		RenderableManager& renderables = p_scene.GetRenderableManager();
+		if (!renderables.HasComponent(p_entity))
+		{
+			renderables.Create(p_entity);
+		}
+		return renderables.GetInstance(p_entity);
+	}
+
+	::Rendering::Resources::Model* ModelOf(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+	{
+		RenderableManager& renderables = p_scene.GetRenderableManager();
+		const RenderableManager::Instance instance = renderables.GetInstance(p_entity);
+		return instance != 0 ? renderables.GetModel(instance) : nullptr;
+	}
+
+	void SetModel(
+		Core::SceneSystem::Scene& p_scene,
+		Entity p_entity,
+		::Rendering::Resources::Model* p_model)
+	{
+		const RenderableManager::Instance instance = EnsureRenderable(p_scene, p_entity);
+		if (instance != 0)
+		{
+			p_scene.GetRenderableManager().SetModel(instance, p_model);
+		}
+	}
+
 	RenderableManager::Instance EnsureRenderable(Core::ECS::Actor& p_actor)
 	{
 		Core::SceneSystem::Scene* scene = p_actor.GetScene();
-		if (scene == nullptr)
-		{
-			return 0;
-		}
-		RenderableManager& renderables = scene->GetRenderableManager();
-		const utils::Entity entity = p_actor.GetEntity();
-		if (!renderables.HasComponent(entity))
-		{
-			renderables.Create(entity);
-		}
-		return renderables.GetInstance(entity);
+		return scene != nullptr ? EnsureRenderable(*scene, p_actor.GetEntity()) : 0;
 	}
 
 	::Rendering::Resources::Model* ModelOf(Core::ECS::Actor& p_actor)
 	{
 		Core::SceneSystem::Scene* scene = p_actor.GetScene();
-		if (scene == nullptr)
-		{
-			return nullptr;
-		}
-		RenderableManager& renderables = scene->GetRenderableManager();
-		const RenderableManager::Instance instance = renderables.GetInstance(p_actor.GetEntity());
-		return instance != 0 ? renderables.GetModel(instance) : nullptr;
+		return scene != nullptr ? ModelOf(*scene, p_actor.GetEntity()) : nullptr;
 	}
 
 	void SetModel(Core::ECS::Actor& p_actor, ::Rendering::Resources::Model* p_model)
 	{
 		Core::SceneSystem::Scene* scene = p_actor.GetScene();
-		if (scene == nullptr)
+		if (scene != nullptr)
 		{
-			return;
-		}
-		const RenderableManager::Instance instance = EnsureRenderable(p_actor);
-		if (instance != 0)
-		{
-			scene->GetRenderableManager().SetModel(instance, p_model);
+			SetModel(*scene, p_actor.GetEntity(), p_model);
 		}
 	}
 
@@ -58,7 +66,7 @@ namespace Ecs
 		{
 			return;
 		}
-		const RenderableManager::Instance instance = EnsureRenderable(p_actor);
+		const RenderableManager::Instance instance = EnsureRenderable(*scene, p_actor.GetEntity());
 		if (instance != 0)
 		{
 			scene->GetRenderableManager().SetFrustumBehaviour(instance, p_behaviour);

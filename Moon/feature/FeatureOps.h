@@ -486,7 +486,7 @@ namespace MOON
 		 * The render side is the only thing left that is an actor (docs/FeatureRebuild.md §4b):
 		 * the tree's eye, the hidden children a document records and the topology actors all hang
 		 * under it. nullptr when the entity is not in a scene. */
-		Core::ECS::Actor* FeatureAnchorActor(Feature const& p_feature);
+
 		/** The sketch object of a sketch feature, out of its own row (SketchData).
 		 *
 		 * nullptr for a feature that is not a sketch. This is the accessor the code that used to

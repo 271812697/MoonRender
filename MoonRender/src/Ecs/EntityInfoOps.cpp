@@ -24,6 +24,45 @@ namespace Ecs
 		return parent != 0 ? transforms.GetEntity(parent) : Entity{};
 	}
 
+	std::vector<Entity> ChildrenOf(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+	{
+		std::vector<Entity> children;
+		if (p_entity.isNull())
+		{
+			return children;
+		}
+		TransformManager& transforms = p_scene.GetTransformManager();
+		TransformManager::Instance const instance = transforms.GetInstance(p_entity);
+		if (instance == 0)
+		{
+			return children;
+		}
+		size_t const count = transforms.GetChildCount(instance);
+		if (count == 0)
+		{
+			return children;
+		}
+		children.resize(count);
+		children.resize(transforms.GetChildren(instance, children.data(), count));
+		return children;
+	}
+
+	void SetParent(Core::SceneSystem::Scene& p_scene, Entity p_child, Entity p_parent)
+	{
+		if (p_child.isNull())
+		{
+			return;
+		}
+		TransformManager& transforms = p_scene.GetTransformManager();
+		TransformManager::Instance const child = transforms.GetInstance(p_child);
+		TransformManager::Instance const parent =
+			p_parent.isNull() ? 0 : transforms.GetInstance(p_parent);
+		if (child != 0)
+		{
+			transforms.SetParent(child, parent);
+		}
+	}
+
 	void SetActiveRecursive(Core::SceneSystem::Scene& p_scene, Entity p_entity, bool p_active)
 	{
 		EntityInfoManager& infos = p_scene.GetEntityInfoManager();

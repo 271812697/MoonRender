@@ -171,6 +171,11 @@ Core::ECS::Actor& Core::SceneSystem::Scene::CreateActor()
 	return CreateActor("New Actor");
 }
 
+Core::ECS::Entity Core::SceneSystem::Scene::CreateEntity(const std::string& p_name, const std::string& p_tag)
+{
+	return CreateActor(p_name, p_tag).GetEntity();
+}
+
 Core::ECS::Actor& Core::SceneSystem::Scene::CreateActor(const std::string& p_name, const std::string& p_tag)
 {
 	Core::ECS::Actor* actor = new Core::ECS::Actor(m_availableID++, p_name != "" ? p_name : std::to_string(m_availableID), p_tag, m_isPlaying);
@@ -218,6 +223,7 @@ void Core::SceneSystem::Scene::RemoveActor(ECS::Actor* p_target)
 
 bool Core::SceneSystem::Scene::RemoveEntity(ECS::Entity p_entity)
 {
+
 	// What a consumer that only has an entity needs (stage C of docs/FeatureRebuild.md): remove the
 	// entity from the scene, then destroy the editor object that stood for it.
 	Core::ECS::Actor* actor = GetActor(p_entity);

@@ -1674,6 +1674,140 @@ body）的可用状态；删除普通对象、删除特征、删除带子对象�
 **验证**：构建 exit 0；三个无头测试 `OK`。人工回归：打开一个草图/拉伸任务面板——其它特征应当消失、
 本特征与预览形状正常；关掉面板后其它特征回来。
 
+### 4d.8 第八刀：`TopoShapeData` 行里不再存 `Actor*`（2026-12-07）
+
+这一刀动的是**行结构**：`Part::TopoShapeData` 里九个 `Actor*` 字段全部换成 `::Ecs::Entity`——
+
+`faceActors` / `edgeActors` / `vertexActors` / `topoGroupList` / `edgeLeafActors` /
+`vertexLeafActors` / `shellGroups` / `solidGroups` / `fallbackGroups`。
+
+- 创建：`push_back(&actor)` → `push_back(actor.GetEntity())`（三处叶子 + 三处组）；
+- **清理**（重建前销毁旧叶子/组）：行里只有 entity，所以用 `scene.GetActor(entity)` 解析成对象
+  再交给 `DelayDestroyActor`；组的分类从 `group->GetTag()` 改成
+  `scene.GetEntityInfoManager().GetTag(entity)`；
+- **组查找**（`getOrCreateTopoGroup`）：map 里的值改成 entity，空判断用 `isNull()`，
+  需要对象时 `scene.GetActor(...)`；创建后存 `actor.GetEntity()`；
+- **可见性过滤**（`updateChildMesh` / `updateEdgeMesh` / `updateVertexMesh`）：
+  `actor->IsActive()` → `EntityInfoManager::IsActive(entity)`——语义等价，因为
+  `IsActive` 本来就走 transform 祖先链，"取消勾选一个 Shell/Solid 组就藏掉它下面的边/点"仍然成立；
+- `TopoShapeData.h` 不再 include `Core/ECS/Actor.h`，只 include `<Ecs/Entity.h>`。
+
+**两个编译错误值得记**：`update*Mesh` 三个函数里没有 `scene` 局部变量，直接用 `scene.` 会报
+"未声明的标识符"；改成 `owner.GetScene()->GetEntityInfoManager()`（这几个函数只在已挂到场景的
+形状上跑）。
+
+**验证**：构建 exit 0；三个无头测试 `OK`。人工回归（这一步动的是**拾取 id 与可见性**，最该手测）：
+CAD 形状的面/边/点是否照常显示；在树里关掉某一个 Solid/Shell 组，它下面的面/边/点是否一起消失；
+关掉单层（Faces/Edges/Vertices）；**拾取**面/边/点是否仍然命中正确的子对象（`subLineId`/`subVertexId`
+来自 `actor.GetID()`，这条没动，但要确认）。
+
+### 4d.9 第九刀：文档的"隐藏节点"按 entity，`FeatureAnchorActor` 删掉（2026-12-07）
+
+文档读写里有一段专门处理"树里的眼睛"：保存时把**自己单独被关掉**的子节点名字收集起来
+（`<Hidden><Actor name="Face_3"/></Hidden>`），读回来再按名字关掉。它原来是**沿 actor 树**走的。
+
+- `Ecs::EntityInfoOps` 加 `ChildrenOf(scene, entity)`（读 transform 子节点）；
+- `MoonDocument` 的两个 helper 改成按 entity：`collectHiddenActors(scene, entity, names)`（名字和
+  自身可见性都问 `EntityInfoManager`）、`findChildEntity(scene, parent, name)`；
+- 恢复可见性时用 `Ecs::SetActiveRecursive`（和树里的"眼睛"同一条语义）；
+- **`FeatureOps::FeatureAnchorActor` 删掉**——它是 `FeatureOps` 里最后一个返回 `Actor*` 的 API，
+  实现不过就是 `scene->GetActor(feature.GetEntity())`，两个调用点都改成直接从 `feature->GetEntity()`
+  出发。
+
+**注意**：`p_body->GetAnchor()` 那三处（`writePose/readPose` 取 `anchor->transform`）**没有动**——
+它们要的是位姿句柄，不是树遍历；等 `CTransform` 从 `Actor` 上摘下来（§4c.9 已经摘过一次）之后再收。
+
+**验证**：构建 exit 0；三个无头测试 `OK`。人工回归：在树里关掉某个 Face/Edge/Vertex 子节点、
+保存、重新打开——只有那一层仍然关着；关掉一个 Solid/Shell 组再存读，整组仍然关着。
+
+### 4d.10 第十刀：`TopoRenderAnchor` 按 entity，删掉两个死 API（2026-12-07）
+
+先把"谁在用"数清楚：`TopoRenderAnchor::Create`、`OwnerOf` **只有声明和定义，没有调用者**——
+直接删；`Of` 是唯一的 `Actor&` 入口（`TopoShapeActor::ClearModel` 用）。
+
+- **`Create` → 文件内的 `MakeAnchor(Scene&, Entity, name)`**（`EnsureForEntity` 的两半之一：
+  先 `Of`，没有才造）；
+- **`Of(Actor&)` → `Of(Scene&, Entity)`**：按名字在 transform 子节点里找三个孩子
+  （`Ecs::ChildrenOf` + `EntityInfoManager::GetName`），再 `scene.GetActor(child)` 填回 `Anchor`
+  ——`Anchor` 本身仍然是三个 `Actor*`，因为树和拾取都拿它们干活；
+- **模型名后缀从 `owner.GetID()` 改成 `owner.getId()`**（entity id）：它只是名字里的唯一后缀，
+  不是拾取 id，所以可以安全换；
+- `TopoShapeActor::ClearModel` 改成 `Of(*m_scene, GetEntity())`（m_scene 为空时给空 `Anchor`）。
+
+**一个脚本事故值得记**：我在同一个脚本里用 `$c` 既存**路径**又存**匹配计数**，结果最后
+`Put-Text $c ...` 把整个文件写到了名为 `1` 的文件里（工作区多出一个 7509 字节的 `1`），而真正的源文件
+没变、报错说 `MakeAnchor` 找不到。**路径变量和计数变量必须用不同的名字**；写完还要
+`git status` 看一眼有没有莫名其妙的未跟踪文件。
+
+**验证**：构建 exit 0；三个无头测试 `OK`。人工回归：CAD 形状的面/边/点三层照常出现（锚点是
+`EnsureForEntity` 建的）、`ClearModel`（重建前清空网格）不崩、拾取三层仍然正确。
+
+### 4d.11 第十一刀：补上"只拿 entity 的门"（2026-12-07）
+
+`TopoRenderAnchor::Anchor` 里还是三个 `Actor*`，要把它换成 entity，缺的不是决心而是**门**：
+`Scene` 只能建 actor、`Ecs::` 的 ops 只收 `Actor&`。这一刀先把门补齐（都是新增，调用方不动）：
+
+- **`Scene::CreateEntity(name, tag) -> ::Ecs::Entity`**：建对象 + 返回 entity（`CreateActor` 的
+  薄包装，等对象能删时它自然变成真正的建 entity）；
+- **`Ecs::SetParent(scene, child, parent)`**：写 transform 行的父子关系（null 父 = 根）；
+- **`Ecs::RenderableOps`** 加 `(Scene&, Entity)` 版：`EnsureRenderable` / `ModelOf` / `SetModel`
+  ——原来的 `Actor&` 版改成转发，语义不变；
+- `Ecs::EntityInfoOps` 已经有 `ParentOf` / `ChildrenOf` / `SetActiveRecursive`，再加 `SetParent`。
+
+**一个命名空间陷阱**：在 `Scene.cpp` 里写 `ECS::Entity Core::SceneSystem::Scene::CreateEntity(...)`
+会报"ECS 不是类或命名空间"——返回类型是在**外层命名空间**里解析的，得写 `Core::ECS::Entity`。
+（同一个名字在**类声明内部**写 `ECS::Entity` 是对的，因为那时作用域在 `Core::SceneSystem::Scene` 里。）
+
+**验证**：构建 exit 0；三个无头测试 `OK`。这一刀不改行为（新 API 还没有调用者），人工回归只需要
+确认编辑器照常启动。
+
+### 4d.12 第十二刀：`Anchor` 的三个 `Actor*` → 三个 entity（2026-12-07）
+
+上一刀补的门，这一刀用上了：
+
+- **`TopoRenderAnchor::Anchor`** 现在是三个 `::Ecs::Entity`（`IsValid()` 用 `isNull()` 判断）；
+- **`MakeAnchor(scene, entity, name)`**：三个孩子用 `Scene::CreateEntity` 建，标签用
+  `EntityInfoManager::SetTag`，父子用 `Ecs::SetParent`；模型/材质用新加的 entity 版 ops；
+- **`MakeModel(scene, entity, name)`**：`Ecs::SetModel(scene, entity, model)`；
+- **`ClearModels(scene, Anchor)`**：`Ecs::ModelOf(scene, entity)`；
+- **`Of(scene, entity)`**：按名字在 transform 子节点里找，直接填 entity（不再 `GetActor`）；
+- `MaterialOps` 补了 entity 版 `EnsureMaterials` / `MaterialsOf` / `SetMaterialInstanceAtIndex`
+  （`Actor&` 版改为转发）。
+
+整个文件里 `GetActor` 只剩两处：**"这个 entity 是不是在场景里"的守卫**，和**取形状句柄**
+（`TopoShapeHandleOf(actor)` 还是 Actor 入口——那是 `TopoActor` 的事，属于最后一步）。
+
+**又一个 include 教训**：在 `MaterialOps.h` 里加 `Entity` 参数后报 `C2061 语法错误: 标识符"Entity"`——
+那个头文件原来只 include 了 `Ecs/MaterialManager.h`（它带的是 `utils/Entity`），得显式
+`#include <Ecs/Entity.h>`。
+
+**验证**：构建 exit 0；三个无头测试 `OK`。人工回归：CAD 形状三层照常出现；重建（参数改动）时
+`ClearModels` 清空再填不崩；**拾取**面/边/点仍然正确（`Anchor` 只换了类型，拾取走的是 entity）。
+
+### 4d.13 真机回归抓到的三个 bug（2026-12-07）
+
+第一次真机跑"新建工程 → 草图 → 凸台"，抓到三个 bug，其中**两个是行化重构留下的**、不是这几刀引入的：
+
+1. **草图点确定后从不构建**（重构遗留）：`SketchTaskDialog::clickOk` 调的是虚函数
+   `feature->execute()`，而特征行化之后 `Feature::execute()` 就是 `return true`（同一份 HEAD 里就已经
+   是空实现）。别的任务面板都走 `FeatureOps::Execute(*feature)`（按类型分发），只有草图这里漏改。
+   症状：确定后 `mTopoShape` 是空的 → 什么都画不出来、树的 `AllEdges` 下没有 `Edge_*` 子层。
+   修：`MOON::FeatureOps::Execute(*mInternal->feature)`。
+2. **材质行从来没被创建**（这几刀的锅）：旧的 `CMaterialRenderer` 组件在 `AddComponent` 时建材质行；
+   改成 `Ecs::MaterialOps` 之后，`SetMaterialAtIndex` / `SetMaterialInstanceAtIndex` 只**查**行不建行，
+   于是 CAD 面/边、天空球、大气的材质全都静默没挂上——没有材质的 drawable 就是不可见。
+   修：`MaterialOps.cpp` 里所有写操作走 `WritableMaterials(scene, entity)`（**取不到就建行**），
+   三个只读 getter 仍然不建行。
+3. **树把"有父节点的 entity"直接丢掉**：`EntityTreeModel::processBatchAdd` 里
+   `if (HasParent(root)) continue;` 假设"父节点的行会带着它"，但没有任何代码会重读父节点的子列表，
+   所以新建特征（挂在 Body 下）永远没有行。修：挂到父节点的行下；父行还不在树里就留给下次
+   refresh；并用 `entityItem` 做**幂等**（同一个 entity 排两次不能再加一行，否则会出现两份草图）。
+
+**遗留未解**：凸台（prism）在 `FeatureOpsExtrude.cpp` 里抛 `Null shape`（`Base::ValueError`），
+发生在棱柱建好、`LogTopoElementNames(prism, ...)` 之后。该文件本轮改成 entity 时**没有被修改**
+（`git diff 885fff5d -- Moon/feature/FeatureOpsExtrude.cpp` 为空），所以它要么早就坏，要么是
+形状行/位姿一侧的数据引起的——**下一个独立任务**，不要在重构里顺手改。
+
 ## 5. 文件角色（照着找代码）
 
 | 文件 | 职责 |

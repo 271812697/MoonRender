@@ -2,6 +2,8 @@
 #include "feature/FeatureType.h"
 
 #include <tinyxml2.h>
+#include <Core/SceneSystem/Scene.h>
+#include <Ecs/EntityInfoOps.h>
 
 #include <cstdio>
 #include <memory>
@@ -263,34 +265,39 @@ namespace MOON
 		 * built again by the recompute. Their names come from the topology itself, so
 		 * they are the same names on the next load: that is what makes it possible to
 		 * switch them off again. */
-		void collectHiddenActors(Core::ECS::Actor& p_actor, std::vector<std::string>& p_names)
+		void collectHiddenActors(
+			Core::SceneSystem::Scene& p_scene,
+			::Ecs::Entity p_entity,
+			std::vector<std::string>& p_names)
 		{
-			for (Core::ECS::Actor* child : p_actor.GetChildren()) {
-				if (child == nullptr) {
-					continue;
+			// By entity and row (stage C of docs/FeatureRebuild.md): the names and the own
+			// active flag live in EntityInfoManager, the hierarchy in the TransformManager.
+			::Ecs::EntityInfoManager& infos = p_scene.GetEntityInfoManager();
+			for (const ::Ecs::Entity child : ::Ecs::ChildrenOf(p_scene, p_entity)) {
+				if (!infos.IsActiveSelf(child)) {
+					p_names.push_back(infos.GetName(child));
 				}
-				if (!child->IsSelfActive()) {
-					p_names.push_back(child->GetName());
-				}
-				collectHiddenActors(*child, p_names);
+				collectHiddenActors(p_scene, child, p_names);
 			}
 		}
 
-		/** The actor called p_name below p_actor, or null. */
-		Core::ECS::Actor* findActor(Core::ECS::Actor& p_actor, const std::string& p_name)
+		/** The child entity called p_name below p_entity, or a null entity. */
+		::Ecs::Entity findChildEntity(
+			Core::SceneSystem::Scene& p_scene,
+			::Ecs::Entity p_entity,
+			const std::string& p_name)
 		{
-			for (Core::ECS::Actor* child : p_actor.GetChildren()) {
-				if (child == nullptr) {
-					continue;
-				}
-				if (child->GetName() == p_name) {
+			::Ecs::EntityInfoManager& infos = p_scene.GetEntityInfoManager();
+			for (const ::Ecs::Entity child : ::Ecs::ChildrenOf(p_scene, p_entity)) {
+				if (infos.GetName(child) == p_name) {
 					return child;
 				}
-				if (Core::ECS::Actor* found = findActor(*child, p_name)) {
+				const ::Ecs::Entity found = findChildEntity(p_scene, child, p_name);
+				if (!found.isNull()) {
 					return found;
 				}
 			}
-			return nullptr;
+			return {};
 		}
 
 		// ------------------------------------------------------------------- colour
@@ -1640,8 +1647,8 @@ namespace MOON
 			// through, which is what asks for them now (feature/FeatureOps.h).
 			node->SetAttribute("active", p_feature.IsSelfActive() ? 1 : 0);
 			std::vector<std::string> hidden;
-			if (Core::ECS::Actor* anchor = FeatureOps::FeatureAnchorActor(p_feature)) {
-				collectHiddenActors(*anchor, hidden);
+			if (Core::SceneSystem::Scene* scene = p_feature.GetScene()) {
+				collectHiddenActors(*scene, p_feature.GetEntity(), hidden);
 			}
 			if (!hidden.empty()) {
 				tinyxml2::XMLElement* hosts =
@@ -1875,11 +1882,15 @@ namespace MOON
 		for (int i = 0; i < static_cast<int>(features.size()); ++i) {
 			Feature* feature = features[i];
 			feature->SetActive(activeFlags[i]);
-			// The names are the children of the render object of the entity (the anchor actor).
-			Core::ECS::Actor* anchor = FeatureOps::FeatureAnchorActor(*feature);
+			// The names are the children of the entity's render object, resolved through the rows.
+			Core::SceneSystem::Scene* anchorScene = feature->GetScene();
 			for (const std::string& name : hiddenNames[i]) {
-				if (Core::ECS::Actor* actor = anchor != nullptr ? findActor(*anchor, name) : nullptr) {
-					actor->SetActive(false);
+				if (anchorScene == nullptr) {
+					break;
+				}
+				const ::Ecs::Entity host = findChildEntity(*anchorScene, feature->GetEntity(), name);
+				if (!host.isNull()) {
+					::Ecs::SetActiveRecursive(*anchorScene, host, false);
 				}
 			}
 		}

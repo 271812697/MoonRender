@@ -2,7 +2,6 @@
 
 #include "core/component/CTopoShape.h"
 
-#include <Core/ECS/Actor.h>
 #include <Ecs/MaterialOps.h>
 #include <Ecs/RenderableOps.h>
 #include <Core/Global/ServiceLocator.h>
@@ -10,6 +9,7 @@
 #include <Core/ResourceManagement/ModelManager.h>
 #include <Core/SceneSystem/Scene.h>
 #include <Ecs/EntityInfoManager.h>
+#include <Ecs/EntityInfoOps.h>
 
 #include <Rendering/Data/Material.h>
 
@@ -36,12 +36,13 @@ namespace
 		const std::string& p_ownerName,
 		const char* p_layer,
 		const std::string& p_modelName,
-		Core::ECS::Actor& p_anchor)
+		Core::SceneSystem::Scene& p_scene,
+		::Ecs::Entity p_anchor)
 	{
 		auto* model = new ::Rendering::Resources::Model(p_modelName);
 		// The model goes on the entity's renderable row (stage S6 of docs/FeatureRebuild.md):
 		// the row is made on demand, and there is no component object to ask.
-		Ecs::SetModel(p_anchor, model);
+		Ecs::SetModel(p_scene, p_anchor, model);
 		Core::Global::ServiceLocator::Get<Core::ResourceManagement::ModelManager>()
 			.RegisterResource(p_modelName, model);
 		(void)p_ownerName;
@@ -54,73 +55,71 @@ namespace MOON
 {
 	namespace TopoRenderAnchor
 	{
-		Anchor Create(Core::ECS::Actor& p_owner, const std::string& p_name)
+		/** Builds the three children for an owner entity and gives them their meshes and
+		 * materials. File-local: what the callers ask for is EnsureForEntity, which is
+		 * idempotent; this is the "make them" half of it. */
+		Anchor MakeAnchor(
+			Core::SceneSystem::Scene& p_scene,
+			::Ecs::Entity p_owner,
+			const std::string& p_name)
 		{
-			Core::SceneSystem::Scene* scene = p_owner.GetScene();
-			if (scene == nullptr)
-			{
-				CORE_WARN(
-					"[TopoRenderAnchor] {0} has no scene, so it cannot be drawn", p_name);
-				return Anchor();
-			}
-
 			Anchor anchor;
-			anchor.faces = &scene->CreateActor(kFacesName);
-			anchor.edges = &scene->CreateActor(kEdgesName);
-			anchor.vertices = &scene->CreateActor(kVerticesName);
+			anchor.faces = p_scene.CreateEntity(kFacesName);
+			anchor.edges = p_scene.CreateEntity(kEdgesName);
+			anchor.vertices = p_scene.CreateEntity(kVerticesName);
 
 			// The Face/Edge/Vertex children are render anchors holding the batched meshes. They
 			// stay visible in the TreeView so the user can select them to hide or show the whole
 			// face/edge/vertex layer at once, or fit the camera to them. The topology actors
 			// created by CTopoShape form the per-solid tree. Which layer each one draws is its
 			// name (see LayerOf) - no component is made for it.
-			for (Core::ECS::Actor* child : { anchor.faces, anchor.edges, anchor.vertices })
+			// The children are rows now: the tag is the info manager, the parent the transform
+			// manager (stage C of docs/FeatureRebuild.md).
+			::Ecs::EntityInfoManager& infos = p_scene.GetEntityInfoManager();
+			for (const ::Ecs::Entity child : { anchor.faces, anchor.edges, anchor.vertices })
 			{
-				child->SetTag("TopoRender");
-				child->SetParent(p_owner);
-				// Both rows are made on demand: the renderable by Ecs::SetModel below, the
-				// materials by Ecs::SetMaterialInstanceAtIndex (stage S6).
+				infos.SetTag(child, "TopoRender");
+				::Ecs::SetParent(p_scene, child, p_owner);
 			}
 
-			const std::string suffix = std::to_string(p_owner.GetID());
-			MakeModel(p_name, "faces", p_name + "_faceModel" + suffix, *anchor.faces);
-			MakeModel(p_name, "edges", p_name + "_edgeModel" + suffix, *anchor.edges);
-			MakeModel(p_name, "vertices", p_name + "_vertexModel" + suffix, *anchor.vertices);
+			// The model names carry the owner's entity: a shape's face mesh and its edge mesh
+			// must not collide with another shape's (stage C: the entity is what is unique, the
+			// editor object behind it is being deleted).
+			const std::string suffix = std::to_string(p_owner.getId());
+			MakeModel(p_name, "faces", p_name + "_faceModel" + suffix, p_scene, anchor.faces);
+			MakeModel(p_name, "edges", p_name + "_edgeModel" + suffix, p_scene, anchor.edges);
+			MakeModel(p_name, "vertices", p_name + "_vertexModel" + suffix, p_scene, anchor.vertices);
 
 			// The four CAD materials are assets (CADFace / CADFaceTransparent / CADLine /
 			// CADPoint under :Materials/), so the resource manager already holds the one instance
 			// of each that the document shares: every shape just draws with its own instance.
-
-
 			if (auto* faceMaterial = LoadCadMaterial(":Materials/CADFace.mat"))
 			{
-				Ecs::SetMaterialInstanceAtIndex(*anchor.faces, 0, faceMaterial->CreateInstance());
+				Ecs::SetMaterialInstanceAtIndex(p_scene, anchor.faces, 0, faceMaterial->CreateInstance());
 			}
 			if (auto* transparentMaterial = LoadCadMaterial(":Materials/CADFaceTransparent.mat"))
 			{
-				Ecs::SetMaterialInstanceAtIndex(*anchor.faces, 1, transparentMaterial->CreateInstance());
+				Ecs::SetMaterialInstanceAtIndex(p_scene, anchor.faces, 1, transparentMaterial->CreateInstance());
 			}
 			if (auto* lineMaterial = LoadCadMaterial(":Materials/CADLine.mat"))
 			{
-				Ecs::SetMaterialInstanceAtIndex(*anchor.edges, 0, lineMaterial->CreateInstance());
+				Ecs::SetMaterialInstanceAtIndex(p_scene, anchor.edges, 0, lineMaterial->CreateInstance());
 			}
 			if (auto* pointMaterial = LoadCadMaterial(":Materials/CADPoint.mat"))
 			{
-				Ecs::SetMaterialInstanceAtIndex(*anchor.vertices, 0, pointMaterial->CreateInstance());
+				Ecs::SetMaterialInstanceAtIndex(p_scene, anchor.vertices, 0, pointMaterial->CreateInstance());
 			}
-
-
 
 			// The colour the shape carries goes on the material now that there is one: the
 			// component is made before these render anchors are, so a colour that arrived earlier
 			// (a feature read out of a document) had nowhere to go until here.
-			if (auto* topoShape = MOON::TopoShapeHandleOf(&p_owner))
+			// The colour lives on the shape handle, which the Moon-side actor owns for now.
+			if (auto* topoShape = MOON::TopoShapeHandleOf(p_scene.GetActor(p_owner)))
 			{
 				topoShape->ApplyColor();
 			}
 			return anchor;
 		}
-
 		Anchor EnsureForEntity(
 			Core::SceneSystem::Scene& p_scene,
 			::Ecs::Entity p_entity,
@@ -133,36 +132,56 @@ namespace MOON
 			}
 			// Already there: the same three back (a recompute, a document read twice, a caller
 			// that asked before). Only a shape that has none is built from scratch.
-			Anchor existing = Of(*owner);
+			Anchor existing = Of(p_scene, p_entity);
 			if (existing.IsValid())
 			{
 				return existing;
 			}
-			return Create(*owner, p_name);
+			return MakeAnchor(p_scene, p_entity, p_name);
 		}
 
-		void ClearModels(Anchor const& p_anchor)
+		void ClearModels(Core::SceneSystem::Scene& p_scene, Anchor const& p_anchor)
 		{
-			for (Core::ECS::Actor* child
-				: { p_anchor.faces, p_anchor.edges, p_anchor.vertices })
+			for (const ::Ecs::Entity child : { p_anchor.faces, p_anchor.edges, p_anchor.vertices })
 			{
-				if (child == nullptr)
+				if (child.isNull())
 				{
 					continue;
 				}
-				if (auto* model = Ecs::ModelOf(*child))
+				if (auto* model = Ecs::ModelOf(p_scene, child))
 				{
 					model->ClearMeshes();
 				}
 			}
 		}
 
-		Anchor Of(Core::ECS::Actor& p_owner)
+		Anchor Of(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
 		{
+			// The children are found by name in the transform hierarchy; the editor objects
+			// behind them are what Anchor still carries (the tree and the picking pass work with
+			// them). Stage C of docs/FeatureRebuild.md: the entity is what the caller has.
 			Anchor anchor;
-			anchor.faces = p_owner.GetChild(kFacesName);
-			anchor.edges = p_owner.GetChild(kEdgesName);
-			anchor.vertices = p_owner.GetChild(kVerticesName);
+			if (p_entity.isNull())
+			{
+				return anchor;
+			}
+			::Ecs::EntityInfoManager& infos = p_scene.GetEntityInfoManager();
+			for (const ::Ecs::Entity child : ::Ecs::ChildrenOf(p_scene, p_entity))
+			{
+				const std::string& name = infos.GetName(child);
+				if (name == kFacesName)
+				{
+					anchor.faces = child;
+				}
+				else if (name == kEdgesName)
+				{
+					anchor.edges = child;
+				}
+				else if (name == kVerticesName)
+				{
+					anchor.vertices = child;
+				}
+			}
 			return anchor;
 		}
 
@@ -194,9 +213,5 @@ namespace MOON
 			return false;
 		}
 
-		Core::ECS::Actor* OwnerOf(Core::ECS::Actor& p_anchor)
-		{
-			return p_anchor.HasParent() ? p_anchor.GetParent() : nullptr;
-		}
 	}
 }

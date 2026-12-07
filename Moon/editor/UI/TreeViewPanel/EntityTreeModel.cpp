@@ -581,15 +581,42 @@ namespace MOON {
 		};
 
 		for (const ::Ecs::Entity root : entities) {
+			if (entityItem(root) != nullptr) {
+				// Already in the tree. An add can arrive twice - a queued Add from makeDone plus
+				// one from a rebuild the same frame - and a row per entity is the invariant the
+				// whole panel is keyed by (the sketch showed up twice without this).
+				continue;
+			}
+			QStandardItem* rootParent = mInternal->sceneRoot;
 			if (HasParent(root)) {
-				continue;  // its parent's row carries it
+				// A parented entity belongs under its parent's row - a feature hangs under the
+				// body it was made into. That filter used to drop the entity outright, so a
+				// feature created after the last refresh never got a row at all (the parent's
+				// row was there, but nothing re-read its children). It is added under the
+				// parent's row when that row exists; otherwise it waits for the next refresh.
+				::Ecs::TransformManager* transforms = Transforms();
+				const ::Ecs::TransformManager::Instance i = InstanceOf(root);
+				const ::Ecs::TransformManager::Instance parentInstance =
+					(transforms != nullptr && i != 0) ? transforms->GetParent(i) : 0;
+				QStandardItem* parentItem = parentInstance != 0
+					? entityItem(transforms->GetEntity(parentInstance))
+					: nullptr;
+				if (parentItem == nullptr) {
+					continue;
+				}
+				rootParent = parentItem;
 			}
 			std::vector<PendingAdd> stack;
-			stack.push_back({ root, mInternal->sceneRoot });
+			stack.push_back({ root, rootParent });
 			while (!stack.empty()) {
 				const PendingAdd current = stack.back();
 				stack.pop_back();
 
+				if (entityItem(current.entity) != nullptr) {
+					// Already has a row (walked twice through two parents that both name it, or
+					// added before this batch): one row per entity.
+					continue;
+				}
 				QStandardItem* temp = m_itemPool.acquire();
 				mInternal->entityToItem[current.entity] = temp;
 				const std::string name = EntityName(current.entity);

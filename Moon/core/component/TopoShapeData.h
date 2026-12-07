@@ -10,7 +10,7 @@
 // This header is where the type has to live because the component declares the staging member
 // by value (well, by unique_ptr); the behaviour that works on this data stays on CTopoShape.
 
-#include <Core/ECS/Actor.h>          // Core::ECS::Actor (the topology leaves are actors)
+#include <Ecs/Entity.h>               // ::Ecs::Entity (the topology leaves are entities)
 #include <Rendering/Resources/Mesh.h> // Rendering::Resources::Mesh
 
 #include <Maths/FVector3.h>
@@ -60,16 +60,17 @@ namespace Part
 		std::vector<std::pair<int, int>> childMeshInfos;
 		/*
 		Topology tree:
-		- faceActors / edgeActors keep the leaf actors created during
-		  discretization. They used to live directly under the "Face"/"Edge"
+		- faceActors / edgeActors keep the entities of the leaves created during
+		  discretization (stage C of docs/FeatureRebuild.md: the row names entities,
+		  not editor objects). They used to live directly under the "Face"/"Edge"
 		  render children; now they are parented under Solid/Shell groups.
 		- faceSolidShell / edgeShell map each face/edge to its ancestor
 		  solid/shell indices so leaves can be grouped topologically.
-		- shellGroups / topoGroupList track the group actors for cleanup.
+		- shellGroups / topoGroupList track the group entities for cleanup.
 		*/
-		std::vector<Core::ECS::Actor*> faceActors;
-		std::vector<Core::ECS::Actor*> edgeActors;
-		std::vector<Core::ECS::Actor*> vertexActors;
+		std::vector<::Ecs::Entity> faceActors;
+		std::vector<::Ecs::Entity> edgeActors;
+		std::vector<::Ecs::Entity> vertexActors;
 		std::vector<std::pair<int, int>> faceSolidShell;
 		std::vector<int> shellSolid;
 		// All ancestor shells per global edge index. An edge shared by several
@@ -80,16 +81,16 @@ namespace Part
 		// the point mesh each vertex occupies (a vertex is one point, so the range
 		// is one index - kept as a range so the visibility filtering reads like the
 		// edge one).
-		std::vector<std::vector<Core::ECS::Actor*>> vertexLeafActors;
+		std::vector<std::vector<::Ecs::Entity>> vertexLeafActors;
 		std::vector<std::pair<int, int>> vertexIndexRanges;
 		std::vector<std::vector<int>> vertexShells;
 		/** Where each vertex sits, in the shape's own coordinates: what the hover
 		 * and the selection of a vertex draw their marker at. */
 		std::vector<Maths::FVector3> vertexPositions;
-		std::map<int, Core::ECS::Actor*> shellGroups;
-		std::map<int, Core::ECS::Actor*> solidGroups;
-		std::map<std::string, Core::ECS::Actor*> fallbackGroups;
-		std::vector<Core::ECS::Actor*> topoGroupList;
+		std::map<int, ::Ecs::Entity> shellGroups;
+		std::map<int, ::Ecs::Entity> solidGroups;
+		std::map<std::string, ::Ecs::Entity> fallbackGroups;
+		std::vector<::Ecs::Entity> topoGroupList;
 		// Edge visibility: the line mesh keeps one index range per valid edge;
 		// updateEdgeMesh re-uploads only the indices of edges whose leaf actors
 		// are active (IsActive already accounts for inactive ancestors).
@@ -98,7 +99,7 @@ namespace Part
 		 * the "AllVertices" render child of the actor (see updateVertex). */
 		::Rendering::Resources::Mesh* vertexMesh = nullptr;
 		std::vector<std::pair<int, int>> edgeIndexRanges;
-		std::vector<std::vector<Core::ECS::Actor*>> edgeLeafActors;
+		std::vector<std::vector<::Ecs::Entity>> edgeLeafActors;
 		/*
 		use these two vectors because we may skip some empty domains
 		 when we generate childMeshInfos

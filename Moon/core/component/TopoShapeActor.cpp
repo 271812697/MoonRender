@@ -88,7 +88,10 @@ namespace MOON {
 
 	void TopoActor::ClearModel()
 	{
-		TopoRenderAnchor::ClearModels(TopoRenderAnchor::Of(*this));
+		if (m_scene != nullptr)
+		{
+			TopoRenderAnchor::ClearModels(*m_scene, TopoRenderAnchor::Of(*m_scene, GetEntity()));
+		}
 	}
 
 	TopoActor::~TopoActor()

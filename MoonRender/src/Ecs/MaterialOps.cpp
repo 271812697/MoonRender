@@ -7,37 +7,65 @@
 
 namespace Ecs
 {
+	namespace
+	{
+		/** The row to write into, made when the entity has none. The old CMaterialRenderer made
+		 * the row when it was added to an actor, so a shape (and the skybox, and the atmosphere)
+		 * always had one; a mutator that only looked it up silently did nothing, and a drawable
+		 * without a material is invisible (stage C of docs/FeatureRebuild.md). */
+		MaterialData* WritableMaterials(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+		{
+			const MaterialManager::Instance instance = EnsureMaterials(p_scene, p_entity);
+			return instance != 0 ? &p_scene.GetMaterialRendererManager().Get(instance) : nullptr;
+		}
+	}
+	MaterialManager::Instance EnsureMaterials(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+	{
+		MaterialManager& materials = p_scene.GetMaterialRendererManager();
+		if (!materials.HasComponent(p_entity))
+		{
+			materials.Create(p_entity);
+		}
+		return materials.GetInstance(p_entity);
+	}
+
+	MaterialData* MaterialsOf(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+	{
+		MaterialManager& materials = p_scene.GetMaterialRendererManager();
+		const MaterialManager::Instance instance = materials.GetInstance(p_entity);
+		return instance != 0 ? &materials.Get(instance) : nullptr;
+	}
+
+	void SetMaterialInstanceAtIndex(
+		Core::SceneSystem::Scene& p_scene,
+		Entity p_entity,
+		uint8_t p_index,
+		std::unique_ptr<::Rendering::Data::MaterialInstance> p_instance)
+	{
+		MaterialData* data = WritableMaterials(p_scene, p_entity);
+		if (data == nullptr || p_index >= data->materials.size() || p_instance == nullptr)
+		{
+			return;
+		}
+		data->materials[p_index] = p_instance.get();
+		data->ownedInstances.push_back(std::move(p_instance));
+	}
+
 	MaterialManager::Instance EnsureMaterials(Core::ECS::Actor& p_actor)
 	{
 		Core::SceneSystem::Scene* scene = p_actor.GetScene();
-		if (scene == nullptr)
-		{
-			return 0;
-		}
-		MaterialManager& materials = scene->GetMaterialRendererManager();
-		const utils::Entity entity = p_actor.GetEntity();
-		if (!materials.HasComponent(entity))
-		{
-			materials.Create(entity);
-		}
-		return materials.GetInstance(entity);
+		return scene != nullptr ? EnsureMaterials(*scene, p_actor.GetEntity()) : 0;
 	}
 
 	MaterialData* MaterialsOf(Core::ECS::Actor& p_actor)
 	{
 		Core::SceneSystem::Scene* scene = p_actor.GetScene();
-		if (scene == nullptr)
-		{
-			return nullptr;
-		}
-		MaterialManager& materials = scene->GetMaterialRendererManager();
-		const MaterialManager::Instance instance = materials.GetInstance(p_actor.GetEntity());
-		return instance != 0 ? &materials.Get(instance) : nullptr;
+		return scene != nullptr ? MaterialsOf(*scene, p_actor.GetEntity()) : nullptr;
 	}
 
 	void FillWithMaterial(Core::ECS::Actor& p_actor, ::Rendering::Data::MaterialInstance& p_material)
 	{
-		if (MaterialData* data = MaterialsOf(p_actor))
+		if (MaterialData* data = WritableMaterials(*p_actor.GetScene(), p_actor.GetEntity()))
 		{
 			for (uint8_t i = 0; i < data->materials.size(); ++i)
 			{
@@ -51,7 +79,7 @@ namespace Ecs
 		uint8_t p_index,
 		::Rendering::Data::MaterialInstance& p_material)
 	{
-		if (MaterialData* data = MaterialsOf(p_actor))
+		if (MaterialData* data = WritableMaterials(*p_actor.GetScene(), p_actor.GetEntity()))
 		{
 			data->materials[p_index] = &p_material;
 		}
@@ -62,7 +90,8 @@ namespace Ecs
 		uint8_t p_index,
 		std::unique_ptr<::Rendering::Data::MaterialInstance> p_instance)
 	{
-		MaterialData* data = MaterialsOf(p_actor);
+		MaterialData* data = p_actor.GetScene() != nullptr
+			? WritableMaterials(*p_actor.GetScene(), p_actor.GetEntity()) : nullptr;
 		if (data == nullptr || p_index >= data->materials.size() || p_instance == nullptr)
 		{
 			return;
@@ -75,7 +104,8 @@ namespace Ecs
 		Core::ECS::Actor& p_actor,
 		std::unique_ptr<::Rendering::Data::MaterialInstance> p_instance)
 	{
-		MaterialData* data = MaterialsOf(p_actor);
+		MaterialData* data = p_actor.GetScene() != nullptr
+			? WritableMaterials(*p_actor.GetScene(), p_actor.GetEntity()) : nullptr;
 		if (data == nullptr || p_instance == nullptr)
 		{
 			return;
@@ -96,10 +126,12 @@ namespace Ecs
 
 	void RemoveMaterialAtIndex(Core::ECS::Actor& p_actor, uint8_t p_index)
 	{
-		MaterialData* data = MaterialsOf(p_actor);
-		if (data != nullptr && p_index < data->materials.size())
+		if (MaterialData* data = WritableMaterials(*p_actor.GetScene(), p_actor.GetEntity()))
 		{
-			data->materials[p_index] = nullptr;
+			if (p_index < data->materials.size())
+			{
+				data->materials[p_index] = nullptr;
+			}
 		}
 	}
 
@@ -107,7 +139,7 @@ namespace Ecs
 		Core::ECS::Actor& p_actor,
 		::Rendering::Data::MaterialInstance& p_instance)
 	{
-		if (MaterialData* data = MaterialsOf(p_actor))
+		if (MaterialData* data = WritableMaterials(*p_actor.GetScene(), p_actor.GetEntity()))
 		{
 			for (uint8_t i = 0; i < data->materials.size(); ++i)
 			{
@@ -121,7 +153,7 @@ namespace Ecs
 
 	void RemoveAllMaterials(Core::ECS::Actor& p_actor)
 	{
-		if (MaterialData* data = MaterialsOf(p_actor))
+		if (MaterialData* data = WritableMaterials(*p_actor.GetScene(), p_actor.GetEntity()))
 		{
 			for (uint8_t i = 0; i < data->materials.size(); ++i)
 			{
@@ -132,7 +164,7 @@ namespace Ecs
 
 	void SetVisibilityFlags(Core::ECS::Actor& p_actor, ::Core::Rendering::EVisibilityFlags p_flags)
 	{
-		if (MaterialData* data = MaterialsOf(p_actor))
+		if (MaterialData* data = WritableMaterials(*p_actor.GetScene(), p_actor.GetEntity()))
 		{
 			data->visibilityFlags = p_flags;
 		}
@@ -155,7 +187,8 @@ namespace Ecs
 		uint32_t p_column,
 		float p_value)
 	{
-		MaterialData* data = MaterialsOf(p_actor);
+		MaterialData* data = p_actor.GetScene() != nullptr
+			? WritableMaterials(*p_actor.GetScene(), p_actor.GetEntity()) : nullptr;
 		if (data != nullptr && p_row < 4 && p_column < 4)
 		{
 			data->userMatrix.data[4 * p_row + p_column] = p_value;

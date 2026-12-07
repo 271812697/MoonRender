@@ -53,27 +53,21 @@ namespace MOON
 			::Ecs::Entity p_entity,
 			ELayer& p_layer);
 
-		/// The three children, as the owner keeps them.
+		/// The three children, as the owner keeps them: their entities (stage C of
+		/// docs/FeatureRebuild.md - the rows are what the code speaks, the editor objects are
+		/// resolved where one is needed).
 		struct Anchor
 		{
-			Core::ECS::Actor* faces = nullptr;
-			Core::ECS::Actor* edges = nullptr;
-			Core::ECS::Actor* vertices = nullptr;
+			::Ecs::Entity faces;
+			::Ecs::Entity edges;
+			::Ecs::Entity vertices;
 
 			bool IsValid() const
 			{
-				return faces != nullptr && edges != nullptr && vertices != nullptr;
+				return !faces.isNull() && !edges.isNull() && !vertices.isNull();
 			}
 		};
 
-		/** Makes the three children under p_owner and gives them their meshes and materials.
-		 *
-		 * p_owner has to be in a scene already: the children are created through it, and their
-		 * model names carry its id (a shape's face mesh and its edge mesh must not collide with
-		 * another shape's).
-		 * @param p_owner the actor the three hang under, already added to its scene.
-		 * @param p_name the owner's name, which the models are named after. */
-		Anchor Create(Core::ECS::Actor& p_owner, const std::string& p_name);
 
 		/** The three children of whatever actor the scene shows p_entity as, made once.
 		 *
@@ -83,7 +77,7 @@ namespace MOON
 		 * which is what lets the owner change from "the feature actor" to "an anchor actor the
 		 * scene keeps per entity" without touching this file.
 		 * @param p_scene the scene the entity is in.
-		 * @param p_entity the entity to draw; its actor is the owner.
+		 * @param p_entity the entity to draw; it owns the three children.
 		 * @param p_name the owner's name, used for the model names. */
 		Anchor EnsureForEntity(
 			Core::SceneSystem::Scene& p_scene,
@@ -92,14 +86,12 @@ namespace MOON
 
 		/** Drops the meshes of the three children, leaving the children themselves in place - what
 		 * a recompute does before the new shape is discretized into them. */
-		void ClearModels(Anchor const& p_anchor);
+		void ClearModels(Core::SceneSystem::Scene& p_scene, Anchor const& p_anchor);
 
-		/** The same three, looked up under an owner that already has them (a shape that came back
-		 * from a document, or one whose anchor outlived the call that made it). */
-		Anchor Of(Core::ECS::Actor& p_owner);
-
-		/** The owner of p_anchor, walking up one step: the anchor actor an entity is drawn as is
-		 * the parent of these three. */
-		Core::ECS::Actor* OwnerOf(Core::ECS::Actor& p_anchor);
+		/** The same three, looked up under the entity that already has them (a shape that came
+		 * back from a document, or one whose anchor outlived the call that made it). The
+		 * children are found by name in the transform hierarchy (stage C of
+		 * docs/FeatureRebuild.md: the entity is what the caller has). */
+		Anchor Of(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity);
 	}
 }

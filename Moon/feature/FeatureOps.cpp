@@ -460,15 +460,7 @@ namespace MOON
 			manager.SetLocalScale(instance, p_scale);
 		}
 
-		Core::ECS::Actor* FeatureAnchorActor(Feature const& p_feature)
-		{
-			// The actor the scene shows this entity as: the anchor actor. The entity is the key,
-			// so this answers the same whether the caller holds a feature or only an entity.
-			Core::SceneSystem::Scene* scene = p_feature.GetScene();
-			return scene != nullptr ? scene->GetActor(p_feature.GetEntity()) : nullptr;
-		}
-
-		Maths::FVector3 FeatureWorldPosition(Feature const& p_feature)
+				Maths::FVector3 FeatureWorldPosition(Feature const& p_feature)
 		{
 			Ecs::TransformManager const* manager = nullptr;
 			Ecs::TransformManager::Instance instance = 0;

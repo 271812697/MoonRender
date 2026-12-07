@@ -10,6 +10,7 @@
 #include "Widgets/ColorPickerProperty.h"
 #include "Widgets/SliderFloatProperty.h"
 #include "core/ViewTool.h"
+#include "core/log.h"
 #include "core/Global/ServiceLocator.h"
 #include "editor/Toolbar/sketchToolbar.h"
 #include "Interactive/Widgets/SketchPlane.h"
@@ -550,7 +551,12 @@ namespace MOON {
         mInternal->ensureWidget()->finishEdit();
         // The drawing tools belong to the finished session too.
         GetService(SketchToolbar).disableAllHandlers();
-        mInternal->feature->execute();
+        // By type, through FeatureOps (stage S4/S5 of docs/FeatureRebuild.md): a feature is a row,
+        // not a class, so the virtual Feature::execute() is a no-op. Every other task panel commits
+        // through FeatureOps::Execute; this was the one place that still called the virtual, and
+        // the sketch was never built - the committed shape stayed empty, so nothing was drawn and
+        // the topology tree had no leaves.
+        MOON::FeatureOps::Execute(*mInternal->feature);
         mInternal->feature->makeDone();
         // The document owns the sketch from here on - it is in the body and in the
         // tree - so closing the panel must not drop it (see dropUncommittedFeature).
