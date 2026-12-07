@@ -1,8 +1,8 @@
 #include "editor/UI/TaskPanel/DatumPlaneTask.h"
 
 #include "editor/UI/PropertyPanel/Collapsiblegroupboxwidget.h"
-#include "feature/DatumPlaneFeature.h"
 #include "feature/Feature.h"
+#include "feature/FeatureOps.h"
 #include "core/component/CTopoShape.h"
 #include "core/ViewTool.h"
 #include "core/log.h"
@@ -30,10 +30,12 @@ namespace MOON
 			: self(p_self)
 		{
 			if (p_feature != nullptr) {
-				plane = dynamic_cast<DatumPlaneFeature*>(p_feature);
+				plane = FeatureOps::IsType(*p_feature, "DatumPlaneFeature")
+					? p_feature : nullptr;
 			}
 			else {
-				plane = new DatumPlaneFeature("DatumPlane");
+				plane = FeatureOps::Create(
+					"DatumPlaneFeature", "DatumPlane", "DatumPlane", 0);
 				isCreatedFeature = true;
 				// A new plane starts on the shape the user has selected, so the
 				// panel opens on the body they were working on.
@@ -50,17 +52,17 @@ namespace MOON
 				return;
 			}
 
-			backupMode = plane->mapMode;
+			backupMode = FeatureOps::DatumPlaneMapModeOf(*plane);
 			backupReferences = plane->getSubValues();
 			backupReferenceNames = plane->getReferenceNames();
-			backupOffset = plane->offset;
-			backupRotation = plane->rotation;
-			backupAutomaticSize = plane->automaticSize;
-			backupLength = plane->length;
-			backupWidth = plane->width;
-			backupOrigin = plane->origin;
-			backupNormal = plane->normal;
-			backupXAxis = plane->xAxis;
+			backupOffset = FeatureOps::DatumPlaneOffset(*plane);
+			backupRotation = FeatureOps::DatumPlaneRotation(*plane);
+			backupAutomaticSize = FeatureOps::DatumPlaneAutomaticSize(*plane);
+			backupLength = FeatureOps::DatumPlaneLength(*plane);
+			backupWidth = FeatureOps::DatumPlaneWidth(*plane);
+			backupOrigin = FeatureOps::DatumPlaneOrigin(*plane);
+			backupNormal = FeatureOps::DatumPlaneNormal(*plane);
+			backupXAxis = FeatureOps::DatumPlaneXAxis(*plane);
 		}
 
 		~Internal()
@@ -70,10 +72,10 @@ namespace MOON
 		/** The row of the mode in the list the panel shows. */
 		int modeRow() const
 		{
-			const std::vector<DatumPlaneFeature::MapMode>& modes
-				= DatumPlaneFeature::allMapModes();
+			const std::vector<DatumPlaneMapMode>& modes
+				= DatumPlaneMapModes();
 			for (int i = 0; i < static_cast<int>(modes.size()); ++i) {
-				if (modes[i] == plane->mapMode) {
+				if (modes[i] == FeatureOps::DatumPlaneMapModeOf(*plane)) {
 					return i;
 				}
 			}
@@ -83,18 +85,18 @@ namespace MOON
 		/** What the current mode expects the user to pick, in one line. */
 		QString supportHint() const
 		{
-			switch (plane->mapMode) {
-			case DatumPlaneFeature::MapMode::Deactivated:
+			switch (FeatureOps::DatumPlaneMapModeOf(*plane)) {
+			case DatumPlaneMapMode::Deactivated:
 				return QObject::tr("Nothing to pick: the offset places the plane.");
-			case DatumPlaneFeature::MapMode::ObjectXY:
-			case DatumPlaneFeature::MapMode::ObjectXZ:
-			case DatumPlaneFeature::MapMode::ObjectYZ:
+			case DatumPlaneMapMode::ObjectXY:
+			case DatumPlaneMapMode::ObjectXZ:
+			case DatumPlaneMapMode::ObjectYZ:
 				return QObject::tr("Parallel to a global plane, through the body.");
-			case DatumPlaneFeature::MapMode::FlatFace:
+			case DatumPlaneMapMode::FlatFace:
 				return QObject::tr("Pick one flat face.");
-			case DatumPlaneFeature::MapMode::ThreePoints:
+			case DatumPlaneMapMode::ThreePoints:
 				return QObject::tr("Pick three points or vertices (an edge counts as two).");
-			case DatumPlaneFeature::MapMode::NormalToEdge:
+			case DatumPlaneMapMode::NormalToEdge:
 				return QObject::tr("Pick one edge, and a vertex to stand at.");
 			}
 			return QString();
@@ -102,13 +104,13 @@ namespace MOON
 
 		friend DatumPlaneTask;
 		DatumPlaneTask* self = nullptr;
-		DatumPlaneFeature* plane = nullptr;
+		Feature* plane = nullptr;
 		bool isCreatedFeature = false;
 		QListWidget* supportList = nullptr;
 		QLabel* supportHintLabel = nullptr;
 		EnumProperty* modeProperty = nullptr;
 
-		DatumPlaneFeature::MapMode backupMode = DatumPlaneFeature::MapMode::ObjectXY;
+		DatumPlaneMapMode backupMode = DatumPlaneMapMode::ObjectXY;
 		std::vector<std::string> backupReferences;
 		std::vector<std::vector<std::string>> backupReferenceNames;
 		Maths::FVector3 backupOffset{ 0.0f, 0.0f, 0.0f };
@@ -238,28 +240,28 @@ namespace MOON
 		if (mInternal->plane == nullptr) {
 			return QVariant();
 		}
-		DatumPlaneFeature& plane = *mInternal->plane;
+		Feature& plane = *mInternal->plane;
 		if (propertyName == "Attachment:Map Mode") {
 			QList<QString> labels;
-			for (DatumPlaneFeature::MapMode mode : DatumPlaneFeature::allMapModes()) {
-				labels.push_back(DatumPlaneFeature::mapModeLabel(mode));
+			for (DatumPlaneMapMode mode : DatumPlaneMapModes()) {
+				labels.push_back(DatumPlaneMapModeLabel(mode));
 			}
 			return QVariant::fromValue(labels);
 		}
 		if (propertyName == "Attachment Offset:Offset") {
-			return QVariant::fromValue(plane.offset);
+			return QVariant::fromValue(FeatureOps::DatumPlaneOffset(plane));
 		}
 		if (propertyName == "Attachment Offset:Rotation") {
-			return QVariant::fromValue(plane.rotation);
+			return QVariant::fromValue(FeatureOps::DatumPlaneRotation(plane));
 		}
 		if (propertyName == "Size:Automatic Size") {
-			return QVariant::fromValue(plane.automaticSize);
+			return QVariant::fromValue(FeatureOps::DatumPlaneAutomaticSize(plane));
 		}
 		if (propertyName == "Size:Length") {
-			return QVariant::fromValue(plane.length);
+			return QVariant::fromValue(FeatureOps::DatumPlaneLength(plane));
 		}
 		if (propertyName == "Size:Width") {
-			return QVariant::fromValue(plane.width);
+			return QVariant::fromValue(FeatureOps::DatumPlaneWidth(plane));
 		}
 		return QVariant();
 	}
@@ -269,17 +271,17 @@ namespace MOON
 		if (mInternal->plane == nullptr) {
 			return;
 		}
-		DatumPlaneFeature& plane = *mInternal->plane;
+		Feature& plane = *mInternal->plane;
 		bool changed = false;
 		if (propertyName == "Attachment:Map Mode") {
-			const std::vector<DatumPlaneFeature::MapMode>& modes
-				= DatumPlaneFeature::allMapModes();
+			const std::vector<DatumPlaneMapMode>& modes
+				= DatumPlaneMapModes();
 			const int row = value.toInt();
 			if (row >= 0 && row < static_cast<int>(modes.size())) {
-				plane.mapMode = modes[row];
+				FeatureOps::SetDatumPlaneMapMode(plane, modes[row]);
 				// A mode that reads fewer references than the last one keeps the
 				// ones it can use, so switching back and forth is not destructive.
-				const int wanted = plane.requiredReferenceCount();
+				const int wanted = DatumPlaneRequiredReferenceCount(modes[row]);
 				std::vector<std::string> references = plane.getSubValues();
 				std::vector<std::vector<std::string>> names = plane.getReferenceNames();
 				if (wanted == 0) {
@@ -299,23 +301,23 @@ namespace MOON
 			}
 		}
 		else if (propertyName == "Attachment Offset:Offset") {
-			plane.offset = value.value<Maths::FVector3>();
+			FeatureOps::SetDatumPlaneOffset(plane, value.value<Maths::FVector3>());
 			changed = true;
 		}
 		else if (propertyName == "Attachment Offset:Rotation") {
-			plane.rotation = value.toFloat();
+			FeatureOps::SetDatumPlaneRotation(plane, value.toFloat());
 			changed = true;
 		}
 		else if (propertyName == "Size:Automatic Size") {
-			plane.automaticSize = value.value<bool>();
+			FeatureOps::SetDatumPlaneAutomaticSize(plane, value.value<bool>());
 			changed = true;
 		}
 		else if (propertyName == "Size:Length") {
-			plane.length = value.toFloat();
+			FeatureOps::SetDatumPlaneLength(plane, value.toFloat());
 			changed = true;
 		}
 		else if (propertyName == "Size:Width") {
-			plane.width = value.toFloat();
+			FeatureOps::SetDatumPlaneWidth(plane, value.toFloat());
 			changed = true;
 		}
 		if (changed && hasInitUi) {
@@ -331,7 +333,7 @@ namespace MOON
 		// A datum is not the tip of the body: the body stays visible and the plane
 		// is added next to it, which is why this does not go through the "final
 		// shape" of the modelling panels (that one hides everything below).
-		mInternal->plane->execute();
+		FeatureOps::Execute(*mInternal->plane);
 		mInternal->plane->makeDone();
 		clearPreviewShape();
 	}
@@ -355,20 +357,20 @@ namespace MOON
 			return;
 		}
 		// An existing plane goes back to what it was when the panel opened.
-		DatumPlaneFeature& plane = *mInternal->plane;
-		plane.mapMode = mInternal->backupMode;
+		Feature& plane = *mInternal->plane;
+		FeatureOps::SetDatumPlaneMapMode(plane, mInternal->backupMode);
 		plane.setSubValues(mInternal->backupReferences);
 		plane.setReferenceNames(mInternal->backupReferenceNames);
-		plane.offset = mInternal->backupOffset;
-		plane.rotation = mInternal->backupRotation;
-		plane.automaticSize = mInternal->backupAutomaticSize;
-		plane.length = mInternal->backupLength;
-		plane.width = mInternal->backupWidth;
-		plane.origin = mInternal->backupOrigin;
-		plane.normal = mInternal->backupNormal;
-		plane.xAxis = mInternal->backupXAxis;
-		plane.execute();
-		plane.GetComponent<Core::ECS::Components::CTopoShape>()->discretizationShape();
+		FeatureOps::SetDatumPlaneOffset(plane, mInternal->backupOffset);
+		FeatureOps::SetDatumPlaneRotation(plane, mInternal->backupRotation);
+		FeatureOps::SetDatumPlaneAutomaticSize(plane, mInternal->backupAutomaticSize);
+		FeatureOps::SetDatumPlaneLength(plane, mInternal->backupLength);
+		FeatureOps::SetDatumPlaneWidth(plane, mInternal->backupWidth);
+		FeatureOps::SetDatumPlaneOrigin(plane, mInternal->backupOrigin);
+		FeatureOps::SetDatumPlaneNormal(plane, mInternal->backupNormal);
+		FeatureOps::SetDatumPlaneXAxis(plane, mInternal->backupXAxis);
+		FeatureOps::Execute(plane);
+		FeatureOps::RefreshShapeDisplay(plane);
 	}
 
 	void DatumPlaneTask::onSelectEdge(const std::vector<Part::TopoShape>& edge)
@@ -391,13 +393,14 @@ namespace MOON
 		if (mInternal->plane == nullptr) {
 			return;
 		}
-		DatumPlaneFeature& plane = *mInternal->plane;
-		const int wanted = plane.requiredReferenceCount();
+		Feature& plane = *mInternal->plane;
+		const int wanted
+			= DatumPlaneRequiredReferenceCount(FeatureOps::DatumPlaneMapModeOf(plane));
 		if (wanted == 0) {
 			CORE_INFO(
 				"[DatumPlane] {0}: '{1}' takes no support",
 				plane.GetName(),
-				DatumPlaneFeature::mapModeName(plane.mapMode));
+				DatumPlaneMapModeName(FeatureOps::DatumPlaneMapModeOf(plane)));
 			return;
 		}
 

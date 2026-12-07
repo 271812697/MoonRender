@@ -60,7 +60,7 @@ namespace MOON {
 	{
 		size_t operator()(const SelectID& id) const noexcept
 		{
-			return std::hash<size_t>{}(id.actorId);
+			return std::hash<uint32_t>{}(id.entity.getId());
 		}
 	};
 	class SelectionManager::Internal 
@@ -77,7 +77,7 @@ namespace MOON {
 			std::unordered_map<::Core::ECS::Components::CTopoShape*, int>selectEdgeMap;
 			std::unordered_map<::Core::ECS::Components::CTopoShape*, int>selectVertexMap;
 			for (auto& id : clearList) {
-				auto actor = GetMainScene->FindActorByID(id);
+				auto actor = GetMainScene->GetActor(id.entity);
 				if (actor) {
 					auto info = ResolveTopoSelection(actor);
 					if (info.topo && info.childId != -1) {
@@ -122,7 +122,7 @@ namespace MOON {
 			clearPreselect();
 			mInternal->preSelect = id;
 			if (mInternal->preSelect.isValid()) {
-				auto actor = GetMainScene->FindActorByID(mInternal->preSelect);
+				auto actor = GetMainScene->GetActor(mInternal->preSelect.entity);
 				if (actor) {
 					auto info = ResolveTopoSelection(actor);
 					if (info.topo && info.childId != -1) {
@@ -176,7 +176,7 @@ namespace MOON {
 			std::unordered_map<::Core::ECS::Components::CTopoShape*, std::vector<int>>selectEdgeMap;
 			std::unordered_map<::Core::ECS::Components::CTopoShape*, std::vector<int>>selectVertexMap;
 			for (auto& id:mInternal->selectIDs) {
-				auto actor = GetMainScene->FindActorByID(id);
+				auto actor = GetMainScene->GetActor(id.entity);
 				if (actor) {
 					auto info = ResolveTopoSelection(actor);
 					if (info.topo && info.childId != -1) {
@@ -211,7 +211,7 @@ namespace MOON {
 	void SelectionManager::clearPreselect()
 	{
 		if (mInternal->preSelect.isValid()) {
-			auto actor=GetMainScene->FindActorByID(mInternal->preSelect);
+			auto actor=GetMainScene->GetActor(mInternal->preSelect.entity);
 			if (actor) {
 				auto info = ResolveTopoSelection(actor);
 				if (info.topo) {

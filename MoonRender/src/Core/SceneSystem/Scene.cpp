@@ -2,8 +2,6 @@
 #include <string>
 #include <tinyxml2.h>
 #include <tracy/Tracy.hpp>
-#include <Core/ECS/Components/CAmbientSphereLight.h>
-#include <Core/ECS/Components/CDirectionalLight.h>
 #include <Core/ECS/Components/CMaterialRenderer.h>
 #include <Core/Global/ServiceLocator.h>
 #include <Core/ResourceManagement/MaterialManager.h>
@@ -12,7 +10,7 @@
 #include <Core/SceneSystem/BvhService.h>
 
 
-Core::SceneSystem::Scene::Scene()
+Core::SceneSystem::Scene::Scene(Ecs::ManagerSet& p_managers) : m_managers(p_managers), m_ecsScene(p_managers)
 {
 	bvhService = new BvhService(this);
 }
@@ -30,7 +28,9 @@ Core::SceneSystem::Scene::~Scene()
 void Core::SceneSystem::Scene::AddDefaultCamera()
 {
 	auto& camera = CreateActor("Main Camera");
-	camera.AddComponent<ECS::Components::CCamera>();
+	// The camera is a row of the scene's CameraManager, keyed by the entity (stage S6 of
+	// docs/FeatureRebuild.md): the component object that used to make one is gone.
+	GetCameraManager().Create(camera.GetEntity(), GetTransformManager());
 	camera.transform.SetLocalPosition({ 0.0f, 3.0f, 8.0f });
 	camera.transform.SetLocalRotation(Maths::FQuaternion({ 20.0f, 180.0f, 0.0f }));
 }
@@ -39,7 +39,14 @@ void Core::SceneSystem::Scene::AddDefaultLights()
 {
 	auto& directionalLight = CreateActor("Directional Light");
 	directionalLight.SetTag("DirectionalLight");
-	directionalLight.AddComponent<ECS::Components::CDirectionalLight>().SetIntensity(1.0f);
+	// The light is a row of the scene's LightManager, and the kind of light it is is a field of
+	// that row (stage S6 of docs/FeatureRebuild.md): the component class it used to be is gone,
+	// and with it the object that carried the type.
+	GetLightManager().Create(directionalLight.GetEntity(), GetTransformManager());
+	::Rendering::Entities::Light& light =
+		GetLightManager().GetLight(GetLightManager().GetInstance(directionalLight.GetEntity()));
+	light.type = ::Rendering::Settings::ELightType::DIRECTIONAL;
+	light.intensity = 1.0f;
 	directionalLight.transform.SetLocalPosition({ 0.0f, 10.0f, 0.0f });
 	directionalLight.transform.SetLocalRotation(Maths::FQuaternion({ 120.0f, -40.0f, 0.0f }));
 }
@@ -47,7 +54,8 @@ void Core::SceneSystem::Scene::AddDefaultLights()
 void Core::SceneSystem::Scene::AddDefaultReflections()
 {
 	auto& reflectionProbe = CreateActor("Reflection Probe");
-	reflectionProbe.AddComponent<ECS::Components::CReflectionProbe>();
+	// The probe is a row of the scene's ReflectionProbeManager (stage S6), not a component.
+	GetReflectionProbeManager().Create(reflectionProbe.GetEntity());
 	reflectionProbe.transform.SetLocalPosition({ 0.0f, 3.0f, 0.0f });
 }
 
@@ -55,7 +63,8 @@ void Core::SceneSystem::Scene::AddDefaultPostProcessStack()
 {
 	auto& postProcessStack = CreateActor("Post Process Stack");
 	postProcessStack.SetTag("PostProcessStack");
-	postProcessStack.AddComponent<ECS::Components::CPostProcessStack>();
+	// The stack is a row of the scene's PostProcessManager (stage S6), made by the manager.
+	GetPostProcessManager().Create(postProcessStack.GetEntity());
 }
 
 void Core::SceneSystem::Scene::AddDefaultSkysphere()
@@ -121,10 +130,12 @@ bool Core::SceneSystem::Scene::IsPlaying() const
 void Core::SceneSystem::Scene::Update(float p_deltaTime)
 {
 	ZoneScoped;
-	auto actors = m_actors;
+	// Snapshot, not a copy: the actors callbacks may remove actors from m_actors, and reusing
+	// one member vector avoids three allocations per frame.
+	m_updateScratch.assign(m_actors.begin(), m_actors.end());
 	{
 		ZoneScopedN("Actor::OnUpdate");
-		std::for_each(actors.begin(), actors.end(), std::bind(std::mem_fn(&ECS::Actor::OnUpdate), std::placeholders::_1, p_deltaTime));
+		std::for_each(m_updateScratch.begin(), m_updateScratch.end(), std::bind(std::mem_fn(&ECS::Actor::OnUpdate), std::placeholders::_1, p_deltaTime));
 	}
 	{
 		ZoneScopedN("DestoryActors");
@@ -139,15 +150,15 @@ void Core::SceneSystem::Scene::Update(float p_deltaTime)
 void Core::SceneSystem::Scene::FixedUpdate(float p_deltaTime)
 {
 	ZoneScoped;
-	auto actors = m_actors;
-	std::for_each(actors.begin(), actors.end(), std::bind(std::mem_fn(&ECS::Actor::OnFixedUpdate), std::placeholders::_1, p_deltaTime));
+	m_updateScratch.assign(m_actors.begin(), m_actors.end());
+	std::for_each(m_updateScratch.begin(), m_updateScratch.end(), std::bind(std::mem_fn(&ECS::Actor::OnFixedUpdate), std::placeholders::_1, p_deltaTime));
 }
 
 void Core::SceneSystem::Scene::LateUpdate(float p_deltaTime)
 {
 	ZoneScoped;
-	auto actors = m_actors;
-	std::for_each(actors.begin(), actors.end(), std::bind(std::mem_fn(&ECS::Actor::OnLateUpdate), std::placeholders::_1, p_deltaTime));
+	m_updateScratch.assign(m_actors.begin(), m_actors.end());
+	std::for_each(m_updateScratch.begin(), m_updateScratch.end(), std::bind(std::mem_fn(&ECS::Actor::OnLateUpdate), std::placeholders::_1, p_deltaTime));
 }
 
 Core::ECS::Actor& Core::SceneSystem::Scene::CreateActor()
@@ -161,6 +172,10 @@ Core::ECS::Actor& Core::SceneSystem::Scene::CreateActor(const std::string& p_nam
 	m_actors.push_back(actor);
 	m_actorIdMap[actor->GetID()] = actor;
 	ECS::Actor& instance = *m_actors.back();
+	instance.SetScene(*this);
+	m_ecsScene.AddEntity(instance.GetEntity());
+	m_actorByEntity[instance.GetEntity()] = actor;
+	m_actorByEntityIndex[::Ecs::GetEntityIndex(instance.GetEntity())] = actor;
 	instance.ComponentAddedEvent	+= std::bind(&Scene::OnComponentAdded, this, std::placeholders::_1);
 	instance.ComponentRemovedEvent	+= std::bind(&Scene::OnComponentRemoved, this, std::placeholders::_1);
 	if (m_isPlaying)
@@ -186,6 +201,8 @@ void Core::SceneSystem::Scene::RemoveActor(ECS::Actor* p_target)
 		if (found != m_actors.end())
 		{
 			m_actors.erase(found);	
+			ForgetEntity(p_target->GetEntity());
+			p_target->DetachFromScene();
 			auto childs = p_target->GetChildren();
 			for (int i = 0;i < childs.size();i++) {
 				RemoveActor(childs[i]);
@@ -203,6 +220,10 @@ void Core::SceneSystem::Scene::AddActor(ECS::Actor* p_target)
 		m_actors.push_back(p_target);
 		m_actorIdMap[p_target->GetID()] = p_target;
 		ECS::Actor& instance = *m_actors.back();
+		instance.SetScene(*this);
+		m_ecsScene.AddEntity(instance.GetEntity());
+		m_actorByEntity[instance.GetEntity()] = p_target;
+		m_actorByEntityIndex[::Ecs::GetEntityIndex(instance.GetEntity())] = p_target;
 		instance.ComponentAddedEvent += std::bind(&Scene::OnComponentAdded, this, std::placeholders::_1);
 		instance.ComponentRemovedEvent += std::bind(&Scene::OnComponentRemoved, this, std::placeholders::_1);
 		if (m_isPlaying)
@@ -228,8 +249,10 @@ bool Core::SceneSystem::Scene::DestroyActor(ECS::Actor& p_target)
 	if (found != m_actors.end())
 	{		
 		m_actorIdMap.erase(p_target.GetID());
+		ECS::Entity const entity = p_target.GetEntity();
 		delete *found;
 		m_actors.erase(found);
+		ForgetEntity(entity);
 		return true;
 	}
 	else
@@ -257,10 +280,39 @@ void Core::SceneSystem::Scene::CollectGarbages()
 		bool isGarbage = !element->IsAlive();
 		if (isGarbage)
 		{
+			ForgetEntity(element->GetEntity());
 			delete element;
 		}
 		return isGarbage;
 	}), m_actors.end());
+
+	// Belt and braces: the membership table is the ECS scene's, and it drops members whose
+	// entity died without going through ForgetEntity (a delayed destroy, say).
+	m_ecsScene.Gc();
+}
+
+void Core::SceneSystem::Scene::ForgetEntity(ECS::Entity p_entity)
+{
+	m_ecsScene.RemoveEntity(p_entity);
+	m_actorByEntity.erase(p_entity);
+	m_actorByEntityIndex.erase(::Ecs::GetEntityIndex(p_entity));
+}
+
+Core::ECS::Actor* Core::SceneSystem::Scene::GetActor(ECS::Entity p_entity) const
+{
+	auto const it = m_actorByEntity.find(p_entity);
+	return it != m_actorByEntity.end() ? it->second : nullptr;
+}
+
+Core::ECS::Actor* Core::SceneSystem::Scene::GetActorByEntityIndex(uint32_t p_index) const
+{
+	auto const it = m_actorByEntityIndex.find(p_index);
+	return it != m_actorByEntityIndex.end() ? it->second : nullptr;
+}
+
+std::vector<Core::ECS::Entity> const& Core::SceneSystem::Scene::GetEntities() const
+{
+	return m_ecsScene.GetEntities();
 }
 
 Core::ECS::Actor* Core::SceneSystem::Scene::FindActorByName(const std::string& p_name) const
@@ -276,8 +328,22 @@ Core::ECS::Actor* Core::SceneSystem::Scene::FindActorByName(const std::string& p
 		return nullptr;
 }
 
-Core::ECS::Actor* Core::SceneSystem::Scene::FindActorByTag(const std::string & p_tag) const
+Core::ECS::Entity Core::SceneSystem::Scene::FindEntityByName(std::string_view p_name) const
 {
+	// The names live in the world's info manager; the scene only keeps the entities, so
+	// this walks them and asks the manager - no editor object is involved.
+	::Ecs::EntityInfoManager const& infos = m_managers.GetEntityInfoManager();
+	for (::Ecs::Entity const entity : m_ecsScene.GetEntities())
+	{
+		if (infos.HasComponent(entity) && std::string_view(infos.GetName(entity)) == p_name)
+		{
+			return entity;
+		}
+	}
+	return ::Ecs::Entity{};
+}
+
+Core::ECS::Actor* Core::SceneSystem::Scene::FindActorByTag(const std::string & p_tag) const{
 	auto result = std::find_if(m_actors.begin(), m_actors.end(), [p_tag](Core::ECS::Actor* element)
 	{
 		return element->GetTag() == p_tag;
@@ -328,13 +394,19 @@ std::vector<std::reference_wrapper<Core::ECS::Actor>> Core::SceneSystem::Scene::
 	return actors;
 }
 
-Core::ECS::Components::CCamera* Core::SceneSystem::Scene::FindMainCamera() const
+::Rendering::Entities::Camera* Core::SceneSystem::Scene::FindMainCamera() const
 {
-	for (Core::ECS::Components::CCamera* camera : m_fastAccessComponents.cameras)
+	// entity-first: the camera storage is the CameraManager now, not a component pointer list
+	for (Core::ECS::Entity entity : m_ecsScene.GetEntities())
 	{
-		if (camera->owner.IsActive())
+		if (!m_managers.GetCameraManager().GetInstance(entity))
 		{
-			return camera;
+			continue;
+		}
+
+		if (m_managers.GetEntityInfoManager().IsActive(entity))
+		{
+			return &m_managers.GetCameraManager().GetCamera(m_managers.GetCameraManager().GetInstance(entity));
 		}
 	}
 
@@ -343,38 +415,15 @@ Core::ECS::Components::CCamera* Core::SceneSystem::Scene::FindMainCamera() const
 
 void Core::SceneSystem::Scene::OnComponentAdded(ECS::Components::AComponent& p_compononent)
 {
-	if (auto result = dynamic_cast<ECS::Components::CModelRenderer*>(&p_compononent))
-		m_fastAccessComponents.modelRenderers.push_back(result);
 
-	if (auto result = dynamic_cast<ECS::Components::CCamera*>(&p_compononent))
-		m_fastAccessComponents.cameras.push_back(result);
-
-	if (auto result = dynamic_cast<ECS::Components::CLight*>(&p_compononent))
-		m_fastAccessComponents.lights.push_back(result);
-
-	if (auto result = dynamic_cast<ECS::Components::CPostProcessStack*>(&p_compononent))
-		m_fastAccessComponents.postProcessStacks.push_back(result);
-
-	if (auto result = dynamic_cast<ECS::Components::CReflectionProbe*>(&p_compononent))
-		m_fastAccessComponents.reflectionProbes.push_back(result);
+	// Component lookups are entity-first now (Scene::GetActor + Actor::GetComponent, which goes
+	// through the scene's ComponentStore<T>): there is no per-type component list to maintain.
 }
 
 void Core::SceneSystem::Scene::OnComponentRemoved(ECS::Components::AComponent& p_compononent)
 {
-	if (auto result = dynamic_cast<ECS::Components::CModelRenderer*>(&p_compononent))
-		m_fastAccessComponents.modelRenderers.erase(std::remove(m_fastAccessComponents.modelRenderers.begin(), m_fastAccessComponents.modelRenderers.end(), result), m_fastAccessComponents.modelRenderers.end());
 
-	if (auto result = dynamic_cast<ECS::Components::CCamera*>(&p_compononent))
-		m_fastAccessComponents.cameras.erase(std::remove(m_fastAccessComponents.cameras.begin(), m_fastAccessComponents.cameras.end(), result), m_fastAccessComponents.cameras.end());
-
-	if (auto result = dynamic_cast<ECS::Components::CLight*>(&p_compononent))
-		m_fastAccessComponents.lights.erase(std::remove(m_fastAccessComponents.lights.begin(), m_fastAccessComponents.lights.end(), result), m_fastAccessComponents.lights.end());
-
-	if (auto result = dynamic_cast<ECS::Components::CPostProcessStack*>(&p_compononent))
-		m_fastAccessComponents.postProcessStacks.erase(std::remove(m_fastAccessComponents.postProcessStacks.begin(), m_fastAccessComponents.postProcessStacks.end(), result), m_fastAccessComponents.postProcessStacks.end());
-
-	if (auto result = dynamic_cast<ECS::Components::CReflectionProbe*>(&p_compononent))
-		m_fastAccessComponents.reflectionProbes.erase(std::remove(m_fastAccessComponents.reflectionProbes.begin(), m_fastAccessComponents.reflectionProbes.end(), result), m_fastAccessComponents.reflectionProbes.end());
+	// see OnComponentAdded
 }
 
 std::vector<Core::ECS::Actor*>& Core::SceneSystem::Scene::GetActors()
@@ -382,10 +431,6 @@ std::vector<Core::ECS::Actor*>& Core::SceneSystem::Scene::GetActors()
 	return m_actors;
 }
 
-const Core::SceneSystem::Scene::FastAccessComponents& Core::SceneSystem::Scene::GetFastAccessComponents() const
-{
-	return m_fastAccessComponents;
-}
 
 void Core::SceneSystem::Scene::OnSerialize(tinyxml2::XMLDocument & p_doc, tinyxml2::XMLNode * p_root)
 {
@@ -442,18 +487,33 @@ void Core::SceneSystem::Scene::BuildSceneBvh()
 	std::vector<MeshInstance>meshInstances;
 	std::vector<::Rendering::Data::MaterialInstance*> matrialLists;
 	std::vector<::Rendering::Resources::Mesh*>sceneMeshes;
-	for (auto modelRenderer : m_fastAccessComponents.modelRenderers)
+	for (Core::ECS::Entity entity : m_ecsScene.GetEntities())
 	{
-		if (modelRenderer->owner.IsActive())
+		auto const renderable = m_managers.GetRenderableManager().GetInstance(entity);
+		if (!renderable)
 		{
-			if (modelRenderer->owner.GetName() == "Skysphere") {
+			continue;
+		}
+
+		Core::ECS::Actor* actor = GetActor(entity);
+		if (actor == nullptr)
+		{
+			continue;
+		}
+
+		if (m_managers.GetEntityInfoManager().IsActive(entity))
+		{
+			if (m_managers.GetEntityInfoManager().GetName(entity) == "Skysphere") {
 				continue;
 			}
 			
-			auto model=modelRenderer->GetModel();
-			auto mat=modelRenderer->owner.GetComponent<Core::ECS::Components::CMaterialRenderer>();
-			if (model&&mat) {
-				auto matrix = modelRenderer->owner.transform.GetWorldMatrix();	
+			auto model = m_managers.GetRenderableManager().GetModel(renderable);
+			// the material list is a manager row, not a component handle
+			auto const materialInstance = m_managers.GetMaterialManager().GetInstance(entity);
+			if (model != nullptr && materialInstance != 0) {
+				auto const& materials = m_managers.GetMaterialManager().Get(materialInstance).materials;
+				auto const& transforms = m_managers.GetTransformManager();
+				auto matrix = transforms.GetWorldMatrix(transforms.GetInstance(entity));
 				for (auto& m: model->GetMeshes()) {
 					bool isTriMesh = m->GetPrimitiveMode() == ::Rendering::Settings::EPrimitiveMode::TRIANGLES;
 					auto meshInstaceBox=m->GetBoundingBox().transform(matrix);
@@ -463,7 +523,7 @@ void Core::SceneSystem::Scene::BuildSceneBvh()
 						//figure out  the matId
 						int materialId = -1;
 						if (isTriMesh) {
-							auto meshMat=mat->GetMaterialAtIndex(m->GetMaterialIndex()[0]);
+							auto meshMat = materials.at(m->GetMaterialIndex()[0]);
 							for (int j = 0;j < matrialLists.size();j++) {
 								if (matrialLists[j] == meshMat) {
 									materialId = j;
@@ -490,7 +550,7 @@ void Core::SceneSystem::Scene::BuildSceneBvh()
 							sceneMeshes.push_back(m);
 						}
 						//push back the mesh instance
-						MeshInstance meshInstance(modelRenderer->owner.GetID(),&modelRenderer->owner, meshId, matrix, materialId);
+						MeshInstance meshInstance(actor->GetEntity(), actor, meshId, matrix, materialId);
 						meshInstances.push_back(meshInstance);
 					}
 				}
@@ -544,13 +604,21 @@ void Core::SceneSystem::Scene::computeBoundingBox()
 	}
 	else
 	{
-		for (auto modelRenderer : m_fastAccessComponents.modelRenderers)
+		for (Core::ECS::Entity entity : m_ecsScene.GetEntities())
 		{
-			if (modelRenderer->owner.IsActive())
+			auto const renderable = m_managers.GetRenderableManager().GetInstance(entity);
+			if (!renderable)
 			{
-				auto model = modelRenderer->GetModel();
+				continue;
+			}
+
+			Core::ECS::Actor* actor = GetActor(entity);
+			if (actor != nullptr && m_managers.GetEntityInfoManager().IsActive(entity))
+			{
+				auto model = m_managers.GetRenderableManager().GetModel(renderable);
 				if (model) {
-					auto matrix = modelRenderer->owner.transform.GetWorldMatrix();
+					auto const& transforms = m_managers.GetTransformManager();
+					auto matrix = transforms.GetWorldMatrix(transforms.GetInstance(entity));
 					for (auto& m : model->GetMeshes()) {
 						m_sceneBoundingBox.grow(m->GetBoundingBox().transform(matrix));
 					}

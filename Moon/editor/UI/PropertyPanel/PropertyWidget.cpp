@@ -3,15 +3,20 @@
 #include "core/ECS/Actor.h"
 #include "core/ECS/Components/CMaterialRenderer.h"
 #include "Core/ECS/Components/CModelRenderer.h"
-#include "Core/ECS/Components/CPostProcessStack.h"
-#include "Core/ECS/Components/CPointLight.h"
-#include "core/ECS/Components/CDirectionalLight.h"
+#include <Ecs/LightManager.h>
+#include <Ecs/PostProcessManager.h>
+#include <Core/Rendering/PostProcess/BloomEffect.h>
+#include <Core/Rendering/PostProcess/AutoExposureEffect.h>
+#include <Core/Rendering/PostProcess/TonemappingEffect.h>
+#include <Core/Rendering/PostProcess/FXAAEffect.h>
 #include "core/component/CTopoShape.h"
 #include "Core/Resources/MaterialAsset.h"
 #include <Rendering/Data/Material.h>
 #include <Core/ResourceManagement/MaterialManager.h>
 #include "editor/UI/ContentBrowser/MaterialThumbnailRenderer.h"
 #include "renderer/SceneView.h"
+#include "renderer/Context.h"
+#include "Core/SceneSystem/Scene.h"
 
 #include <Rendering/Resources/Shader.h>
 #include <Rendering/Resources/Texture.h>
@@ -30,6 +35,7 @@
 #include "Widgets/Vec2Property.h"
 #include "feature/Feature.h"
 #include "feature/FeatureBody.h"
+#include "feature/FeatureOps.h"
 #include "core/log.h"
 #include <algorithm>
 #include <cctype>
@@ -237,10 +243,17 @@ namespace MOON {
          	}
 		}
 	};
+	/** The post process stack section of the actor inspector.
+	 *
+	 * The stack is a row of the scene's PostProcessManager, keyed by the actor's entity (stage S6
+	 * of docs/FeatureRebuild.md): the settings this section edits are fields of the payload that
+	 * row owns, so it talks to the manager by entity instead of to a component. */
 	class PostProcessStackPropertyComponent :public ActorPropertyComponent
 	{
 	public:
-		PostProcessStackPropertyComponent(Core::ECS::Components::CPostProcessStack* comp) :ActorPropertyComponent(comp) {
+		PostProcessStackPropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+			: ActorPropertyComponent(p_entity, QStringLiteral("Post Process Stack"))
+			, m_stacks(&p_scene.GetPostProcessManager()) {
 			mProperties.push_back(new BoolProperty("Bloom Enable",this));
 			mProperties.push_back(new SliderFloatProperty("Bloom Intensity", this));
 			mProperties.push_back(new SliderIntProperty("Bloom Pass Count", this));
@@ -255,32 +268,31 @@ namespace MOON {
 
 		}
 		virtual QVariant getPropertyValue(const QString& propertyName)override {
-			auto comp = dynamic_cast<Core::ECS::Components::CPostProcessStack*>(component);
-			auto bloomSetting=comp->GetBloomSettings();
-			auto fxaaSetting = comp->GetFXAASettings();
-			auto tonemappingSetting = comp->GetTonemappingSettings();
-			auto exposureSetting = comp->GetAutoExposureSettings();
+			Core::Rendering::PostProcess::PostProcessStack* stack = Stack();
+			if (stack == nullptr) {
+				return QVariant();
+			}
 			if (propertyName == "Bloom Intensity")
-				return QVariant::fromValue(bloomSetting.intensity);
+				return QVariant::fromValue(stack->Get<Core::Rendering::PostProcess::BloomEffect, Core::Rendering::PostProcess::BloomSettings>().intensity);
 			else if (propertyName == "Bloom Pass Count")
-				return QVariant::fromValue(bloomSetting.passes);
+				return QVariant::fromValue(stack->Get<Core::Rendering::PostProcess::BloomEffect, Core::Rendering::PostProcess::BloomSettings>().passes);
 			else if (propertyName == "Bloom Enable") {
-				return QVariant::fromValue(bloomSetting.enabled);
+				return QVariant::fromValue(stack->Get<Core::Rendering::PostProcess::BloomEffect, Core::Rendering::PostProcess::BloomSettings>().enabled);
 			}
 			else if (propertyName == "FXAA Enable") {
-				return QVariant::fromValue(fxaaSetting.enabled);
+				return QVariant::fromValue(stack->Get<Core::Rendering::PostProcess::FXAAEffect, Core::Rendering::PostProcess::FXAASettings>().enabled);
 			}
 			else if (propertyName == "Tonemap Enable") {
-				return QVariant::fromValue(tonemappingSetting.enabled);
+				return QVariant::fromValue(stack->Get<Core::Rendering::PostProcess::TonemappingEffect, Core::Rendering::PostProcess::TonemappingSettings>().enabled);
 			}
 			else if (propertyName == "Tonemap exposure") {
-				return QVariant::fromValue(tonemappingSetting.exposure);
+				return QVariant::fromValue(stack->Get<Core::Rendering::PostProcess::TonemappingEffect, Core::Rendering::PostProcess::TonemappingSettings>().exposure);
 			}
 			else if (propertyName == "Tonemap gamma") {
-				return QVariant::fromValue(tonemappingSetting.gammaCorrection);
+				return QVariant::fromValue(stack->Get<Core::Rendering::PostProcess::TonemappingEffect, Core::Rendering::PostProcess::TonemappingSettings>().gammaCorrection);
 			}
 			else if (propertyName == "Exposure Enable") {
-				return QVariant::fromValue(exposureSetting.enabled);
+				return QVariant::fromValue(stack->Get<Core::Rendering::PostProcess::AutoExposureEffect, Core::Rendering::PostProcess::AutoExposureSettings>().enabled);
 			}
 			else if (propertyName == "Tonemap mode") {
 				QList<QString>list = {"NEUTRAL","REINHARD","REINHARD_JODIE","UNCHARTED2","UNCHARTED2_FILMIC","ACES"};
@@ -289,51 +301,47 @@ namespace MOON {
 			return QVariant();
 		}
 		virtual void setPropertyValue(const QString& propertyName, const QVariant& value)override {
-			auto comp = dynamic_cast<Core::ECS::Components::CPostProcessStack*>(component);
-			auto bloomSetting = comp->GetBloomSettings();
-			auto fxaaSetting = comp->GetFXAASettings();
-			auto tonemappingSetting = comp->GetTonemappingSettings();
-			auto exposureSetting = comp->GetAutoExposureSettings();
-
+			Core::Rendering::PostProcess::PostProcessStack* stack = Stack();
+			if (stack == nullptr) {
+				return;
+			}
 			if (propertyName == "Bloom Intensity") {
-				bloomSetting.intensity = value.value<float>();
-				comp->SetBloomSettings(bloomSetting);
+				stack->Get<Core::Rendering::PostProcess::BloomEffect, Core::Rendering::PostProcess::BloomSettings>().intensity = value.value<float>();
 			}
 			else if (propertyName == "Bloom Pass Count") {
-				bloomSetting.passes= value.value<int>();
-				comp->SetBloomSettings(bloomSetting);
+				stack->Get<Core::Rendering::PostProcess::BloomEffect, Core::Rendering::PostProcess::BloomSettings>().passes = value.value<int>();
 			}
 			else if (propertyName == "Bloom Enable") {
-				bloomSetting.enabled = value.value<bool>();
-				comp->SetBloomSettings(bloomSetting);
+				stack->Get<Core::Rendering::PostProcess::BloomEffect, Core::Rendering::PostProcess::BloomSettings>().enabled = value.value<bool>();
 			}
 			else if (propertyName == "FXAA Enable")
 			{
-				fxaaSetting.enabled = value.value<bool>();
-				comp->SetFXAASettings(fxaaSetting);
+				stack->Get<Core::Rendering::PostProcess::FXAAEffect, Core::Rendering::PostProcess::FXAASettings>().enabled = value.value<bool>();
 			}
 			else if (propertyName == "Tonemap Enable") {
-				tonemappingSetting.enabled = value.value<bool>();
-				comp->SetTonemappingSettings(tonemappingSetting);
+				stack->Get<Core::Rendering::PostProcess::TonemappingEffect, Core::Rendering::PostProcess::TonemappingSettings>().enabled = value.value<bool>();
 			}
 			else if (propertyName == "Tonemap mode") {
-				tonemappingSetting.mode = static_cast<Core::Rendering::PostProcess::ETonemappingMode>(value.value<int>());
-				comp->SetTonemappingSettings(tonemappingSetting);
+				stack->Get<Core::Rendering::PostProcess::TonemappingEffect, Core::Rendering::PostProcess::TonemappingSettings>().mode =
+					static_cast<Core::Rendering::PostProcess::ETonemappingMode>(value.value<int>());
 			}
 			else if (propertyName== "Tonemap exposure") {
-				tonemappingSetting.exposure = value.value<float>();
-				comp->SetTonemappingSettings(tonemappingSetting);
+				stack->Get<Core::Rendering::PostProcess::TonemappingEffect, Core::Rendering::PostProcess::TonemappingSettings>().exposure = value.value<float>();
 			}
-			else if ("Tonemap gamma") {
-				tonemappingSetting.gammaCorrection = value.value<bool>();
-				comp->SetTonemappingSettings(tonemappingSetting);
+			else if (propertyName == "Tonemap gamma") {
+				stack->Get<Core::Rendering::PostProcess::TonemappingEffect, Core::Rendering::PostProcess::TonemappingSettings>().gammaCorrection = value.value<bool>();
 			}
 			else if (propertyName == "Exposure Enable") {
-				exposureSetting.enabled = value.value<bool>();
-				comp->SetAutoExposureSettings(exposureSetting);
+				stack->Get<Core::Rendering::PostProcess::AutoExposureEffect, Core::Rendering::PostProcess::AutoExposureSettings>().enabled = value.value<bool>();
 			}
-			
 		}
+	private:
+		Core::Rendering::PostProcess::PostProcessStack* Stack() const {
+			return m_stacks != nullptr && m_stacks->HasComponent(m_entity)
+				? &m_stacks->GetStack(m_stacks->GetInstance(m_entity))
+				: nullptr;
+		}
+		Ecs::PostProcessManager* m_stacks = nullptr;
 	};
 	class TransFormPropertyComponent:public ActorPropertyComponent
 	{
@@ -372,7 +380,8 @@ namespace MOON {
 			// A feature hands its shape to the features built on top of it together with
 			// this transform (see Feature::getWorldTopoShape), so they have to be rebuilt
 			// when it changes - otherwise only what is drawn would move.
-			if (Feature* feature = dynamic_cast<Feature*>(&comp->owner)) {
+			// "Which feature is this entity" (feature/FeatureOps.h), not "is this actor one".
+			if (Feature* feature = FeatureOps::FeatureOfEntity(comp->owner.GetEntity())) {
 				CORE_INFO(
 					"[Feature] {0}: transform changed, rebuilding the features on top of it",
 					feature->GetName());
@@ -380,66 +389,73 @@ namespace MOON {
 			}
 		}
 	};
-	class PointLightPropertyComponent :public ActorPropertyComponent
+	/** The name the inspector gives a light, by the type in its row: the section used to be
+	 * named after the component class it came from, and there is no class any more (stage S6). */
+	QString LightSectionName(Rendering::Settings::ELightType p_type)
+	{
+		switch (p_type)
+		{
+		case Rendering::Settings::ELightType::POINT: return QStringLiteral("PointLight");
+		case Rendering::Settings::ELightType::DIRECTIONAL: return QStringLiteral("DirectionalLight");
+		case Rendering::Settings::ELightType::SPOT: return QStringLiteral("SpotLight");
+		case Rendering::Settings::ELightType::AMBIENT_BOX: return QStringLiteral("AmbientBoxLight");
+		case Rendering::Settings::ELightType::AMBIENT_SPHERE: return QStringLiteral("AmbientSphereLight");
+		}
+		return QStringLiteral("Light");
+	}
+
+	/** The light section of the actor inspector.
+	 *
+	 * A light is a row of the scene's LightManager, keyed by its entity (stage S6 of
+	 * docs/FeatureRebuild.md): what the inspector edits - intensity and colour - are fields of
+	 * that row, so the section talks to the manager by entity instead of to a component. */
+	class LightPropertyComponent :public ActorPropertyComponent
 	{
 	public:
-		PointLightPropertyComponent(Core::ECS::Components::CPointLight* comp) :ActorPropertyComponent(comp) {
+		LightPropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+			: ActorPropertyComponent(p_entity, LightSectionName(
+				p_scene.GetLightManager().GetLight(
+					p_scene.GetLightManager().GetInstance(p_entity)).type))
+			, m_lights(&p_scene.GetLightManager()) {
 			mProperties.push_back(new SliderFloatProperty("intensity", this));
 			mProperties.push_back(new ColorPickerProperty("color", this));
 		}
-		virtual ~PointLightPropertyComponent() {
+		virtual ~LightPropertyComponent() {
 		}
 		virtual QVariant getPropertyValue(const QString& propertyName)override {
-			auto comp = dynamic_cast<Core::ECS::Components::CPointLight*>(component);
-			if (propertyName== "intensity") {
-				return QVariant::fromValue(comp->GetIntensity());
-			}else if (propertyName == "color") {
-				auto color=comp->GetColor();
-				return QVariant::fromValue(QColor(color.x * 255, color.y * 255, color.z * 255));
+			::Rendering::Entities::Light* light = Light();
+			if (light == nullptr) {
+				return QVariant();
+			}
+			if (propertyName == "intensity") {
+				return QVariant::fromValue(light->intensity);
+			}
+			if (propertyName == "color") {
+				return QVariant::fromValue(QColor(
+					light->color.x * 255, light->color.y * 255, light->color.z * 255));
 			}
 			return QVariant();
 		}
 		virtual void setPropertyValue(const QString& propertyName, const QVariant& value)override {
-			auto comp = dynamic_cast<Core::ECS::Components::CPointLight*>(component);
+			::Rendering::Entities::Light* light = Light();
+			if (light == nullptr) {
+				return;
+			}
 			if (propertyName == "intensity") {
-				comp->SetIntensity(value.value<float>());
-			}
-			else if (propertyName == "color") {
-				auto color=value.value<QColor>();
-				comp->SetColor({color.red()/255.0f,color.green() / 255.0f,color.blue() / 255.0f });
-			}
-		}
-	};
-	class DirectionLightPropertyComponent :public ActorPropertyComponent
-	{
-	public:
-		DirectionLightPropertyComponent(Core::ECS::Components::CDirectionalLight* comp) :ActorPropertyComponent(comp) {
-			mProperties.push_back(new SliderFloatProperty("intensity", this));
-			mProperties.push_back(new ColorPickerProperty("color", this));
-		}
-		virtual ~DirectionLightPropertyComponent() {
-		}
-		virtual QVariant getPropertyValue(const QString& propertyName)override {
-			auto comp = dynamic_cast<Core::ECS::Components::CDirectionalLight*>(component);
-			if (propertyName == "intensity") {
-				return QVariant::fromValue(comp->GetIntensity());
-			}
-			else if (propertyName == "color") {
-				auto color = comp->GetColor();
-				return QVariant::fromValue(QColor(color.x * 255, color.y * 255, color.z * 255));
-			}
-			return QVariant();
-		}
-		virtual void setPropertyValue(const QString& propertyName, const QVariant& value)override {
-			auto comp = dynamic_cast<Core::ECS::Components::CDirectionalLight*>(component);
-			if (propertyName == "intensity") {
-				comp->SetIntensity(value.value<float>());
+				light->intensity = value.value<float>();
 			}
 			else if (propertyName == "color") {
 				auto color = value.value<QColor>();
-				comp->SetColor({ color.red() / 255.0f,color.green() / 255.0f,color.blue() / 255.0f });
+				light->color = { color.red() / 255.0f, color.green() / 255.0f, color.blue() / 255.0f };
 			}
 		}
+	private:
+		::Rendering::Entities::Light* Light() const {
+			return m_lights != nullptr && m_lights->HasComponent(m_entity)
+				? &m_lights->GetLight(m_lights->GetInstance(m_entity))
+				: nullptr;
+		}
+		Ecs::LightManager* m_lights = nullptr;
 	};
 	/** The material section of the actor inspector.
 	 *
@@ -1318,17 +1334,6 @@ namespace MOON {
 		else if (auto trans = dynamic_cast<Core::ECS::Components::CMaterialRenderer*>(comp)) {
 			return new  MaterialPropertyComponent(trans);
 		}
-		else if (auto trans = dynamic_cast<Core::ECS::Components::CPostProcessStack*>(comp)) {
-			return new  PostProcessStackPropertyComponent(trans);
-		}
-		else if (auto trans=dynamic_cast<Core::ECS::Components::CPointLight*>(comp))
-		{
-			return new PointLightPropertyComponent(trans);
-		}
-		else if (auto trans = dynamic_cast<Core::ECS::Components::CDirectionalLight*>(comp))
-		{
-			return new DirectionLightPropertyComponent(trans);
-		}
 		else if (auto trans = dynamic_cast<Core::ECS::Components::CTopoShape*>(comp)) {
 			return new TopoShapePropertyComponent(trans);
 		}
@@ -1400,13 +1405,13 @@ namespace MOON {
 				delete p.second;
 			}
 		}
-		// 设置选中的Actor（核心入口）
-		void setSelectedActor(Core::ECS::Actor* actor) {
-			if (actor != m_selectedActor) {
-				// 记录当前选中的Actor
-				m_selectedActor = actor;
+		// 设置选中的实体（核心入口）
+		void setSelectedEntity(::Ecs::Entity entity) {
+			if (entity != m_selectedEntity) {
+				// 记录当前选中的实体
+				m_selectedEntity = entity;
 				// 构建新面板
-				if (m_selectedActor) {
+				if (!m_selectedEntity.isNull()) {
 					//m_propertyModel->setCurrentActor(actor);
 					// 自动展开所有节点
 					//m_treeView->expandAll();
@@ -1420,9 +1425,9 @@ namespace MOON {
 						delete p.second;
 					}
 					m_comps.clear();
-					for (auto& ptr : m_selectedActor->GetComponents()) {
-					
-						auto p = transferActorPropertyComponent(ptr.get());
+					auto* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
+					// One section per fact: a component object, or - stage S6 - a manager row.
+					const auto addSection = [this](ActorPropertyComponent* p) {
 						const bool isMaterial = dynamic_cast<MaterialPropertyComponent*>(p) != nullptr;
 						auto collpase = new CollapsibleGroupBoxWidget(
 							isMaterial ? QStringLiteral("Material") : p->getComponentName(), mSelf);
@@ -1442,6 +1447,19 @@ namespace MOON {
 							}
 						}
 						m_comps.push_back({ collpase ,p});
+					};
+					for (auto* ptr : ComponentsOf(m_selectedEntity)) {
+						addSection(transferActorPropertyComponent(ptr));
+					}
+					// A light is a row of the scene's LightManager, not a component (stage S6):
+					// it has no store entry to enumerate, so it is asked for by entity here.
+					if (scene != nullptr && scene->GetLightManager().HasComponent(m_selectedEntity)) {
+						addSection(new LightPropertyComponent(*scene, m_selectedEntity));
+					}
+					// The same for the post process stack, whose row is the whole stack payload.
+					if (scene != nullptr
+						&& scene->GetPostProcessManager().HasComponent(m_selectedEntity)) {
+						addSection(new PostProcessStackPropertyComponent(*scene, m_selectedEntity));
 					}
 				
 					layout_->addStretch();
@@ -1449,12 +1467,35 @@ namespace MOON {
 			}
 		}
 	private:
+		/** The components an entity has, in the order the inspector shows them: the
+		 * transform first (it is a member of the editor object, not a store row), then one
+		 * from every store - which is the order Actor::GetComponents() used to hand them
+		 * over in. */
+		std::vector<Core::ECS::Components::AComponent*> ComponentsOf(::Ecs::Entity entity)
+		{
+			std::vector<Core::ECS::Components::AComponent*> components;
+			auto* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
+			if (scene == nullptr) {
+				return components;
+			}
+			// The transform handle lives on the editor object while the actor is alive; the
+			// rows of the stores are the components themselves.
+			if (auto* actor = scene->GetActor(entity)) {
+				components.push_back(&actor->transform);
+			}
+			for (Core::ECS::IComponentStore* store : scene->GetComponentStores()) {
+				if (auto* component = store->Get(entity)) {
+					components.push_back(component);
+				}
+			}
+			return components;
+		}
 		friend class PropertyWidget;
 		PropertyWidget* mSelf = nullptr;
 		QVBoxLayout* layout_ = nullptr;
 		QTreeView* m_treeView;
 		
-		Core::ECS::Actor* m_selectedActor=nullptr;          // 当前选中的Actor
+		::Ecs::Entity m_selectedEntity;          // 当前选中的实体
 		std::vector<std::pair<CollapsibleGroupBoxWidget*, ActorPropertyComponent*>>m_comps;
 	};
 	PropertyWidget::PropertyWidget(QWidget* parent):QWidget(parent),mInternal(new PropertyWidgetInternal(this))
@@ -1462,8 +1503,11 @@ namespace MOON {
 		RegService(PropertyWidget, *this);
 		mInternal->setUp();
 	}
+	void PropertyWidget::setSelectedEntity(::Ecs::Entity entity) {
+		mInternal->setSelectedEntity(entity);
+	}
 	void PropertyWidget::setSelectedActor(Core::ECS::Actor* actor) {
-		mInternal->setSelectedActor(actor);
+		setSelectedEntity(actor != nullptr ? actor->GetEntity() : ::Ecs::Entity{});
 	}
 	PropertyWidget::~PropertyWidget()
 	{

@@ -1,5 +1,6 @@
 #include <ranges>
 #include <Core/ECS/Components/CMaterialRenderer.h>
+#include "core/component/TopoRenderAnchor.h"
 #include <cstring>
 #include <glad/glad.h>
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <Core/Rendering/EngineDrawableDescriptor.h>
 #include <Core/Rendering/FramebufferUtil.h>
 #include "Core/Global/ServiceLocator.h"
+#include "Core/ResourceManagement/ShaderManager.h"
 #include "DebugModelRenderFeature.h"
 #include "DebugSceneRenderer.h"
 #include "PickingRenderPass.h"
@@ -18,14 +20,29 @@
 
 namespace
 {
+	// The picking target has 24 bits for the id pixel (the alpha channel is its flag), while an
+	// entity id is 32: the entity's *index* (17 bits, see Ecs::GetEntityIndex) plus one is what
+	// travels through the target - 0 stays "nothing was drawn here". Scene::GetActorByEntityIndex
+	// resolves the decoded token back to the editor object.
+	uint32_t PickToken(Core::ECS::Entity p_entity)
+	{
+		return ::Ecs::GetEntityIndex(p_entity) + 1u;
+	}
+
+	/// The inverse of PickToken: the token in the id pixel is the entity index + 1.
+	uint32_t PickTokenToIndex(uint32_t p_token)
+	{
+		return p_token - 1u;
+	}
+
 	void PreparePickingMaterial(
-		const Core::ECS::Actor& p_actor,
+		Core::ECS::Entity p_entity,
 		Rendering::Data::MaterialInstance& p_material,
 		const std::string& p_uniformName = "_PickingColor"
 	)
 	{
-		uint32_t actorID = static_cast<uint32_t>(p_actor.GetID());	
-		auto bytes = reinterpret_cast<uint8_t*>(&actorID);
+		uint32_t const token = PickToken(p_entity);
+		auto const bytes = reinterpret_cast<uint8_t const*>(&token);
 		auto color = Maths::FVector4{ bytes[0] / 255.0f, bytes[1] / 255.0f, bytes[2] / 255.0f, 1.0f };
 
 		// Set the picking color property if it exists
@@ -103,12 +120,16 @@ Editor::Rendering::PickingRenderPass::PickingResult Editor::Rendering::PickingRe
 
 	if (p_pixel[3] == 255) {
 		gizmoInstance.resetSelectPolygon();
-		uint32_t actorID = (p_pixel[2] << 16) | (p_pixel[1] << 8) | (p_pixel[0] << 0);
-		auto actorUnderMouse = p_scene.FindActorByID(actorID);
+		uint32_t const token = (p_pixel[2] << 16) | (p_pixel[1] << 8) | (p_pixel[0] << 0);
+		auto* actorUnderMouse = token != 0
+			? p_scene.GetActorByEntityIndex(PickTokenToIndex(token))
+			: nullptr;
 
 		if (actorUnderMouse)
 		{
-			return Tools::Utils::OptRef(*actorUnderMouse);
+			// The token is the entity index; the scene's actor is what the identity is read back
+			// from, so the pick result names the entity itself.
+			return actorUnderMouse->GetEntity();
 		}
 		else if (
 			p_pixel[0] == 255 &&
@@ -448,6 +469,9 @@ void Editor::Rendering::PickingRenderPass::DrawPickableModels(
 	// Recorded like every other pipeline capability (docs/RenderThreadPlan.md §8.72).
 	m_renderer.GetDriver().EnqueueCapability(
 		::Rendering::Settings::ERenderingCapability::PROGRAM_POINT_SIZE, true);
+	// The topology render anchors are the "AllFaces"/"AllEdges"/"AllVertices" children of a
+	// TopoActor. They are picked layer by layer, each with the state it is drawn with (see
+	// MOON::TopoRenderAnchor::LayerOf); everything else goes through the material's picking pass.
 	auto drawPickableModels = [&](auto drawables) {
 		for (auto& drawable : drawables)
 		{			
@@ -458,8 +482,15 @@ void Editor::Rendering::PickingRenderPass::DrawPickableModels(
 				continue;
 			}
 
-			const auto& actor = drawable.GetDescriptor<::Core::Rendering::SceneRenderer::SceneDrawableDescriptor>().actor;
-			if (actor.HasComponent("CBatchMeshTriangle")) {
+			// The drawable carries the entity, and everything else in this pass is entity-first:
+			// which layer a topology anchor draws is read from that entity's name row, so the
+			// editor object is never asked for here and no component is made for a layer.
+			const ::Ecs::Entity pickedEntity =
+				drawable.GetDescriptor<::Core::Rendering::SceneRenderer::SceneDrawableDescriptor>().entity;
+			MOON::TopoRenderAnchor::ELayer anchorLayer = MOON::TopoRenderAnchor::ELayer::Faces;
+			const bool isAnchor =
+				MOON::TopoRenderAnchor::LayerOf(p_scene, pickedEntity, anchorLayer);
+			if (isAnchor && anchorLayer == MOON::TopoRenderAnchor::ELayer::Faces) {
 			
 				// Prioritize using the actual material state mask.
 				//m_TopoShapePickingFallbackMaterial.SetDepthTest(true);
@@ -472,7 +503,7 @@ void Editor::Rendering::PickingRenderPass::DrawPickableModels(
 				finalDrawable.stateMask.backfaceCulling = false;
 				m_renderer.DrawEntity(p_pso, finalDrawable);
 			}
-			else if (actor.HasComponent("CBatchMeshLine")) {
+			else if (isAnchor && anchorLayer == MOON::TopoRenderAnchor::ELayer::Edges) {
 				// Prioritize using the actual material state mask.
 				//m_TopoShapePickingFallbackMaterial.SetDepthTest(false);
 
@@ -493,7 +524,7 @@ void Editor::Rendering::PickingRenderPass::DrawPickableModels(
 				finalDrawable.stateMask.depthWriting = false;
 				m_renderer.DrawEntity(p_pso, finalDrawable);
 			}
-			else if (actor.HasComponent("CBatchMeshPoint")) {
+			else if (isAnchor && anchorLayer == MOON::TopoRenderAnchor::ELayer::Vertices) {
 				// The vertex dots are a batch of point sprites, so they are picked
 				// like the lines: their mesh carries the id of the leaf actor the dot
 				// belongs to in the domain id the picking shader writes out, and the
@@ -534,7 +565,11 @@ void Editor::Rendering::PickingRenderPass::DrawPickableModels(
 					drawable.material.value() :
 					m_actorPickingFallbackMaterial.DefaultInstance();
 
-				PreparePickingMaterial(actor, targetMaterial);
+				// The token is derived from the drawable's entity directly, so the generic
+				// branch no longer needs the editor object.
+				PreparePickingMaterial(
+					drawable.GetDescriptor<::Core::Rendering::SceneRenderer::SceneDrawableDescriptor>().entity,
+					targetMaterial);
 				// Prioritize using the actual material state mask.
 				auto stateMask =
 					drawable.material && drawable.material->IsValid() ?
@@ -572,7 +607,8 @@ bool Editor::Rendering::PickingRenderPass::MayTouchPickRegion(
 	}
 
 	const auto& sphere = desc.bounds.value();
-	const Maths::FMatrix4& model = desc.actor.transform.GetWorldMatrix();
+	const Maths::FMatrix4& model =
+		p_drawable.GetDescriptor<::Core::Rendering::EngineDrawableDescriptor>().modelMatrix;
 	const Maths::FVector4 worldCenter = model * Maths::FVector4(
 		sphere.position.x,
 		sphere.position.y,

@@ -24,7 +24,7 @@ namespace Editor::Core
 
 		void HandleInputs(float p_deltaTime);
 		void HandleFirstMouse();
-		void MoveToTarget(::Core::ECS::Actor& p_target);
+		void MoveToTarget(::Ecs::Entity p_target);
 		void MoveToPose(const Maths::FVector3& pos, const Maths::FQuaternion& quat);
 		/** Drops a pending move and any stale mouse-pressed state, so a new MoveToPose can run. */
 		void ClearMovement();
@@ -42,8 +42,6 @@ namespace Editor::Core
 		const Maths::FQuaternion& GetRotation() const;
 		bool IsRightMousePressed() const;
 		bool IsOperating() const;
-		void LockTargetActor(::Core::ECS::Actor& p_actor);
-		void UnlockTargetActor();
 		void EnableRotate(bool flag);
 		/** False while the view is locked, e.g. while sketching. */
 		bool IsRotateEnabled() const { return m_enableRotate; }
@@ -57,7 +55,6 @@ namespace Editor::Core
 		MirrorPlane GetMirrorPlane() {return  mirrorPlane;
 		}
 	private:
-		std::optional<std::reference_wrapper<::Core::ECS::Actor>> GetTargetActor() const;
 		void HandleCameraPanning(const Maths::FVector2& p_mouseOffset, bool p_firstMouse);
 		void HandleCameraOrbit(const Maths::FVector3& center, const Maths::FVector2& p_mouseOffset, bool p_firstMouse);
 		void HandleCameraFPSMouse(const Maths::FVector2& p_mouseOffset, bool p_firstMouse);
@@ -97,7 +94,5 @@ namespace Editor::Core
 		float m_focusDistance = 15.0f;
 		float m_focusLerpCoefficient = 8.0f;
 
-		std::optional<std::reference_wrapper<::Core::ECS::Actor>> m_lockedActor = std::nullopt;
-		MirrorPlane mirrorPlane;
-	};
+		MirrorPlane mirrorPlane;	};
 }

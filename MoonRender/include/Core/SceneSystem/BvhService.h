@@ -32,8 +32,8 @@ namespace Core::SceneSystem
 	struct MeshInstance
 	{
 
-		MeshInstance(int64_t aci, ::Core::ECS::Actor* ac,int meshId, const Maths::FMatrix4& xform, int matId)
-			: actorID(aci)
+		MeshInstance(Ecs::Entity p_entity, ::Core::ECS::Actor* ac,int meshId, const Maths::FMatrix4& xform, int matId)
+			: entity(p_entity)
 			, meshID(meshId)
 			, transform(xform), localform(xform)
 			, materialID(matId),
@@ -45,7 +45,8 @@ namespace Core::SceneSystem
 
 		Maths::FMatrix4 transform;
 		Maths::FMatrix4 localform;
-		int64_t	actorID;
+		/// The entity this instance belongs to: what a ray hit reports (HitRes/RectPickRes).
+		Ecs::Entity entity;
 
 		::Core::ECS::Actor* actor = nullptr;
 		int materialID;

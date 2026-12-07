@@ -2,18 +2,10 @@
 #include <tinyxml2.h>
 
 #include <Core/ECS/Actor.h>
-#include <Core/ECS/Components/CAmbientBoxLight.h>
-#include <Core/ECS/Components/CAmbientSphereLight.h>
-
-#include <Core/ECS/Components/CCamera.h>
-#include <Core/ECS/Components/CDirectionalLight.h>
 #include <Core/ECS/Components/CMaterialRenderer.h>
 #include <Core/ECS/Components/CModelRenderer.h>
 
-#include <Core/ECS/Components/CPointLight.h>
-#include <Core/ECS/Components/CPostProcessStack.h>
-#include <Core/ECS/Components/CReflectionProbe.h>
-#include <Core/ECS/Components/CSpotLight.h>
+#include <Core/SceneSystem/Scene.h>
 
 Tools::Eventing::Event<Core::ECS::Actor&> Core::ECS::Actor::DestroyedEvent;
 Tools::Eventing::Event<Core::ECS::Actor&> Core::ECS::Actor::CreatedEvent;
@@ -22,10 +14,11 @@ Tools::Eventing::Event<Core::ECS::Actor&> Core::ECS::Actor::DettachEvent;
 
 Core::ECS::Actor::Actor(int64_t p_actorID, const std::string& p_name, const std::string& p_tag, bool& p_playing) :
 	m_actorID(p_actorID),
+	m_entity(utils::EntityManager::get().create()),
 	m_name(p_name),
 	m_tag(p_tag),
 	m_playing(p_playing),
-	transform(AddComponent<Components::CTransform>())
+	transform(*this)
 {
 	CreatedEvent.Invoke(*this);
 }
@@ -52,48 +45,162 @@ Core::ECS::Actor::~Actor()
 
 	DetachFromParent();
 
-	std::for_each(m_components.begin(), m_components.end(), [&](std::shared_ptr<Components::AComponent> p_component) { ComponentRemovedEvent.Invoke(*p_component); });
 	std::for_each(m_children.begin(), m_children.end(), [](Actor* p_element) { delete p_element; });
+
+	// components: notify the listeners while they are still alive, then delete the objects
+	// (their destructors release the manager rows), and only then release the entity id
+	if (m_componentRegistry)
+	{
+		for (Core::ECS::IComponentStore* store : m_componentRegistry->GetComponentStores())
+		{
+			if (auto* component = store->Get(m_entity))
+			{
+				ComponentRemovedEvent.Invoke(*component);
+			}
+		}
+
+		m_componentRegistry->DestroyComponents(m_entity);
+		m_componentRegistry = nullptr;
+		m_scene = nullptr;
+	}
+
+	// the editor data row lives in the world's info manager, not in a component store
+	if (m_entityInfo != nullptr)
+	{
+		m_entityInfo->Destroy(m_entity);
+		m_entityInfo = nullptr;
+	}
+
+	utils::EntityManager::get().destroy(m_entity);
+}
+
+Core::ECS::Entity Core::ECS::Actor::GetEntity() const
+{
+	return m_entity;
+}
+
+void Core::ECS::Actor::SetScene(Core::SceneSystem::Scene& p_scene)
+{
+	m_scene = &p_scene;
+	m_componentRegistry = &p_scene;
+
+	// name/tag/active live in the world's info manager while the actor is attached
+	::Ecs::EntityInfoManager& infos = p_scene.GetEntityInfoManager();
+	if (m_entityInfo != &infos)
+	{
+		if (m_entityInfo != nullptr)
+		{
+			// attached to another world: take the data back before the row goes
+			m_name = GetName();
+			m_tag = GetTag();
+			m_active = IsSelfActive();
+			m_entityInfo->Destroy(m_entity);
+		}
+
+		m_entityInfo = &infos;
+		m_entityInfo->Create(m_entity, m_name, m_tag, m_active);
+	}
+
+	// the transform is a member of the actor, not a store entry: attach it explicitly
+	transform.OnAttachToScene(p_scene);
+	m_componentRegistry->AttachComponents(m_entity, p_scene);
+}
+
+void Core::ECS::Actor::DetachFromScene()
+{
+	if (m_scene)
+	{
+		// keep the editor data with the actor: it may outlive its scene membership
+		if (m_entityInfo != nullptr)
+		{
+			m_name = GetName();
+			m_tag = GetTag();
+			m_active = IsSelfActive();
+			m_entityInfo->Destroy(m_entity);
+			m_entityInfo = nullptr;
+		}
+
+		transform.OnDetachFromScene();
+		m_componentRegistry->DetachComponents(m_entity);
+		m_scene = nullptr;
+	}
+}
+
+Core::SceneSystem::Scene* Core::ECS::Actor::GetScene() const
+{
+	return m_scene;
 }
 
 const std::string& Core::ECS::Actor::GetName() const
 {
-	return m_name;
+	return m_entityInfo != nullptr ? m_entityInfo->GetName(m_entity) : m_name;
 }
 
 const std::string& Core::ECS::Actor::GetTag() const
 {
-	return m_tag;
+	return m_entityInfo != nullptr ? m_entityInfo->GetTag(m_entity) : m_tag;
 }
 
 void Core::ECS::Actor::SetName(const std::string& p_name)
 {
-	m_name = p_name;
+	if (m_entityInfo != nullptr)
+	{
+		m_entityInfo->SetName(m_entity, p_name);
+	}
+	else
+	{
+		m_name = p_name;
+	}
 }
 
 void Core::ECS::Actor::SetTag(const std::string& p_tag)
 {
-	m_tag = p_tag;
+	if (m_entityInfo != nullptr)
+	{
+		m_entityInfo->SetTag(m_entity, p_tag);
+	}
+	else
+	{
+		m_tag = p_tag;
+	}
 }
 
 void Core::ECS::Actor::SetActive(bool p_active)
 {
-	if (p_active != m_active)
+	if (p_active != IsSelfActive())
 	{
 		RecursiveWasActiveUpdate();
-		m_active = p_active;
+		SetActiveSelf(p_active);
 		RecursiveActiveUpdate();
 	}
 	RecursiveSetActive(p_active);
 }
 
+void Core::ECS::Actor::SetActiveSelf(bool p_active)
+{
+	if (m_entityInfo != nullptr)
+	{
+		m_entityInfo->SetActiveSelf(m_entity, p_active);
+	}
+	else
+	{
+		m_active = p_active;
+	}
+}
+
 bool Core::ECS::Actor::IsSelfActive() const
 {
-	return m_active;
+	return m_entityInfo != nullptr ? m_entityInfo->IsActiveSelf(m_entity) : m_active;
 }
 
 bool Core::ECS::Actor::IsActive() const
 {
+	if (m_entityInfo != nullptr)
+	{
+		// attached: the world's info manager walks the transform ancestry (the same parent links
+		// this used to walk through Actor::m_parent).
+		return m_entityInfo->IsActive(m_entity);
+	}
 	return m_active && (m_parent ? m_parent->IsActive() : true);
 }
 
@@ -220,32 +327,32 @@ void Core::ECS::Actor::SetSleeping(bool p_sleeping)
 void Core::ECS::Actor::OnAwake()
 {
 	m_awaked = true;
-	std::for_each(m_components.begin(), m_components.end(), [](auto element) { element->OnAwake(); });
+	ForEachComponent([](Components::AComponent& component) { component.OnAwake(); });
 
 }
 
 void Core::ECS::Actor::OnStart()
 {
 	m_started = true;
-	std::for_each(m_components.begin(), m_components.end(), [](auto element) { element->OnStart(); });
+	ForEachComponent([](Components::AComponent& component) { component.OnStart(); });
 
 }
 
 void Core::ECS::Actor::OnEnable()
 {
-	std::for_each(m_components.begin(), m_components.end(), [](auto element) { element->OnEnable(); });
+	ForEachComponent([](Components::AComponent& component) { component.OnEnable(); });
 
 }
 
 void Core::ECS::Actor::OnDisable()
 {
-	std::for_each(m_components.begin(), m_components.end(), [](auto element) { element->OnDisable(); });
+	ForEachComponent([](Components::AComponent& component) { component.OnDisable(); });
 
 }
 
 void Core::ECS::Actor::OnDestroy()
 {
-	std::for_each(m_components.begin(), m_components.end(), [](auto element) { element->OnDestroy(); });
+	ForEachComponent([](Components::AComponent& component) { component.OnDestroy(); });
 
 }
 
@@ -253,7 +360,7 @@ void Core::ECS::Actor::OnUpdate(float p_deltaTime)
 {
 	if (IsActive())
 	{
-		std::for_each(m_components.begin(), m_components.end(), [&](auto element) { element->OnUpdate(p_deltaTime); });
+		ForEachComponent([&](Components::AComponent& component) { component.OnUpdate(p_deltaTime); });
 	}
 }
 
@@ -261,7 +368,7 @@ void Core::ECS::Actor::OnFixedUpdate(float p_deltaTime)
 {
 	if (IsActive())
 	{
-		std::for_each(m_components.begin(), m_components.end(), [&](auto element) { element->OnFixedUpdate(p_deltaTime); });
+		ForEachComponent([&](Components::AComponent& component) { component.OnFixedUpdate(p_deltaTime); });
 
 	}
 }
@@ -270,40 +377,76 @@ void Core::ECS::Actor::OnLateUpdate(float p_deltaTime)
 {
 	if (IsActive())
 	{
-		std::for_each(m_components.begin(), m_components.end(), [&](auto element) { element->OnLateUpdate(p_deltaTime); });
+		ForEachComponent([&](Components::AComponent& component) { component.OnLateUpdate(p_deltaTime); });
 
+	}
+}
+
+void Core::ECS::Actor::ForEachComponent(std::function<void(Components::AComponent&)> const& p_fn) const
+{
+	if (!m_componentRegistry)
+	{
+		return;
+	}
+
+	for (Core::ECS::IComponentStore* store : m_componentRegistry->GetComponentStores())
+	{
+		if (auto* component = store->Get(m_entity))
+		{
+			p_fn(*component);
+		}
 	}
 }
 
 bool Core::ECS::Actor::RemoveComponent(Core::ECS::Components::AComponent& p_component)
 {
-	for (auto it = m_components.begin(); it != m_components.end(); ++it)
+	if (!m_componentRegistry)
 	{
-		if (it->get() == &p_component)
+		return false;
+	}
+
+	for (Core::ECS::IComponentStore* store : m_componentRegistry->GetComponentStores())
+	{
+		if (store->Get(m_entity) == &p_component)
 		{
 			ComponentRemovedEvent.Invoke(p_component);
-			m_components.erase(it);
+			p_component.OnDetachFromScene();
+			store->Destroy(m_entity);
 			return true;
 		}
 	}
+
 	return false;
 }
 
 bool Core::ECS::Actor::HasComponent(const std::string& compName)const
 {
-	for (auto it = m_components.begin(); it != m_components.end(); ++it)
+	// the transform is a member of the actor, not a store entry
+	if (const_cast<Components::CTransform&>(transform).GetName() == compName)
 	{
-		if (it->get()->GetName()==compName)
-		{
-			return true;
-		}
+		return true;
 	}
-	return false;
+
+	bool found = false;
+	ForEachComponent([&](Components::AComponent& component)
+	{
+		if (!found && component.GetName() == compName)
+		{
+			found = true;
+		}
+	});
+	return found;
 }
 
-std::vector<std::shared_ptr<Core::ECS::Components::AComponent>>& Core::ECS::Actor::GetComponents()
+std::vector<Core::ECS::Components::AComponent*> Core::ECS::Actor::GetComponents()
 {
-	return m_components;
+	std::vector<Components::AComponent*> result;
+	result.push_back(&transform);
+	ForEachComponent([&result](Components::AComponent& component)
+	{
+		result.push_back(&component);
+	});
+	return result;
 }
 
 void Core::ECS::Actor::OnSerialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_actorsRoot)
@@ -311,31 +454,42 @@ void Core::ECS::Actor::OnSerialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNo
 	tinyxml2::XMLNode* actorNode = p_doc.NewElement("actor");
 	p_actorsRoot->InsertEndChild(actorNode);
 
-	Core::Helpers::Serializer::SerializeString(p_doc, actorNode, "name", m_name);
-	Core::Helpers::Serializer::SerializeString(p_doc, actorNode, "tag", m_tag);
-	Core::Helpers::Serializer::SerializeBoolean(p_doc, actorNode, "active", m_active);
+	Core::Helpers::Serializer::SerializeString(p_doc, actorNode, "name", GetName());
+	Core::Helpers::Serializer::SerializeString(p_doc, actorNode, "tag", GetTag());
+	Core::Helpers::Serializer::SerializeBoolean(p_doc, actorNode, "active", IsSelfActive());
 	Core::Helpers::Serializer::SerializeInt64(p_doc, actorNode, "id", m_actorID);
 	Core::Helpers::Serializer::SerializeInt64(p_doc, actorNode, "parent", m_parentID);
 
 	tinyxml2::XMLNode* componentsNode = p_doc.NewElement("components");
 	actorNode->InsertEndChild(componentsNode);
 
-	for (auto& component : m_components)
+	/* The transform is a member of the actor (it predates the stores). It is written first so
+	 * that the component order of the files stays the same. */
+	{
+		tinyxml2::XMLNode* componentNode = p_doc.NewElement("component");
+		componentsNode->InsertEndChild(componentNode);
+		Core::Helpers::Serializer::SerializeString(p_doc, componentNode, "type", typeid(Components::CTransform).name());
+		tinyxml2::XMLElement* data = p_doc.NewElement("data");
+		componentNode->InsertEndChild(data);
+		transform.OnSerialize(p_doc, data);
+	}
+
+	ForEachComponent([&](Components::AComponent& component)
 	{
 		/* Current component root */
 		tinyxml2::XMLNode* componentNode = p_doc.NewElement("component");
 		componentsNode->InsertEndChild(componentNode);
 
 		/* Component type */
-		Core::Helpers::Serializer::SerializeString(p_doc, componentNode, "type", typeid(*component).name());
+		Core::Helpers::Serializer::SerializeString(p_doc, componentNode, "type", typeid(component).name());
 
 		/* Data node (Will be passed to the component) */
 		tinyxml2::XMLElement* data = p_doc.NewElement("data");
 		componentNode->InsertEndChild(data);
 
 		/* Data serialization of the component */
-		component->OnSerialize(p_doc, data);
-	}
+		component.OnSerialize(p_doc, data);
+	});
 
 	tinyxml2::XMLNode* behavioursNode = p_doc.NewElement("behaviours");
 	actorNode->InsertEndChild(behavioursNode);
@@ -344,9 +498,19 @@ void Core::ECS::Actor::OnSerialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNo
 
 void Core::ECS::Actor::OnDeserialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_actorsRoot)
 {
-	Core::Helpers::Serializer::DeserializeString(p_doc, p_actorsRoot, "name", m_name);
-	Core::Helpers::Serializer::DeserializeString(p_doc, p_actorsRoot, "tag", m_tag);
-	Core::Helpers::Serializer::DeserializeBoolean(p_doc, p_actorsRoot, "active", m_active);
+	// name/tag/active live in the info manager while the actor is in a scene: read into locals,
+	// then write through the accessors so the row (not the staging copy) is updated.
+	std::string name = GetName();
+	Core::Helpers::Serializer::DeserializeString(p_doc, p_actorsRoot, "name", name);
+	SetName(name);
+
+	std::string tag = GetTag();
+	Core::Helpers::Serializer::DeserializeString(p_doc, p_actorsRoot, "tag", tag);
+	SetTag(tag);
+
+	bool active = IsSelfActive();
+	Core::Helpers::Serializer::DeserializeBoolean(p_doc, p_actorsRoot, "active", active);
+	SetActiveSelf(active);
 	Core::Helpers::Serializer::DeserializeInt64(p_doc, p_actorsRoot, "id", m_actorID);
 	Core::Helpers::Serializer::DeserializeInt64(p_doc, p_actorsRoot, "parent", m_parentID);
 
@@ -365,15 +529,7 @@ void Core::ECS::Actor::OnDeserialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XML
 				if (componentType == typeid(Components::CTransform).name())			component = &transform;
 
 				else if (componentType == typeid(Components::CModelRenderer).name())			component = &AddComponent<Core::ECS::Components::CModelRenderer>();
-				else if (componentType == typeid(Components::CCamera).name())				component = &AddComponent<Core::ECS::Components::CCamera>();
 				else if (componentType == typeid(Components::CMaterialRenderer).name())		component = &AddComponent<Core::ECS::Components::CMaterialRenderer>();
-				else if (componentType == typeid(Components::CPointLight).name())			component = &AddComponent<Core::ECS::Components::CPointLight>();
-				else if (componentType == typeid(Components::CDirectionalLight).name())		component = &AddComponent<Core::ECS::Components::CDirectionalLight>();
-				else if (componentType == typeid(Components::CSpotLight).name())			component = &AddComponent<Core::ECS::Components::CSpotLight>();
-				else if (componentType == typeid(Components::CAmbientBoxLight).name())		component = &AddComponent<Core::ECS::Components::CAmbientBoxLight>();
-				else if (componentType == typeid(Components::CAmbientSphereLight).name())	component = &AddComponent<Core::ECS::Components::CAmbientSphereLight>();
-				else if (componentType == typeid(Components::CPostProcessStack).name())		component = &AddComponent<Core::ECS::Components::CPostProcessStack>();
-				else if (componentType == typeid(Components::CReflectionProbe).name())		component = &AddComponent<Core::ECS::Components::CReflectionProbe>();
 
 				if (component)
 					component->OnDeserialize(p_doc, currentComponent->FirstChildElement("data"));
@@ -386,7 +542,7 @@ void Core::ECS::Actor::OnDeserialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XML
 
 void Core::ECS::Actor::RecursiveSetActive(bool flag)
 {
-	m_active = flag;
+	SetActiveSelf(flag);
 	for (int i = 0;i < m_children.size();i++) {
 		m_children[i]->RecursiveSetActive(flag);
 	}

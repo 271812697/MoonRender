@@ -6,13 +6,17 @@
 
 namespace
 {
+	using Probe = Core::Rendering::ReflectionRenderFeature::ReflectionDescriptor::Probe;
+
 	bool IsAffectedByReflectionProbe(
 		const Maths::FMatrix4& p_modelMatrix,
 		const Rendering::Geometry::BoundingSphere& p_bounds,
-		const Core::ECS::Components::CReflectionProbe& p_probe
+		Probe const& p_probe
 	)
 	{
-		if (p_probe.GetInfluencePolicy() == Core::ECS::Components::CReflectionProbe::EInfluencePolicy::GLOBAL)
+		auto const& probeData = *p_probe.data;
+
+		if (probeData.GetInfluencePolicy() == Ecs::ReflectionProbeData::EInfluencePolicy::GLOBAL)
 		{
 			return true;
 		}
@@ -28,12 +32,12 @@ namespace
 		const auto maxScale = std::max({ scaleX, scaleY, scaleZ });
 		const auto worldSphereRadius = p_bounds.radius * maxScale;
 
-		// Get the probe's transform to construct the OBB
-		const auto& probeTransform = p_probe.owner.transform;
+		// Get the probe's pose through the transform row it captured from
+		const auto& probeTransform = p_probe.transform;
 		// Get the probe's influence position
 		const auto& probeInfluencePosition =
 			probeTransform.GetWorldPosition() +
-			p_probe.GetCapturePosition();
+			probeData.GetCapturePosition();
 		// Get the rotation matrix from the probe's transform
 		const auto probeRotation = probeTransform.GetWorldRotation();
 
@@ -49,7 +53,7 @@ namespace
 		const auto sphereCenterOBBLocal = Maths::FMatrix4::Transpose(rotationMatrix) * sphereCenterLocal;
 
 		// Half extents of the OBB (the size is already expressed as half extents)
-		const auto halfExtents = p_probe.GetInfluenceSize();
+		const auto halfExtents = probeData.GetInfluenceSize();
 
 		// Find the closest point on the AABB (in OBB local space) to the sphere center
 		auto closestPoint = sphereCenterOBBLocal;
@@ -69,14 +73,14 @@ namespace
 
 	// The best suited probe will always be local er global, and when multiple probes
 	// are found, the closest one to the drawable will be selected.
-	Tools::Utils::OptRef<const Core::ECS::Components::CReflectionProbe> FindBestReflectionProbe(
+	Probe const* FindBestReflectionProbe(
 		const Rendering::Entities::Drawable& p_drawable,
 		const Core::Rendering::EngineDrawableDescriptor& p_engineDrawableDesc,
-		std::span<const std::reference_wrapper<Core::ECS::Components::CReflectionProbe>> p_probes)
+		std::span<Probe const> p_probes)
 	{
 		// Stores the best local and global probes found so far.
 		struct {
-			Tools::Utils::OptRef<const Core::ECS::Components::CReflectionProbe> probe;
+			Probe const* probe = nullptr;
 			float distance = std::numeric_limits<float>::max();
 		} bestLocal, bestGlobal;
 
@@ -89,19 +93,16 @@ namespace
 		};
 
 		// Process all probes to find influencing ones
-		for (auto& probeRef : p_probes)
+		for (auto& probe : p_probes)
 		{
-			const auto& probe = probeRef.get();
-
-			const auto& probeTransform = probe.owner.transform;
-			const auto probeWorldPosition = probeTransform.GetWorldPosition() + probe.GetCapturePosition();
+			const auto probeWorldPosition = probe.transform.GetWorldPosition() + probe.data->GetCapturePosition();
 			const auto distance = Maths::FVector3::Distance(drawableWorldPosition, probeWorldPosition);
 
-			const bool isLocal = probe.GetInfluencePolicy() == Core::ECS::Components::CReflectionProbe::EInfluencePolicy::LOCAL;
+			const bool isLocal = probe.data->GetInfluencePolicy() == Ecs::ReflectionProbeData::EInfluencePolicy::LOCAL;
 			const bool isGlobal = !isLocal;
 
 			// If we already have a valid local probe, we can safely skip further global probes.
-			if (isGlobal && bestLocal.probe.has_value())
+			if (isGlobal && bestLocal.probe != nullptr)
 			{
 				continue;
 			}
@@ -124,10 +125,10 @@ namespace
 			}
 
 			// If we made it here, this probe is a candidate for the best probe.
-			currentBest = { probe, distance };
+			currentBest = { &probe, distance };
 		}
 
-		return bestLocal.probe ? bestLocal.probe : bestGlobal.probe;
+		return bestLocal.probe != nullptr ? bestLocal.probe : bestGlobal.probe;
 	}
 }
 
@@ -170,24 +171,24 @@ Core::Rendering::ReflectionRenderFeature::ReflectionRenderFeature(
 	m_defaultReflectionUbo->Upload(&defaultData);
 }
 
-void Core::Rendering::ReflectionRenderFeature::PrepareProbe(Core::ECS::Components::CReflectionProbe& p_reflectionProbe)
+void Core::Rendering::ReflectionRenderFeature::PrepareProbe(ReflectionDescriptor::Probe const& p_reflectionProbe)
 {
-	p_reflectionProbe._PrepareUBO();
+	p_reflectionProbe.data->PrepareUBO(p_reflectionProbe.transform);
 }
 
 void Core::Rendering::ReflectionRenderFeature::SendProbeData(
 	::Rendering::Data::MaterialInstance& p_material,
-	Tools::Utils::OptRef<const Core::ECS::Components::CReflectionProbe> p_reflectionProbe
+	ReflectionDescriptor::Probe const* p_reflectionProbe
 )
 {
 	p_material.SetProperty(
 		"_EnvironmentMap",
-		p_reflectionProbe.has_value() ? p_reflectionProbe->GetCubemap().get() : static_cast<::Rendering::Data::Texture*>(nullptr));
+		p_reflectionProbe != nullptr ? p_reflectionProbe->data->GetCubemap().get() : static_cast<::Rendering::Data::Texture*>(nullptr));
 }
 
-void Core::Rendering::ReflectionRenderFeature::BindProbe(const Core::ECS::Components::CReflectionProbe& p_reflectionProbe)
+void Core::Rendering::ReflectionRenderFeature::BindProbe(ReflectionDescriptor::Probe const& p_reflectionProbe)
 {
-	p_reflectionProbe._GetUniformBuffer().Bind(1);
+	p_reflectionProbe.data->GetUniformBuffer().Bind(1);
 }
 
 void Core::Rendering::ReflectionRenderFeature::OnBeginFrame(const ::Rendering::Data::FrameDescriptor& p_frameDescriptor)
@@ -199,9 +200,9 @@ void Core::Rendering::ReflectionRenderFeature::OnBeginFrame(const ::Rendering::D
 
 	const auto& reflectionDescriptor = m_renderer.GetDescriptor<ReflectionRenderFeature::ReflectionDescriptor>();
 
-	for (auto& probe : reflectionDescriptor.reflectionProbes)
+	for (auto const& probe : reflectionDescriptor.probes)
 	{
-		PrepareProbe(probe.get());
+		PrepareProbe(probe);
 	}
 }
 
@@ -224,17 +225,17 @@ void Core::Rendering::ReflectionRenderFeature::OnBeforeDraw(::Rendering::Data::P
 	const auto& engineDrawableDesc = p_drawable.GetDescriptor<Core::Rendering::EngineDrawableDescriptor>();
 
 	// Find the probe that is best suited for this drawable.
-	auto targetProbe = FindBestReflectionProbe(
+	auto const* targetProbe = FindBestReflectionProbe(
 		p_drawable,
 		engineDrawableDesc,
-		reflectionDescriptor.reflectionProbes
+		reflectionDescriptor.probes
 	);
 
 	SendProbeData(material, targetProbe);
 
-	if (targetProbe)
+	if (targetProbe != nullptr)
 	{
-		BindProbe(targetProbe.value());
+		BindProbe(*targetProbe);
 	}
 	else
 	{

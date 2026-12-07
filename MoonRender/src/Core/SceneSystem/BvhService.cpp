@@ -10,11 +10,7 @@
 #include <Rendering/Backend/BackendResources.h>
 #include <Rendering/Context/Driver.h>
 #include <Rendering/Resources/Texture.h>
-#include <Core/ECS/Components/CAmbientSphereLight.h>
-#include <Core/ECS/Components/CDirectionalLight.h>
 #include <Core/ECS/Components/CMaterialRenderer.h>
-#include <Core/ECS/Components/CBatchMeshTriangle.h>
-#include <Core/ECS/Components/CBatchMeshLine.h>
 #include <Core/Global/ServiceLocator.h>
 #include <Core/ResourceManagement/MaterialManager.h>
 #include <Core/ResourceManagement/ModelManager.h>
@@ -493,7 +489,7 @@ namespace Core::SceneSystem
 			for (auto& inst : triMeshInstances)
 			{
 				if (inst.meshID != i) continue;
-				auto actor = scene->FindActorByID(inst.actorID);
+				auto actor = scene->GetActor(inst.entity);
 				if (!actor) break;
 				auto matList = actor->GetComponent<::Core::ECS::Components::CMaterialRenderer>();
 				if (!matList && actor->GetParent())
@@ -756,8 +752,7 @@ namespace Core::SceneSystem
 				if (it.second.size() > 0) {
 					auto instanceId = it.first;
 					auto mid = triMeshInstances[instanceId].meshID;
-					auto actorId = triMeshInstances[instanceId].actorID;
-					auto actor = scene->FindActorByID(actorId);
+					auto actor = scene->GetActor(triMeshInstances[instanceId].entity);
 					if (actor->HasComponent("CTopoShape")) {
 						auto matList = actor->GetChild("AllFaces")->GetComponent<Core::ECS::Components::CMaterialRenderer>();
 						if (matList) {
@@ -881,7 +876,7 @@ namespace Core::SceneSystem
 												outRes.hitPoint = Maths::FMatrix4::MulPoint(matrix, outRes.hitPoint);
 												outRes.hitNormal = Maths::FMatrix4::MulDir(matrix, hitNormal);
 												outRes.triangleId = triIndex;
-												outRes.actorId = triMeshInstances[index].actorID;
+												outRes.entity = triMeshInstances[index].entity;
 												outRes.hitUv = v0.texCoords * bary[0] + v1.texCoords * bary[1] + v2.texCoords * bary[2];
 												
 												hit = true;
@@ -978,7 +973,7 @@ namespace Core::SceneSystem
 												outRes.hitPoint = hitPoint;
 												outRes.hitNormal = Maths::FMatrix4::MulDir(matrix, hitNormal);
 												outRes.triangleId = triIndex;
-												outRes.actorId = triMeshInstances[index].actorID;
+												outRes.entity = triMeshInstances[index].entity;
 												outRes.hitUv = v0.texCoords * bary[0] + v1.texCoords * bary[1] + v2.texCoords * bary[2];
 
 												hit = true;
@@ -1041,7 +1036,7 @@ namespace Core::SceneSystem
 								outRes.hitPoint = Maths::FMatrix4::MulPoint(matrix, outRes.hitPoint);
 								outRes.hitNormal = Maths::FMatrix4::MulDir(matrix, hitNormal);
 								outRes.triangleId = triIndex;
-								outRes.actorId = triMeshInstances[i].actorID;
+								outRes.entity = triMeshInstances[i].entity;
 								outRes.hitUv = mesh->GetVertexBVH(triIndex * 3).texCoords;
 								mid = meshId;
 								tid = triIndex;
@@ -1061,15 +1056,17 @@ namespace Core::SceneSystem
 
 	bool BvhService::PointPick(const Maths::FMatrix4& viewPortMatrix, int x, int y, float tolerance, PointPickRes& out)
 	{
-		ZoneScoped;
-		bool isHit = false;
-		for (int i = 0;i < mSceneMeshInstances.size();i++) {
-			if (mSceneMeshInstances[i].actor->HasComponent("CBatchMeshLine")) {
-				auto cbatchMesh = mSceneMeshInstances[i].actor->GetComponent<Core::ECS::Components::CBatchMeshLine>();
-				isHit |= cbatchMesh->PointPick(viewPortMatrix, x, y, tolerance, out);
-			}
-		}
-		return isHit;
+		// Edge picking used to go through a CBatchMeshLine per line batch, and that call was
+		// already broken: its root BVH was never built (its BuildBvh only kept an offset
+		// table), so the walk started from a null node. Nothing calls this today; the entry
+		// point stays and answers "no hit" until edge picking is written against the new
+		// layer (the line ranges live in CTopoShape now).
+		(void)viewPortMatrix;
+		(void)x;
+		(void)y;
+		(void)tolerance;
+		(void)out;
+		return false;
 	}
 
 	std::vector<RectPickRes> BvhService::RectPick(const Maths::FMatrix4& viewProj, float su, float sv, float eu, float ev)
@@ -1094,16 +1091,14 @@ namespace Core::SceneSystem
 					for (int i = cur->startidx; i < cur->startidx + cur->numprims; i++) {
 						int index = m_sceneTriBvh->m_packed_indices[i];
 						auto matrix = triMeshInstances[index].transform;
-						if (triMeshInstances[index].actor->HasComponent("CBatchMeshTriangle")) {
-							auto cbatchMesh= triMeshInstances[index].actor->GetComponent<Core::ECS::Components::CBatchMeshTriangle>();
-							const auto& pickRes=cbatchMesh->RectPick(matrix,viewProj,su,sv,eu,ev);
-							res.insert(res.end(),pickRes.begin(),pickRes.end());
-						}
-						else
-						{	
+						// The topology anchors used to be special-cased here, through a
+						// CBatchMeshTriangle whose RectPick was a stub - a picked face of a
+						// body silently produced nothing. Every mesh goes through the same
+						// per-mesh BVH now.
+						{
 							int meshId = triMeshInstances[index].meshID;
 							auto& mesh = triMeshes[meshId];
-							int actorId= triMeshInstances[index].actorID;
+							Ecs::Entity const entity = triMeshInstances[index].entity;
 							EnsureMeshBvh(mesh);
 							auto meshBvh = mesh->GetBvh();
 							std::vector<::Rendering::Geometry::Bvh::Node*>meshBvhStack;
@@ -1129,7 +1124,7 @@ namespace Core::SceneSystem
 											Maths::FVector3 ndcV2 = viewProj.MulPoint(matrix.MulPoint(v2.position));
 											//test intersection
 											if (isTriangleAABBIntersect({ ndcV0.x,ndcV0.y }, { ndcV1.x,ndcV1.y },{ ndcV2.x,ndcV2.y }, su, sv, eu, ev)) {
-												res.push_back({ actorId,(int)v0.texCoords.x,triIndex });
+												res.push_back({ entity,(int)v0.texCoords.x,triIndex });
 												isHit = true;
 												break;
 											}

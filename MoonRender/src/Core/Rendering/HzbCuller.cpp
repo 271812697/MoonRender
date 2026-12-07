@@ -62,14 +62,14 @@ namespace Core::Rendering
 
 	bool HzbCuller::IsOccluded(
 		const ::Rendering::Resources::Mesh* p_mesh,
-		int64_t p_actorID
+		Ecs::Entity p_entity
 	) const
 	{
 		if (p_mesh == nullptr)
 		{
 			return false;
 		}
-		const InstanceKey key{ p_mesh, p_actorID };
+		const InstanceKey key{ p_mesh, p_entity };
 		return m_occludedInstances.find(key) != m_occludedInstances.end();
 	}
 
@@ -167,7 +167,7 @@ namespace Core::Rendering
 				{
 					m_occludedInstances.insert(InstanceKey{
 						meshes[meshID],
-						instances[prim].actorID
+						instances[prim].entity
 					});
 				}
 			}

@@ -40,11 +40,11 @@ void Core::Rendering::ReflectionRenderPass::Draw(::Rendering::Data::PipelineStat
 	auto& reflectionDescriptor = m_renderer.GetDescriptor<Core::Rendering::ReflectionRenderFeature::ReflectionDescriptor>();
 	auto& frameDescriptor = m_renderer.GetFrameDescriptor();
 
-	for (auto reflectionProbeReference : reflectionDescriptor.reflectionProbes)
+	for (auto& probe : reflectionDescriptor.probes)
 	{
-		auto& reflectionProbe = reflectionProbeReference.get();
+		auto& probeData = *probe.data;
 
-		const auto faceIndices = reflectionProbe._GetCaptureFaceIndices();
+		const auto faceIndices = probeData.GetCaptureFaceIndices();
 
 		// No faces to render, skip this probe.
 		if (faceIndices.empty())
@@ -55,11 +55,11 @@ void Core::Rendering::ReflectionRenderPass::Draw(::Rendering::Data::PipelineStat
 		::Rendering::Entities::Camera reflectionCamera;
 
 		reflectionCamera.SetPosition(
-			reflectionProbe.owner.transform.GetWorldPosition() +
-			reflectionProbe.GetCapturePosition()
+			probe.transform.GetWorldPosition() +
+			probeData.GetCapturePosition()
 		);
 
-		auto& targetFramebuffer = reflectionProbe._GetTargetFramebuffer();
+		auto& targetFramebuffer = probeData.GetTargetFramebuffer();
 
 		reflectionCamera.SetFov(90.0f);
 		const auto [width, height] = targetFramebuffer.GetSize();
@@ -80,7 +80,7 @@ void Core::Rendering::ReflectionRenderPass::Draw(::Rendering::Data::PipelineStat
 			// If we just drew the last face, we notify the reflection probe that the cubemap is complete.
 			if (faceIndex == 5)
 			{
-				reflectionProbe._NotifyCubemapComplete();
+				probeData.NotifyCubemapComplete();
 			}
 		}
 

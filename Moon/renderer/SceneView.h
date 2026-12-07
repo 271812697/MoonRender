@@ -97,10 +97,15 @@ namespace Editor::Panels
 		 * @return false when nothing with a position is under the cursor. */
 		bool GetPickWorldPosition(Maths::FVector3& p_out) const;
 		::Rendering::Geometry::Ray GetMouseRay();
-		virtual ::Core::ECS::Actor* GetSelectedActor()override;
-		virtual void SelectActor(::Core::ECS::Actor& actor)override;
-		virtual void UnselectActor()override;
-		virtual bool IsSelectActor()override;
+		/** What the view has selected, in the shape the ECS uses: the view, the picking
+		 * target, the scene tree and the camera controller all deal in entities, and the
+		 * editor object behind one is a lookup away. The base view has no selection; these
+		 * are what the camera controller and the commands call through it. */
+		virtual void SelectEntity(::Ecs::Entity p_entity) override;
+		virtual ::Ecs::Entity GetSelectedEntity() override;
+		virtual void UnselectEntity() override;
+		/** True while the selected entity is still in the scene. */
+		virtual bool HasSelectedEntity() override;
 	protected:
 		virtual ::Core::Rendering::SceneRenderer::SceneDescriptor CreateSceneDescriptor() override;
 	private:
@@ -129,12 +134,14 @@ namespace Editor::Panels
 			const Maths::FVector3& p_forward,
 			const Maths::FQuaternion& p_rotation);
 	private:
-		int64_t mTargetActorId = -1;
+		/// What the view has selected: the entity (the editor object is a lookup away).
+		Ecs::Entity mTargetEntity;
 		::Core::SceneSystem::SceneManager& m_sceneManager;
 		Editor::Core::GizmoBehaviour m_gizmoOperations;
 		Editor::Core::EGizmoOperation m_currentOperation = Editor::Core::EGizmoOperation::TRANSLATE;
 		::Core::Resources::MaterialAsset m_fallbackMaterial;
-		Tools::Utils::OptRef<::Core::ECS::Actor> m_highlightedActor;
+		/// What the cursor is over: an entity, like everything else the pick path deals in.
+		::Ecs::Entity m_highlightedEntity;
 		std::optional<Editor::Core::GizmoBehaviour::EDirection> m_highlightedGizmoDirection;
 		/** What the picking target last said about the cursor: the actor (or gizmo
 		 * direction) that is drawn there, and the world position of that very pixel -

@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include <Ecs/Entity.h>
 #include <Maths/FVector2.h>
 #include <Maths/FVector3.h>
 namespace Core::SceneSystem{
@@ -7,19 +8,21 @@ namespace Core::SceneSystem{
 		Maths::FVector3 hitPoint;
 		Maths::FVector2 hitUv;
 		Maths::FVector3 hitNormal;
-		int actorId = -1;
+		/// What was hit. This used to be the editor object's id; the pick is entity-first now,
+		/// and Scene::GetActor(entity) is the (editor-side) way back to the object.
+		Ecs::Entity entity;
 		int triangleId = -1;
 	};
 	//Rect Pick
 	struct RectPickRes {
-		int actorId = -1;
+		Ecs::Entity entity;
 		int childId = -1;
 		int triId = -1;
 	};
 	// Point Pick
 	struct PointPickRes
 	{
-		int actorId = -1;
+		Ecs::Entity entity;
 		int subMeshId = -1;
 	};
 

@@ -2,6 +2,7 @@
 #include "TopoShape.h"
 #include "Core/SceneSystem/Scene.h"
 #include "feature/Feature.h"
+#include "feature/FeatureOps.h"
 #include "core/component/CTopoShape.h"
 #include "core/JobSystem.h"
 #include "io_occ_step.h"
@@ -138,7 +139,9 @@ namespace MOON {
             // own is not something a document can hold, so the file is kept on the
             // feature and it is read again when the document is opened.
             topoActor->SetSourcePath(filePath);
-            Core::ECS::Components::CTopoShape* topoComp=topoActor->GetComponent<Core::ECS::Components::CTopoShape>();
+            // The shape's render handle belongs to the entity (feature/FeatureOps.h), so it is
+            // asked for by entity rather than taken off the feature.
+            Core::ECS::Components::CTopoShape* topoComp = MOON::FeatureOps::FeatureShapeHandle(*topoActor);
             static MOON::System::JobSystem::Context ctx;
             static std::string path;
             path = filePath;
@@ -181,7 +184,7 @@ namespace MOON {
 				return;
 			}
 			auto&parent=scene->CreateActor();
-			GetTreeViewSync.Add(&parent);
+			GetTreeViewSync.Add(parent.GetEntity());
 			if (domains.size() > 0) {
 				for (int i = 0;i < domains.size();i++) {
 					auto& actor = scene->CreateActor("Domain_" + std::to_string(i));
@@ -222,7 +225,7 @@ namespace MOON {
 					auto& matRender = actor.AddComponent<::Core::ECS::Components::CMaterialRenderer>();
 					matRender.SetMaterialInstanceAtIndex(0, LoadTestMat()->CreateInstance());
 					matRender.UpdateMaterialList();
-					GetTreeViewSync.Add(&actor);
+					GetTreeViewSync.Add(actor.GetEntity());
 				}
 			}
         }

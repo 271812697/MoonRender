@@ -116,7 +116,7 @@ bool MOON::MaterialPreviewWidget::EnsureView()
 		return false;
 	}
 
-	m_view = new ::Editor::Panels::PreviewView(*context.driver);
+	m_view = new ::Editor::Panels::PreviewView(*context.driver, context.managers);
 	m_view->SetPreviewMesh(m_previewMesh);
 	m_material = std::make_unique<::Core::Resources::MaterialAsset>();
 	m_view->SetMaterial(m_shownMaterial != nullptr ? m_shownMaterial : m_material.get());

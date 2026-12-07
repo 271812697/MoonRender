@@ -2,11 +2,8 @@
 #include <filesystem>
 
 #include "Core/SceneSystem/SceneManager.h"
-#include "Core/ECS/Components/CDirectionalLight.h"
-#include "Core/ECS/Components/CAmbientSphereLight.h"
-#include "Core/ECS/Components/CCamera.h"
 
-Core::SceneSystem::SceneManager::SceneManager(const std::string& p_sceneRootFolder) : m_sceneRootFolder(p_sceneRootFolder)
+Core::SceneSystem::SceneManager::SceneManager(Ecs::ManagerSet& p_managers, const std::string& p_sceneRootFolder) : m_sceneRootFolder(p_sceneRootFolder), m_managers(p_managers)
 {
 	LoadEmptyScene();
 }
@@ -39,14 +36,14 @@ void Core::SceneSystem::SceneManager::LoadAndPlayDelayed(const std::string& p_pa
 void Core::SceneSystem::SceneManager::LoadEmptyScene()
 {
 	UnloadCurrentScene();
-	m_currentScene.reset(new Scene());
+	m_currentScene.reset(new Scene(m_managers));
 	SceneLoadEvent.Invoke();
 }
 
 void Core::SceneSystem::SceneManager::LoadDefaultScene()
 {
 	UnloadCurrentScene();
-	m_currentScene.reset(new Scene());
+	m_currentScene.reset(new Scene(m_managers));
 	
 	m_currentScene->AddDefaultLights();
 

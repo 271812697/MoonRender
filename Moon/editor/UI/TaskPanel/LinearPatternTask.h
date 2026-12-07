@@ -1,7 +1,7 @@
 #pragma once
 #include "editor/UI/TaskPanel/ParamTaskDialog.h"
 #include "editor/UI/TaskPanel/ShapeHelper.h"
-#include "feature/LinearPatternFeature.h"
+#include "feature/TransformMode.h"
 #include <vector>
 namespace MOON {
 	class LinearPatternTask : public ParamTaskDialog,public ShapeHelper

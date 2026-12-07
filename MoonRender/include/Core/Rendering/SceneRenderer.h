@@ -9,7 +9,7 @@
 #include <Rendering/Resources/Mesh.h>
 
 #include <Core/ECS/Actor.h>
-#include <Core/ECS/Components/CCamera.h>
+#include <Rendering/Entities/Camera.h>
 #include <Core/Rendering/EVisibilityFlags.h>
 #include <Core/Resources/MaterialAsset.h>
 #include <Core/SceneSystem/Scene.h>
@@ -99,7 +99,14 @@ namespace Core::Rendering
 
 		struct SceneDrawableDescriptor
 		{
-			Core::ECS::Actor& actor;
+			/// The entity the drawable belongs to: the identity every render pass uses. This
+			/// used to be the owning Actor reference; the passes that needed a pose read it
+			/// from the EngineDrawableDescriptor's matrix instead, and the one thing that
+			/// genuinely needed the editor object (the "SkyBox" tag) is a flag now, so the
+			/// render side no longer reaches into the old ECS at all.
+			Core::ECS::Entity entity;
+			/// This drawable is the sky sphere: the section passes skip it.
+			bool isSkybox = false;
 			EVisibilityFlags visibilityFlags = EVisibilityFlags::NONE;
 			std::optional<::Rendering::Geometry::BoundingSphere> bounds;
 			/** Source mesh of this drawable (used to match HZB occlusion results). */

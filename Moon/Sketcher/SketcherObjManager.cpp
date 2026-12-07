@@ -1,6 +1,7 @@
 #include "Sketcher/SketcherObjManager.h"
 #include "Sketcher/SketcherObj.h"
-#include "feature/SketcherFeature.h"
+#include "feature/Feature.h"
+#include "feature/FeatureOps.h"
 #include <memory>
 #include <vector>
 namespace MOON {
@@ -16,8 +17,8 @@ namespace MOON {
 		friend SketcherObjManager;
 		SketcherObjManager* self = nullptr;
 		SketcherObj* currentSketcherObj = nullptr;
-		SketcherFeature* currentSketcher = nullptr;
-		std::vector<SketcherFeature*>sketchers;
+		Feature* currentSketcher = nullptr;
+		std::vector<Feature*>sketchers;
 	};
 	SketcherObjManager& SketcherObjManager::instance() {
 		static SketcherObjManager sketcherManager;
@@ -27,17 +28,17 @@ namespace MOON {
 	{
 		delete mInternal;
 	}
-	SketcherFeature* SketcherObjManager::CreateSketcherFeature()
+	Feature* SketcherObjManager::CreateSketcherFeature()
 	{
-		SketcherFeature* ptr = new SketcherFeature("sketcher");
+		Feature* ptr = MOON::FeatureOps::Create("SketcherFeature", "sketcher", "Sketcher", 0);
 		mInternal->sketchers.push_back(ptr);;
 		return ptr;
 	}
-	SketcherFeature* SketcherObjManager::GetCurrentActiveSketcherFeature()
+	Feature* SketcherObjManager::GetCurrentActiveSketcherFeature()
 	{
 		return mInternal->currentSketcher;
 	}
-	SketcherFeature* SketcherObjManager::GetLastSketcherFeature()
+	Feature* SketcherObjManager::GetLastSketcherFeature()
 	{
 		if(mInternal->sketchers.size()>0)
 		return mInternal->sketchers.back();
@@ -47,11 +48,11 @@ namespace MOON {
 	{
 		auto feature = GetCurrentActiveSketcherFeature();
 		if (feature) {
-			return feature->getSketcherObj();
+			return MOON::FeatureOps::SketcherObjectOf(*feature);
 		}
 		return nullptr;
 	}
-	void SketcherObjManager::setCurrentActiveSketcherFeature(SketcherFeature* obj)
+	void SketcherObjManager::setCurrentActiveSketcherFeature(Feature* obj)
 	{
 		for (int i = 0; i < mInternal->sketchers.size(); i++) {
 			if (mInternal->sketchers[i] == obj) {
@@ -59,19 +60,19 @@ namespace MOON {
 			}
 		}
 	}
-	void SketcherObjManager::addSketcherFeature(SketcherFeature* p_feature)
+	void SketcherObjManager::addSketcherFeature(Feature* p_feature)
 	{
 		if (p_feature == nullptr) {
 			return;
 		}
-		for (SketcherFeature* known : mInternal->sketchers) {
+		for (Feature* known : mInternal->sketchers) {
 			if (known == p_feature) {
 				return;
 			}
 		}
 		mInternal->sketchers.push_back(p_feature);
 	}
-	void SketcherObjManager::removeSketcherFeature(SketcherFeature* p_feature)
+	void SketcherObjManager::removeSketcherFeature(Feature* p_feature)
 	{
 		if (p_feature == nullptr) {
 			return;
@@ -97,9 +98,9 @@ namespace MOON {
 
 	SketcherObj* SketcherObjManager::CreateSketcherObj()
 	{
-		SketcherFeature* ptr = new SketcherFeature("sketcher");
-		mInternal->sketchers.push_back(ptr);;
-		return ptr->getSketcherObj();
+		Feature* ptr = MOON::FeatureOps::Create("SketcherFeature", "sketcher", "Sketcher", 0);
+		mInternal->sketchers.push_back(ptr);
+		return MOON::FeatureOps::SketcherObjectOf(*ptr);
 	}
 	SketcherObjManager::SketcherObjManager():mInternal(new SketcherObjManagerInternal(this))
 	{

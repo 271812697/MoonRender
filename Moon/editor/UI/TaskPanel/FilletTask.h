@@ -5,7 +5,7 @@
 
 namespace MOON {
 	class FilletInteraction;
-	class FilletFeature;
+	class Feature;
 	class FeatureInteraction;
 
 	/** The fillet's panel.
@@ -39,7 +39,7 @@ namespace MOON {
 		/** A handle was dragged: the interaction took the value, the number follows. */
 		void refreshRadius();
 
-		FilletFeature* feature() const;
+		Feature* feature() const;
 
 		std::unique_ptr<FilletInteraction> m_fillet;
 		class Internal;

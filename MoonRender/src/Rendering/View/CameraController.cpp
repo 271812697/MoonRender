@@ -1,8 +1,9 @@
 
-#include <Core/ECS/Components/CAmbientBoxLight.h>
-#include <Core/ECS/Components/CAmbientSphereLight.h>
-
 #include <Rendering/View/CameraController.h>
+#include <Core/SceneSystem/Scene.h>
+#include <Ecs/EntityInfoManager.h>
+#include <Ecs/RenderableManager.h>
+#include <Ecs/TransformManager.h>
 #include <iostream>
 #include <algorithm>
 #include <cmath>
@@ -126,26 +127,46 @@ void Editor::Core::CameraController::SetInputCaptureQuery(InputCaptureQuery p_qu
 	m_isInputCaptured = std::move(p_query);
 }
 
-float GetActorFocusDist(Core::ECS::Actor& p_actor)
+/** How far back the camera has to stand to have an entity and everything under it in view.
+ *
+ * Read off the scene's rows: the model and its bounds come from the renderable column, the
+ * scale and the hierarchy from the transform column, "is it switched off" from the info
+ * manager. It used to walk the editor object.
+ */
+float GetEntityFocusDist(::Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
 {
 	float distance = 4.0f;
 
-	if (p_actor.IsActive())
+	::Ecs::TransformManager& transforms = p_scene.GetTransformManager();
+	const ::Ecs::TransformManager::Instance instance = transforms.GetInstance(p_entity);
+	if (instance == 0 || !p_scene.GetEntityInfoManager().IsActive(p_entity))
 	{
-		if (auto modelRenderer = p_actor.GetComponent<Core::ECS::Components::CModelRenderer>())
-		{
-			const bool hasCustomBoundingSphere = modelRenderer->GetFrustumBehaviour() == Core::ECS::Components::CModelRenderer::EFrustumBehaviour::CUSTOM_BOUNDS;
-			const bool hasModel = modelRenderer->GetModel();
-			const auto boundingSphere = hasCustomBoundingSphere ? &modelRenderer->GetCustomBoundingSphere() : hasModel ? &modelRenderer->GetModel()->GetBoundingSphere() : nullptr;
-			const auto& actorPosition = p_actor.transform.GetWorldPosition();
-			const auto& actorScale = p_actor.transform.GetWorldScale();
-			const auto scaleFactor = std::max(std::max(actorScale.x, actorScale.y), actorScale.z);
+		return distance;
+	}
 
-			distance = std::max(distance, boundingSphere ? (boundingSphere->radius + Maths::FVector3::Length(boundingSphere->position)) * scaleFactor * 2.0f : 10.0f);
-		}
+	::Ecs::RenderableManager& renderables = p_scene.GetRenderableManager();
+	const ::Ecs::RenderableManager::Instance renderable = renderables.GetInstance(p_entity);
+	if (renderable != 0)
+	{
+		const bool hasCustomBoundingSphere =
+			renderables.GetFrustumBehaviour(renderable) == ::Ecs::RenderableManager::EFrustumBehaviour::CUSTOM_BOUNDS;
+		::Rendering::Resources::Model* model = renderables.GetModel(renderable);
+		const auto* boundingSphere = hasCustomBoundingSphere
+			? &renderables.GetCustomBoundingSphere(renderable)
+			: model != nullptr ? &model->GetBoundingSphere() : nullptr;
+		const auto& entityScale = transforms.GetWorldScale(instance);
+		const auto scaleFactor = std::max(std::max(entityScale.x, entityScale.y), entityScale.z);
 
-		for (auto child : p_actor.GetChildren())
-			distance = std::max(distance, GetActorFocusDist(*child));
+		distance = std::max(distance, boundingSphere
+			? (boundingSphere->radius + Maths::FVector3::Length(boundingSphere->position)) * scaleFactor * 2.0f
+			: 10.0f);
+	}
+
+	for (auto child = transforms.GetFirstChild(instance);
+		child != 0;
+		child = transforms.GetNextSibling(child))
+	{
+		distance = std::max(distance, GetEntityFocusDist(p_scene, transforms.GetEntity(child)));
 	}
 
 	return distance;
@@ -157,20 +178,30 @@ void ::Editor::Core::CameraController::HandleInputs(float p_deltaTime)
 	HandleMousePressed();
 	UpdateDepthRange();
 	auto& input = m_view.getInutState();
-	if (m_view.IsSelectActor()) {
+	if (m_view.HasSelectedEntity()) {
 
+		const ::Ecs::Entity selected = m_view.GetSelectedEntity();
+		::Core::SceneSystem::Scene* scene = m_view.GetScene();
 
 		if (input.IsKeyPressed(Editor::Panels::KEYF))
 		{
-			auto& target = *m_view.GetSelectedActor();
-			MoveToTarget(target);
+			MoveToTarget(selected);
 		}
 
-		auto focusObjectFromAngle = [this](const Maths::FVector3& offset)
+		auto focusObjectFromAngle = [this, selected, scene](const Maths::FVector3& offset)
 			{
-				auto& target = *m_view.GetSelectedActor();
-				auto targetPos = target.transform.GetWorldPosition();
-				float dist = GetActorFocusDist(target);
+				if (scene == nullptr)
+				{
+					return;
+				}
+				::Ecs::TransformManager& transforms = scene->GetTransformManager();
+				const ::Ecs::TransformManager::Instance instance = transforms.GetInstance(selected);
+				if (instance == 0)
+				{
+					return;
+				}
+				auto targetPos = transforms.GetWorldPosition(instance);
+				float dist = GetEntityFocusDist(*scene, selected);
 				auto camPos = targetPos + offset * dist;
 				auto direction = Maths::FVector3::Normalize(targetPos - camPos);
 				m_camera.SetRotation(Maths::FQuaternion::LookAt(direction, abs(direction.y) == 1.0f ? Maths::FVector3::Right : Maths::FVector3::Up));
@@ -406,13 +437,24 @@ void Editor::Core::CameraController::HandleFirstMouse()
 	m_orbitRotation = Maths::FQuaternion::Identity;
 }
 
-void Editor::Core::CameraController::MoveToTarget(::Core::ECS::Actor& p_target)
+void Editor::Core::CameraController::MoveToTarget(::Ecs::Entity p_target)
 {
+	::Core::SceneSystem::Scene* scene = m_view.GetScene();
+	if (scene == nullptr)
+	{
+		return;
+	}
+	::Ecs::TransformManager& transforms = scene->GetTransformManager();
+	const ::Ecs::TransformManager::Instance instance = transforms.GetInstance(p_target);
+	if (instance == 0)
+	{
+		return;
+	}
 	m_cameraDestinations.push({
-		p_target.transform.GetWorldPosition() -
+		transforms.GetWorldPosition(instance) -
 		m_camera.GetRotation() *
 		Maths::FVector3::Forward *
-		GetActorFocusDist(p_target),
+		GetEntityFocusDist(*scene, p_target),
 		m_camera.GetRotation()
 		});
 }
@@ -483,16 +525,6 @@ bool Editor::Core::CameraController::IsOperating() const
 	return m_rightMousePressed || m_middleMousePressed;
 }
 
-void Editor::Core::CameraController::LockTargetActor(::Core::ECS::Actor& p_actor)
-{
-	m_lockedActor = p_actor;
-}
-
-void Editor::Core::CameraController::UnlockTargetActor()
-{
-	m_lockedActor = std::nullopt;
-}
-
 void Editor::Core::CameraController::EnableRotate(bool flag)
 {
 	m_enableRotate = flag;
@@ -512,16 +544,6 @@ bool Editor::Core::CameraController::TryGetPendingPose(
 	p_outPosition = std::get<0>(destination);
 	p_outRotation = std::get<1>(destination);
 	return true;
-}
-
-std::optional<std::reference_wrapper<Core::ECS::Actor>> Editor::Core::CameraController::GetTargetActor() const
-{
-	if (m_lockedActor.has_value())
-	{
-		return m_lockedActor;
-	}
-
-	return std::nullopt;
 }
 
 void Editor::Core::CameraController::HandleCameraPanning(const Maths::FVector2& p_mouseOffset, bool p_firstMouset)

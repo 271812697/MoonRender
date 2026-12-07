@@ -6,11 +6,14 @@
 #include <filesystem>
 #include <vector>
 
-#include <Core/ECS/Components/CDirectionalLight.h>
 #include <Core/ECS/Components/CMaterialRenderer.h>
 #include <Core/ECS/Components/CModelRenderer.h>
-#include <Core/ECS/Components/CPostProcessStack.h>
-#include <Core/ECS/Components/CPointLight.h>
+#include <Ecs/LightManager.h>
+#include <Ecs/PostProcessManager.h>
+#include <Core/Rendering/PostProcess/BloomEffect.h>
+#include <Core/Rendering/PostProcess/AutoExposureEffect.h>
+#include <Core/Rendering/PostProcess/TonemappingEffect.h>
+#include <Core/Rendering/PostProcess/FXAAEffect.h>
 #include <Core/Rendering/GbufferPass.h>
 #include <Core/Rendering/HzbBuildPass.h>
 #include <Core/Rendering/SceneRenderer.h>
@@ -498,8 +501,9 @@ namespace
 	}
 }
 
-Editor::Panels::PreviewView::PreviewView(::Rendering::Context::Driver& p_driver) :
-	AViewControllable("PreviewView", p_driver)
+Editor::Panels::PreviewView::PreviewView(::Rendering::Context::Driver& p_driver, Ecs::ManagerSet& p_managers) :
+	AViewControllable("PreviewView", p_driver),
+	m_scene(p_managers)
 {
 	// The scene view's renderer, not a preview one: the material is drawn by the code that draws
 	// it in the scene. A difference on screen is then the material's, and not a second renderer's.
@@ -684,13 +688,18 @@ void Editor::Panels::PreviewView::BuildScene()
 	auto addPointLight = [this](const char* p_name, float p_intensity)
 	{
 		auto& actor = m_scene.CreateActor(p_name);
-		auto& light = actor.AddComponent<CPointLight>();
-		light.SetIntensity(p_intensity);
+		// A light is a row of the scene's LightManager (stage S6 of docs/FeatureRebuild.md): the
+		// component class that used to make one, and carried its type, is gone.
+		Ecs::LightManager& lights = m_scene.GetLightManager();
+		lights.Create(actor.GetEntity(), m_scene.GetTransformManager());
+		::Rendering::Entities::Light& light = lights.GetLight(lights.GetInstance(actor.GetEntity()));
+		light.type = ::Rendering::Settings::ELightType::POINT;
+		light.intensity = p_intensity;
 		// No attenuation: the rig should light the sphere from a direction. With the distance
 		// falloff on, zooming - which moves the camera and so the rig - would change how bright
 		// the material looks.
-		light.SetConstant(1.0f);
-		light.SetQuadratic(0.0f);
+		light.constant = 1.0f;
+		light.quadratic = 0.0f;
 		return &actor;
 	};
 
@@ -710,16 +719,19 @@ void Editor::Panels::PreviewView::BuildScene()
 	m_scene.AddDefaultLights();
 	if (auto* defaultLight = m_scene.FindActorByTag("DirectionalLight"))
 	{
-		if (auto* light = defaultLight->GetComponent<CDirectionalLight>())
+		Ecs::LightManager& lights = m_scene.GetLightManager();
+		if (lights.HasComponent(defaultLight->GetEntity()))
 		{
+			Rendering::Entities::Light& light =
+				lights.GetLight(lights.GetInstance(defaultLight->GetEntity()));
 			// Filament's preview sun: 40000 lux against its 20000 IBL. Filament's camera
 			// exposure is 2.604e-5 (1/125s, f/16, ISO 100), so the sun reaches the shader as
 			// 40000 * 2.604e-5 = 1.042. Moon's tonemapper applies its own 1.2 exposure after
 			// lighting, so the light itself carries 1.042 / 1.2 = 0.87; with the IBL at 2.2
 			// this also restores Filament's 2:1 sun-to-environment ratio.
-			light->SetIntensity(0.87f);
-			light->SetColor({ 1.0f, 0.912f, 0.787f });
-			light->SetCastShadows(false);
+			light.intensity = 0.87f;
+			light.color = { 1.0f, 0.912f, 0.787f };
+			light.castShadows = false;
 			defaultLight->transform.SetLocalRotation(Maths::FQuaternion::LookAt(
 				{ -0.35f, -0.85f, -0.55f }, { 0.0f, 1.0f, 0.0f }));
 		}
@@ -735,24 +747,28 @@ void Editor::Panels::PreviewView::BuildScene()
 	// own values.
 	if (auto* stackActor = m_scene.FindActorByTag("PostProcessStack"))
 	{
-		if (auto* stack = stackActor->GetComponent<CPostProcessStack>())
+		// The stack is a row of the scene's PostProcessManager, keyed by the actor's entity
+		// (stage S6 of docs/FeatureRebuild.md): no component to ask for it.
+		Ecs::PostProcessManager& stacks = m_scene.GetPostProcessManager();
+		if (stacks.HasComponent(stackActor->GetEntity()))
 		{
-			auto bloom = stack->GetBloomSettings();
-			bloom.enabled = false;
-			stack->SetBloomSettings(bloom);
+			::Core::Rendering::PostProcess::PostProcessStack& stack =
+				stacks.GetStack(stacks.GetInstance(stackActor->GetEntity()));
 
-			auto autoExposure = stack->GetAutoExposureSettings();
-			autoExposure.enabled = false;
-			stack->SetAutoExposureSettings(autoExposure);
+			stack.Get<::Core::Rendering::PostProcess::BloomEffect,
+				::Core::Rendering::PostProcess::BloomSettings>().enabled = false;
 
-			auto tonemapping = stack->GetTonemappingSettings();
+			stack.Get<::Core::Rendering::PostProcess::AutoExposureEffect,
+				::Core::Rendering::PostProcess::AutoExposureSettings>().enabled = false;
+
+			auto& tonemapping = stack.Get<::Core::Rendering::PostProcess::TonemappingEffect,
+				::Core::Rendering::PostProcess::TonemappingSettings>();
 			tonemapping.enabled = true;
 			tonemapping.mode = ::Core::Rendering::PostProcess::ETonemappingMode::ACES;
 			// _Exposure is a multiplier, not an EV. Keep the preview exposure fixed; IBL
 			// brightness is matched on the environment side, not by lifting the backdrop.
 			tonemapping.exposure = 1.2f;
 			tonemapping.gammaCorrection = true;
-			stack->SetTonemappingSettings(tonemapping);
 		}
 	}
 }

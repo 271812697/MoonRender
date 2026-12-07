@@ -4,6 +4,7 @@
 #include <atomic>
 #include <Core/ECS/Actor.h>
 #include <Core/Resources/MaterialAsset.h>
+#include <Ecs/Entity.h>
 #include "GizmoBehaviour.h"
 #include <cstdint>
 #include <memory>
@@ -19,9 +20,13 @@ namespace Editor::Rendering
 	class PickingRenderPass : public ::Rendering::Core::ARenderPass
 	{
 	public:
+		/// What the picking target answered: the entity under the pixel, or the gizmo direction it
+		/// hit. This used to be the editor object; the pick target carries entity tokens now
+		/// (see DecodePickResult), and the editor resolves the entity to its object where it
+		/// needs one.
 		using PickingResult =
 			std::optional<
-			std::variant<Tools::Utils::OptRef<::Core::ECS::Actor>,
+			std::variant<::Ecs::Entity,
 			Editor::Core::GizmoBehaviour::EDirection>
 			>;
 

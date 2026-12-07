@@ -2,10 +2,42 @@
 #include <Maths/FTransform.h>
 #include <Maths/FVector2.h>
 
-#include <Core/ECS/Actor.h>
+#include <Ecs/Entity.h>
+#include <Ecs/TransformManager.h>
+
+// The gizmo drags whatever is selected, and what is selected is an entity: the pose it
+// reads and writes lives in the transform manager's columns, so the behaviour holds the
+// entity and the manager instead of pointing at the editor object that stands for it.
 
 namespace Editor::Core
 {
+	/**
+	* Snapshot of the pose of the actor being manipulated.
+	*
+	* It used to be a copy of Maths::FTransform, which is no longer possible now that the
+	* transform lives in Core::ECS::TransformManager's SoA columns: the gizmo needs both the
+	* local and the world TRS of the actor, so it just keeps the six values it reads.
+	*/
+	struct TransformPose
+	{
+		Maths::FVector3   worldPosition;
+		Maths::FQuaternion worldRotation;
+		Maths::FVector3   worldScale{ 1.0f, 1.0f, 1.0f };
+		Maths::FVector3   localPosition;
+		Maths::FQuaternion localRotation;
+		Maths::FVector3   localScale{ 1.0f, 1.0f, 1.0f };
+
+		Maths::FVector3 GetWorldPosition() const { return worldPosition; }
+		Maths::FQuaternion GetWorldRotation() const { return worldRotation; }
+		Maths::FVector3 GetWorldScale() const { return worldScale; }
+		Maths::FVector3 GetLocalPosition() const { return localPosition; }
+		Maths::FVector3 GetWorldRight() const { return worldRotation * Maths::FVector3::Right; }
+		Maths::FVector3 GetWorldUp() const { return worldRotation * Maths::FVector3::Up; }
+		Maths::FVector3 GetWorldForward() const { return worldRotation * Maths::FVector3::Forward; }
+		Maths::FVector3 GetLocalRight() const { return localRotation * Maths::FVector3::Right; }
+		Maths::FVector3 GetLocalUp() const { return localRotation * Maths::FVector3::Up; }
+		Maths::FVector3 GetLocalForward() const { return localRotation * Maths::FVector3::Forward; }
+	};
 	enum class EGizmoOperation
 	{
 		TRANSLATE,
@@ -31,12 +63,13 @@ namespace Editor::Core
 
 		/**
 		* Starts the gizmo picking behaviour for the given target in the given direction
-		* @param p_actor
+		* @param p_transforms manager holding the row the target's pose lives in
+		* @param p_target
 		* @param p_cameraPosition
 		* @param p_operation
 		* @param p_direction
 		*/
-		void StartPicking(::Core::ECS::Actor& p_target, const Maths::FVector3& p_cameraPosition, EGizmoOperation p_operation, EDirection p_direction);
+		void StartPicking(::Ecs::TransformManager& p_transforms, ::Ecs::Entity p_target, const Maths::FVector3& p_cameraPosition, EGizmoOperation p_operation, EDirection p_direction);
 
 		/**
 		* Stops the gizmo picking behaviour
@@ -128,13 +161,20 @@ namespace Editor::Core
 		void ApplyScale(const Maths::FMatrix4& p_viewMatrix, const Maths::FMatrix4& p_projectionMatrix, const Maths::FVector3& p_cameraPosition, const Maths::FVector2& p_viewSize);
 
 	private:
+		/// The row the target's pose is in, resolved on every use: rows move when another row is
+		/// destroyed (swap-with-last), so a cached instance would go stale. 0 means "nothing is
+		/// being dragged, or the row is gone".
+		::Ecs::TransformManager::Instance TargetInstance() const;
+
 		bool m_firstMouse = true;
 		bool m_firstPick = true;
 		float m_distanceToActor = 0.0f;
-		::Core::ECS::Actor* m_target = nullptr;
+		/// What is being dragged. A null entity is "not picking", as the pointer used to be.
+		::Ecs::Entity m_target;
+		::Ecs::TransformManager* m_transforms = nullptr;
 		EGizmoOperation m_currentOperation;
 		EDirection m_direction;
-		Maths::FTransform m_originalTransform;
+		TransformPose m_originalTransform;
 		Maths::FVector3 m_initialOffset;
 		Maths::FVector2 m_originMouse;
 		Maths::FVector2 m_currentMouse;

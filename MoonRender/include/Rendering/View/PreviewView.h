@@ -41,7 +41,9 @@ namespace Editor::Panels
 		/** p_driver is the render module's driver; the view creates its GL resources in that
 		 * context - the renderer, the preview mesh, the scene's actors - so the caller must have
 		 * it current. */
-		explicit PreviewView(::Rendering::Context::Driver& p_driver);
+				/** p_managers is where the preview actor's components live: the engine's ManagerSet,
+		 * shared with the scene view (a preview is a second scene, not a second engine). */
+		PreviewView(::Rendering::Context::Driver& p_driver, Ecs::ManagerSet& p_managers);
 
 		/** The material to show on the mesh. Null means "nothing to preview": the material slot
 		 * is cleared and no mesh is drawn. The view does not own the material. */

@@ -19,7 +19,9 @@ namespace MOON {
 		Part::TopoShape& GetTopoShape();
 		void setTopoShape(Part::TopoShape shape);
 	protected:
-		Part::TopoShape* topoShape;
+		// The shape is the component's data now (CTopoShape is a handle into the Moon-side
+		// manager), so it is resolved on every use: a cached pointer would dangle whenever
+		// the row moves between attach/detach. GetTopoShape() does that resolution.
 	private:
 		Core::SceneSystem::Scene* m_scene=nullptr;
 	};

@@ -1,28 +1,34 @@
 #pragma once
 #include <array>
 #include <Core/ECS/Components/AComponent.h>
+#include <Core/ECS/Managers/MaterialRendererManager.h>
 #include <Core/Rendering/EVisibilityFlags.h>
 #include <Rendering/Data/MaterialInstance.h>
 #include <Rendering/Resources/Mesh.h>
-constexpr uint8_t kMaxMaterialCount = 0xFF;
+
 namespace Core::ECS { class Actor; }
+
 namespace Core::ECS::Components
 {
 	/**
-	* A component that handle a material list, necessary for model rendering
+	* A component that handle a material list, necessary for model rendering.
+	*
+	* Like the other converted components it is a handle once the actor is in a scene: the
+	* MaterialRendererData it works on lives in the scene's MaterialRendererManager. While
+	* detached it works on the staging member below.
 	*/
 	class CMaterialRenderer : public AComponent
 	{
 	public:
 		/** What a drawable draws with: an instance, not the material definition. A definition is
 		 * shared (one per shader), an instance carries the per-actor parameter overrides. */
-		using MaterialList = std::array<::Rendering::Data::MaterialInstance*, kMaxMaterialCount>;
+		using MaterialList = ::Core::ECS::MaterialRendererData::MaterialList;
 
-		/**
-		* Constructor
-		* @param p_owner
-		*/
 		CMaterialRenderer(ECS::Actor& p_owner);
+		~CMaterialRenderer() override;
+
+		void OnAttachToScene(Core::SceneSystem::Scene& p_scene) override;
+		void OnDetachFromScene() override;
 
 		/**
 		* Returns the name of the component
@@ -42,13 +48,10 @@ namespace Core::ECS::Components
 		*/
 		void SetMaterialAtIndex(uint8_t p_index, ::Rendering::Data::MaterialInstance& p_material);
 
-		/** Takes an instance the component owns and draws with at p_index. What a material drop onto
-		 * an actor does: the shape must not write its per-shape values (the domain colour table, the
-		 * pick colour) into the shared material asset, so it draws through an instance of it. */
+		/** Takes an instance the component owns and draws with at p_index. */
 		void SetMaterialInstanceAtIndex(uint8_t p_index, std::unique_ptr<::Rendering::Data::MaterialInstance> p_instance);
 
-		/** Gives the same instance to every slot the renderer has: a drop names one material for the
-		 * whole actor, and a mesh may split its sub-ranges over several material indices. */
+		/** Gives the same instance to every slot the renderer has. */
 		void FillWithMaterialInstance(std::unique_ptr<::Rendering::Data::MaterialInstance> p_instance);
 
 		/**
@@ -81,16 +84,11 @@ namespace Core::ECS::Components
 
 		/**
 		* Defines an element of the user matrix
-		* @param p_row
-		* @param p_column
-		* @param p_value
 		*/
 		void SetUserMatrixElement(uint32_t p_row, uint32_t p_column, float p_value);
 
 		/**
 		* Returns an element of the user matrix
-		* @param p_row
-		* @param p_column
 		*/
 		float GetUserMatrixElement(uint32_t p_row, uint32_t p_column) const;
 
@@ -106,7 +104,6 @@ namespace Core::ECS::Components
 
 		/**
 		* Sets visibility flags
-		* @param p_flags
 		*/
 		void SetVisibilityFlags(Core::Rendering::EVisibilityFlags p_flags);
 
@@ -117,37 +114,23 @@ namespace Core::ECS::Components
 
 		/**
 		* Return true if the component has the given visibility flags
-		* @param p_flags
 		*/
 		bool HasVisibilityFlags(Core::Rendering::EVisibilityFlags p_flags) const;
 
-		/**
-		* Serialize the component
-		* @param p_doc
-		* @param p_node
-		*/
 		virtual void OnSerialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_node) override;
 
-		/**
-		* Deserialize the component
-		* @param p_doc
-		* @param p_node
-		*/
 		virtual void OnDeserialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_node) override;
 
-		/**
-		* Defines how the component should be drawn in the inspector
-		* @param p_root
-		*/
-
-
 	private:
-		MaterialList m_materials;
-		/** The instances created for this renderer (see SetMaterialInstanceAtIndex). */
-		std::vector<std::unique_ptr<::Rendering::Data::MaterialInstance>> m_ownedInstances;
+		void Attach(::Core::ECS::MaterialRendererManager& p_manager, utils::Entity p_entity);
+		void Detach();
 
-		std::array<std::string, kMaxMaterialCount> m_materialNames;
-		Maths::FMatrix4 m_userMatrix;
-		Rendering::EVisibilityFlags m_visibilityFlags = Rendering::EVisibilityFlags::ALL;
+		::Core::ECS::MaterialRendererData& D() { return m_manager ? m_manager->Get(m_instance) : m_data; }
+		::Core::ECS::MaterialRendererData const& D() const { return m_manager ? m_manager->Get(m_instance) : m_data; }
+
+		::Core::ECS::MaterialRendererManager* m_manager = nullptr;
+		::Core::ECS::MaterialRendererManager::Instance m_instance = 0;
+		/* Only used while detached: when attached, the manager owns the data. */
+		::Core::ECS::MaterialRendererData m_data;
 	};
 }

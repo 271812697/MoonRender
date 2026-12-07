@@ -12,6 +12,7 @@
 #include "Interactive/Interactive/EventObject.h"
 #include "feature/Feature.h"
 #include "feature/FeatureBody.h"
+#include "feature/FeatureOps.h"
 #include <algorithm>
 #include <Core/ECS/Components/CMaterialRenderer.h>
 #include <tracy/Tracy.hpp>
@@ -133,7 +134,9 @@ namespace MOON {
 		ZoneScoped;
 		auto feature=getFeature();
 		if (feature) {
-			if (feature->execute()) {
+			// Through the operation table (feature/FeatureOps.h), like the recompute of a
+			// chain: a preview is the same build, just not committed.
+			if (FeatureOps::Execute(*feature)) {
 				mInternal->m_previewShape = feature->getPreviewShape();
 				if (mInternal->m_previewActor == nullptr) {
 					auto& view = GetService(Editor::Panels::SceneView);
@@ -196,16 +199,19 @@ namespace MOON {
 			auto& view = GetService(Editor::Panels::SceneView);
 			auto scene = view.GetScene();	
 			for (auto& ac : scene->GetActors()) {
-				if (dynamic_cast<Feature*>(ac)&&ac!=feature) {
+				// A feature is an entity (feature/FeatureOps.h): asking the entity, not the actor,
+				// is what keeps this working once a feature is drawn through an anchor actor.
+				if (FeatureOps::FeatureOfEntity(ac->GetEntity()) != nullptr
+					&& ac->GetEntity() != feature->GetEntity()) {
 					ac->SetActive(false);
-					GetTreeViewSync.Update(ac);
+					GetTreeViewSync.Update(ac->GetEntity());
 				}
 			}
 			// The feature this panel belongs to is the tip again: it was taken out of
 			// the scene while the panel was open (see rollBackToBase).
 			if (!feature->IsActive()) {
 				feature->SetActive(true);
-				GetTreeViewSync.Update(feature);
+				GetTreeViewSync.Update(feature->GetEntity());
 			}
 			mInternal->rolledBack = false;
 			//add to treeview if not exist and discterize shape
@@ -213,7 +219,7 @@ namespace MOON {
 			//clear preview
 			auto preActor = scene->FindActorByName("TopoShapePreview");
 			if (preActor) {
-				GetTreeViewSync.Remove(preActor);
+				GetTreeViewSync.Remove(preActor->GetEntity());
 				scene->RemoveActor(preActor);
 				delete preActor;
 			}
@@ -233,15 +239,14 @@ namespace MOON {
 				feature->refineResultShape();
 				// Discretizing again is what puts the merged faces on screen: the
 				// topology tree that is drawn was built from the raw shape.
-				feature->GetComponent<Core::ECS::Components::CTopoShape>()
-					->discretizationShape();
+				FeatureOps::RefreshShapeDisplay(*feature);
 			}
 		}
 		auto& view = GetService(Editor::Panels::SceneView);
 		auto scene = view.GetScene();
 		auto preActor = scene->FindActorByName("TopoShapePreview");
 		if (preActor) {
-			GetTreeViewSync.Remove(preActor);
+			GetTreeViewSync.Remove(preActor->GetEntity());
 			scene->RemoveActor(preActor);
 			delete preActor;
 		}
@@ -255,19 +260,19 @@ namespace MOON {
 		// A feature that was never built has nothing in the scene, so there is nothing
 		// to take out of it - and everything below it is still on screen, which is
 		// exactly what the picks have to land on.
-		if (feature->GetTopoShape().isNull()) {
+		if (FeatureOps::FeatureShape(*feature).isNull()) {
 			return;
 		}
 		mInternal->featureWasActive = feature->IsActive();
 		if (mInternal->featureWasActive) {
 			feature->SetActive(false);
-			GetTreeViewSync.Update(feature);
+			GetTreeViewSync.Update(feature->GetEntity());
 		}
 		Feature* base = feature->getBaseFeature();
 		mInternal->baseWasActive = base != nullptr && base->IsActive();
 		if (base != nullptr && !mInternal->baseWasActive) {
 			base->SetActive(true);
-			GetTreeViewSync.Update(base);
+			GetTreeViewSync.Update(base->GetEntity());
 		}
 		mInternal->rolledBack = true;
 		CORE_INFO(
@@ -288,11 +293,11 @@ namespace MOON {
 		Feature* base = feature->getBaseFeature();
 		if (base != nullptr && !mInternal->baseWasActive) {
 			base->SetActive(false);
-			GetTreeViewSync.Update(base);
+			GetTreeViewSync.Update(base->GetEntity());
 		}
 		if (mInternal->featureWasActive && !feature->IsActive()) {
 			feature->SetActive(true);
-			GetTreeViewSync.Update(feature);
+			GetTreeViewSync.Update(feature->GetEntity());
 		}
 	}
 	void ShapeHelper::setFeature(Feature* feature)

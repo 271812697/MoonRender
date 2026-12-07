@@ -63,7 +63,7 @@ namespace MOON
 				frameInfo.viewMatrix = camera->GetViewMatrix();
 				frameInfo.projectionMatrix = camera->GetProjectionMatrix();
 				frameInfo.projectionMode = camera->GetProjectionMode();
-				const Maths::FTransform& cameraTransform = camera->GetTransform();
+				const auto& cameraTransform = camera->GetTransform();
 				frameInfo.cameraForward = cameraTransform.GetWorldForward();
 				frameInfo.cameraUp = cameraTransform.GetWorldUp();
 				frameInfo.cameraPosition = cameraTransform.GetWorldPosition();

@@ -59,20 +59,6 @@ namespace
 		return Maths::FQuaternion::LookAt(p_dir, up);
 	}
 
-	Tools::Utils::OptRef<Core::ECS::Actor> GetActorFromPickingResult(
-		Editor::Rendering::PickingRenderPass::PickingResult p_result
-	)
-	{
-		if (p_result)
-		{
-			if (const auto actor = std::get_if<Tools::Utils::OptRef<Core::ECS::Actor>>(&p_result.value()))
-			{
-				return *actor;
-			}
-		}
-
-		return std::nullopt;
-	}
 }
 
 Editor::Panels::SceneView::SceneView
@@ -94,9 +80,9 @@ Editor::Panels::SceneView::SceneView
 	// goes (see the destructor).
 	m_actorDestroyedListener = ::Core::ECS::Actor::DestroyedEvent += [this](const ::Core::ECS::Actor& actor)
 		{
-			if (m_highlightedActor.has_value() && m_highlightedActor.value().GetID() == actor.GetID())
+			if (!m_highlightedEntity.isNull() && actor.GetEntity() == m_highlightedEntity)
 			{
-				m_highlightedActor.reset();
+				m_highlightedEntity = ::Ecs::Entity{};
 			}
 		};
 }
@@ -125,14 +111,25 @@ void Editor::Panels::SceneView::Update(float p_deltaTime)
 	// the only place creating it, so those documents were drawn with the directional light alone.
 	// Idempotent, so a scene that already has it is left untouched.
 	::MOON::EnsureViewportLights(GetScene());
-	auto headLight = GetScene()->FindActorByName("HeadLight");
-	if (!headLight) {
+	// The rig is moved through the transform columns: the lights are entities of the scene,
+	// and where they stand is a row - the editor object that used to be asked for its
+	// transform is not part of moving a light.
+	::Core::SceneSystem::Scene* scene = GetScene();
+	if (scene == nullptr)
+	{
 		return;
 	}
-	headLight->transform.SetWorldPosition(m_camera.GetPosition());
-	if (IsSelectActor()) {
-		auto ac = GetSelectedActor();
-		auto name = ac->GetName();
+	::Ecs::Entity headLight = scene->FindEntityByName("HeadLight");
+	if (headLight.isNull()) {
+		return;
+	}
+	::Ecs::TransformManager& transforms = scene->GetTransformManager();
+	transforms.SetWorldPosition(transforms.GetInstance(headLight), m_camera.GetPosition());
+	if (HasSelectedEntity()) {
+		// The light rig is a set of named actors of the scene, and one of them being the
+		// selection is what keeps it where the user put it instead of on the rig.
+		const std::string& name =
+			GetScene()->GetEntityInfoManager().GetName(GetSelectedEntity());
 		if (name == "PointLight1" || name == "PointLight2" || name == "PointLight3" || name == "PointLight4") {
 			return;
 		}
@@ -171,10 +168,22 @@ void Editor::Panels::SceneView::Update(float p_deltaTime)
 	auto p2 = Maths::FMatrix4::MulPoint(mat, GetSpherePosition(-75, 10, radius));
 	auto p3 = Maths::FMatrix4::MulPoint(mat, GetSpherePosition(0, 110, radius));
 	auto p4 = Maths::FMatrix4::MulPoint(mat, GetSpherePosition(0, -110, radius));
-	GetScene()->FindActorByName("PointLight1")->transform.SetWorldPosition(p1);
-	GetScene()->FindActorByName("PointLight2")->transform.SetWorldPosition(p2);
-	GetScene()->FindActorByName("PointLight3")->transform.SetWorldPosition(p3);
-	GetScene()->FindActorByName("PointLight4")->transform.SetWorldPosition(p4);
+	const std::pair<const char*, Maths::FVector3> kRigPositions[] = {
+		{ "PointLight1", p1 },
+		{ "PointLight2", p2 },
+		{ "PointLight3", p3 },
+		{ "PointLight4", p4 },
+	};
+	for (const auto& [name, position] : kRigPositions)
+	{
+		const ::Ecs::Entity light = scene->FindEntityByName(name);
+		const ::Ecs::TransformManager::Instance instance =
+			light.isNull() ? 0 : transforms.GetInstance(light);
+		if (instance != 0)
+		{
+			transforms.SetWorldPosition(instance, position);
+		}
+	}
 }
 
 void Editor::Panels::SceneView::InitFrame()
@@ -193,16 +202,13 @@ void Editor::Panels::SceneView::InitFrame()
 			});
 	}
 
-	Tools::Utils::OptRef<::Core::ECS::Actor> selectedActor;
-
-	if (IsSelectActor()) {
-		selectedActor = GetSelectedActor();
-	}
+	// The descriptor carries entities; the passes read the rows they draw from themselves.
+	::Ecs::Entity const selectedEntity = HasSelectedEntity() ? mTargetEntity : ::Ecs::Entity{};
 
 	m_renderer->AddDescriptor<Rendering::DebugSceneRenderer::DebugSceneDescriptor>({
 		m_currentOperation,
-		m_highlightedActor,
-		selectedActor,
+		m_highlightedEntity,
+		selectedEntity,
 		m_highlightedGizmoDirection
 		});
 	// Enable picking pass only when the scene view is hered, not picking, and not operating the camera
@@ -280,49 +286,51 @@ void Editor::Panels::SceneView::FitToScene(const Maths::FVector3& dir)
 bool Editor::Panels::SceneView::GetSelectionSphere(
 	::Rendering::Geometry::BoundingSphere& p_outSphere)
 {
-	using namespace ::Core::ECS::Components;
+	if (!HasSelectedEntity())
+	{
+		return false;
+	}
+	auto* scene = GetScene();
+	if (scene == nullptr)
+	{
+		return false;
+	}
 
-	if (!IsSelectActor())
-	{
-		return false;
-	}
-	auto* actor = GetSelectedActor();
-	if (actor == nullptr)
-	{
-		return false;
-	}
 	// A picked face or edge is only a topology leaf: the mesh it belongs to lives on
 	// the actor that batches it (AllFaces / AllEdges, or the topo actor itself), and
-	// the leaf carries no model renderer of its own. Walk up until one is found, so a
-	// selected face can still be framed - otherwise anything that fits the selection
-	// (the view cube above all) silently does nothing whenever a face is selected.
-	auto* modelRenderer = actor->GetComponent<CModelRenderer>();
-	for (auto* parent = actor; modelRenderer == nullptr && parent != nullptr;
-		parent = parent->HasParent() ? parent->GetParent() : nullptr)
+	// the leaf carries no renderable row of its own. Walk the transform hierarchy up
+	// until one is found, so a selected face can still be framed - otherwise anything
+	// that fits the selection (the view cube above all) silently does nothing whenever
+	// a face is selected. The chain is the same one the actor hierarchy uses
+	// (Actor::SetParent sets the transform's parent).
+	auto const& renderables = scene->GetRenderableManager();
+	auto const& transforms = scene->GetTransformManager();
+
+	auto entity = mTargetEntity;
+	auto instance = transforms.GetInstance(entity);
+	for (; instance != 0; instance = transforms.GetParent(instance))
 	{
-		modelRenderer = parent->GetComponent<CModelRenderer>();
-		actor = parent;
+		entity = transforms.GetEntity(instance);
+		if (renderables.GetInstance(entity) != 0)
+		{
+			break;
+		}
 	}
-	if (modelRenderer == nullptr)
+	if (instance == 0)
 	{
 		return false;
 	}
-	auto model = modelRenderer->GetModel();
+	auto model = renderables.GetModel(renderables.GetInstance(entity));
 	if (model == nullptr)
-	{
-		return false;
-	}
-	auto* transform = actor->GetComponent<CTransform>();
-	if (transform == nullptr)
 	{
 		return false;
 	}
 
 	p_outSphere = model->GetBoundingSphere();
 	p_outSphere.position = Maths::FMatrix4::MulPoint(
-		transform->GetWorldMatrix(),
+		transforms.GetWorldMatrix(instance),
 		p_outSphere.position);
-	Maths::FVector3 worldScale = transform->GetWorldScale();
+	Maths::FVector3 worldScale = transforms.GetWorldScale(instance);
 	p_outSphere.radius *= worldScale.Max();
 	return IsFrameable(p_outSphere);
 }
@@ -335,27 +343,37 @@ bool Editor::Panels::SceneView::GetSceneSphere(
 	// Merge every active model's bounds, transformed to world space, so the fit
 	// covers the whole scene instead of the models' local spheres.
 	bool hasBounds = false;
-	for (auto* modelRenderer : GetScene()->GetFastAccessComponents().modelRenderers)
+	auto* scene = GetScene();
+	if (scene == nullptr)
 	{
-		if (modelRenderer == nullptr) continue;
+		return false;
+	}
 
-		auto& owner = modelRenderer->owner;
-		if (!owner.IsActive()) continue;
+	// entity-first: the models live in the scene's RenderableManager, the pose in the
+	// TransformManager's columns (the actor's transform is the same row when attached).
+	auto const& renderables = scene->GetRenderableManager();
+	auto const& transforms = scene->GetTransformManager();
+	for (::Core::ECS::Entity entity : scene->GetEntities())
+	{
+		auto const renderable = renderables.GetInstance(entity);
+		if (!renderable) continue;
 
-		auto model = modelRenderer->GetModel();
+		if (!scene->GetEntityInfoManager().IsActive(entity)) continue;
+
+		auto model = renderables.GetModel(renderable);
 		if (model == nullptr) continue;
 
 		auto modelSphere = model->GetBoundingSphere();
 		if (!IsFrameable(modelSphere)) continue;
 
-		const auto transform = owner.GetComponent<CTransform>();
-		if (transform == nullptr) continue;
+		auto const transform = transforms.GetInstance(entity);
+		if (!transform) continue;
 
 		modelSphere.position = Maths::FMatrix4::MulPoint(
-			transform->GetWorldMatrix(),
+			transforms.GetWorldMatrix(transform),
 			modelSphere.position
 		);
-		Maths::FVector3 worldScale = transform->GetWorldScale();
+		Maths::FVector3 worldScale = transforms.GetWorldScale(transform);
 		modelSphere.radius *= worldScale.Max();
 		// A scale can turn a valid sphere into an unusable one; the merge below must
 		// not see that either.
@@ -549,11 +567,14 @@ bool Editor::Panels::SceneView::HasModelToFrame()
 	{
 		return false;
 	}
-	for (auto* modelRenderer : scene->GetFastAccessComponents().modelRenderers)
+	auto const& renderables = scene->GetRenderableManager();
+	for (::Core::ECS::Entity entity : scene->GetEntities())
 	{
-		if (modelRenderer == nullptr || !modelRenderer->owner.IsActive())
+		auto const renderable = renderables.GetInstance(entity);
+		if (!renderable) continue;
+		if (!scene->GetEntityInfoManager().IsActive(entity))
 			continue;
-		auto* model = modelRenderer->GetModel();
+		auto* model = renderables.GetModel(renderable);
 		if (model != nullptr && model->GetBoundingSphere().radius > 0.0f)
 			return true;
 	}
@@ -567,11 +588,14 @@ bool Editor::Panels::SceneView::HasTrianglesToQuery()
 	{
 		return false;
 	}
-	for (auto* modelRenderer : scene->GetFastAccessComponents().modelRenderers)
+	auto const& renderables = scene->GetRenderableManager();
+	for (::Core::ECS::Entity entity : scene->GetEntities())
 	{
-		if (modelRenderer == nullptr || !modelRenderer->owner.IsActive())
+		auto const renderable = renderables.GetInstance(entity);
+		if (!renderable) continue;
+		if (!scene->GetEntityInfoManager().IsActive(entity))
 			continue;
-		auto* model = modelRenderer->GetModel();
+		auto* model = renderables.GetModel(renderable);
 		if (model == nullptr)
 			continue;
 		for (auto* mesh : model->GetMeshes())
@@ -683,24 +707,26 @@ bool Editor::Panels::SceneView::GetPickWorldPosition(Maths::FVector3& p_out) con
 	return GetCamera()->GetMouseRay(x, y);
 }
 
-::Core::ECS::Actor* Editor::Panels::SceneView::GetSelectedActor()
+void Editor::Panels::SceneView::SelectEntity(::Ecs::Entity p_entity)
 {
-	return GetScene()->FindActorByID(mTargetActorId);
+	mTargetEntity = p_entity;
 }
 
-void Editor::Panels::SceneView::SelectActor(::Core::ECS::Actor& actor)
+::Ecs::Entity Editor::Panels::SceneView::GetSelectedEntity()
 {
-	mTargetActorId = actor.GetID();
+	return mTargetEntity;
 }
 
-void Editor::Panels::SceneView::UnselectActor()
+void Editor::Panels::SceneView::UnselectEntity()
 {
-	mTargetActorId = -1;
+	mTargetEntity = Ecs::Entity{};
 }
 
-bool Editor::Panels::SceneView::IsSelectActor()
+bool Editor::Panels::SceneView::HasSelectedEntity()
 {
-	return GetScene()->FindActorByID(mTargetActorId);
+	auto* scene = GetScene();
+	return scene != nullptr && !mTargetEntity.isNull()
+		&& scene->GetActor(mTargetEntity) != nullptr;
 }
 
 
@@ -713,12 +739,11 @@ Core::Rendering::SceneRenderer::SceneDescriptor Editor::Panels::SceneView::Creat
 	{
 		auto& scene = *GetScene();
 
-		if (auto mainCameraComponent = scene.FindMainCamera())
+		if (auto* sceneCamera = scene.FindMainCamera())
 		{
-			auto& sceneCamera = mainCameraComponent->GetCamera();
-			m_camera.SetFrustumGeometryCulling(sceneCamera.HasFrustumGeometryCulling());
-			m_camera.SetFrustumLightCulling(sceneCamera.HasFrustumLightCulling());
-			descriptor.frustumOverride = sceneCamera.GetFrustum();
+			m_camera.SetFrustumGeometryCulling(sceneCamera->HasFrustumGeometryCulling());
+			m_camera.SetFrustumLightCulling(sceneCamera->HasFrustumLightCulling());
+			descriptor.frustumOverride = sceneCamera->GetFrustum();
 		}
 	}
 
@@ -774,7 +799,7 @@ void Editor::Panels::SceneView::HandleActorPicking()
 		static_cast<float>(mousePos.first),
 		static_cast<float>(mousePos.second)))
 	{
-		m_highlightedActor = {};
+		m_highlightedEntity = {};
 		m_highlightedGizmoDirection = {};
 		return;
 	}
@@ -858,7 +883,7 @@ void Editor::Panels::SceneView::HandleActorPicking()
 
 void Editor::Panels::SceneView::ClearHoverHighlight()
 {
-	m_highlightedActor = {};
+	m_highlightedEntity = {};
 	m_highlightedGizmoDirection = {};
 }
 
@@ -866,14 +891,14 @@ void Editor::Panels::SceneView::ApplyPickResult(
 	const Rendering::PickingRenderPass::PickingResult& p_result
 )
 {
-	m_highlightedActor = {};
+	m_highlightedEntity = {};
 	m_highlightedGizmoDirection = {};
 
 	if (p_result.has_value())
 	{
-		if (const auto pval = std::get_if<Tools::Utils::OptRef<::Core::ECS::Actor>>(&p_result.value()))
+		if (const auto pval = std::get_if<::Ecs::Entity>(&p_result.value()))
 		{
-			m_highlightedActor = *pval;
+			m_highlightedEntity = *pval;
 		}
 		else if (const auto pval = std::get_if<Editor::Core::GizmoBehaviour::EDirection>(&p_result.value()))
 		{
@@ -916,19 +941,22 @@ void Editor::Panels::SceneView::ResolvePendingClick()
 
 		if (m_highlightedGizmoDirection)
 		{
+			// The gizmo drags the selected entity; its pose is a row of the transform manager.
 			m_gizmoOperations.StartPicking(
-				*GetSelectedActor(),
+				scene.GetTransformManager(),
+				mTargetEntity,
 				m_camera.GetPosition(),
 				m_currentOperation,
 				m_highlightedGizmoDirection.value());
 		}
-		else if (m_highlightedActor)
+		else if (!m_highlightedEntity.isNull())
 		{
-			SelectActor(m_highlightedActor.value());
+			// The pick result *is* the selection: the view already speaks entities.
+			SelectEntity(m_highlightedEntity);
 		}
 		else if (!finishedPick.hitSomething)
 		{
-			UnselectActor();
+			UnselectEntity();
 		}
 		return;
 	}

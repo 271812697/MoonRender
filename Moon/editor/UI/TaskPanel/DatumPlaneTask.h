@@ -1,12 +1,12 @@
 #pragma once
 #include "editor/UI/TaskPanel/ParamTaskDialog.h"
 #include "editor/UI/TaskPanel/ShapeHelper.h"
+#include "feature/DatumPlaneMode.h"
 #include <vector>
 
 namespace MOON
 {
 	class Feature;
-	class DatumPlaneFeature;
 	class EnumProperty;
 
 	/** The panel a datum plane is made and edited in.

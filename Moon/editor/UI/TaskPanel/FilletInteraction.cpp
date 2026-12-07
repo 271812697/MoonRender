@@ -11,7 +11,8 @@
 #include "TopoShape.h"
 #include "core/ViewTool.h"
 #include "core/log.h"
-#include "feature/FilletFeature.h"
+#include "feature/Feature.h"
+#include "feature/FeatureOps.h"
 #include "Interactive/Interactive/ExecuteCommand.h"
 #include "Interactive/Widgets/AxisTranslationWidget.h"
 #include "base/BoundBox.h"
@@ -59,7 +60,7 @@ namespace MOON
 		mPreviewOption.useDomainColor = false;
 	}
 
-	FilletInteraction::FilletInteraction(FilletFeature* p_feature)
+	FilletInteraction::FilletInteraction(Feature* p_feature)
 		: ShapeHelper(p_feature)
 		, m_feature(p_feature)
 	{
@@ -226,24 +227,24 @@ namespace MOON
 			}
 			try
 			{
-				m_feature = new FilletFeature("Fillet");
+				m_feature = FeatureOps::Create("FilletFeature", "Fillet", "Fillet", 0);
 				m_createdFeature = true;
 				m_feature->setBaseFeature(baseFeature);
 				m_feature->setSubValues(subValues);
-				m_feature->useAllEdges = false;
+				FeatureOps::SetFilletUseAllEdges(*m_feature, false);
 				setFeature(m_feature);
 				setGenerateShapeName("FilletShape");
 
 				const Part::TopoShape baseShape = m_feature->getBaseTopoShape();
 				const std::vector<Part::TopoShape> edges = m_feature->getBaseTopoEdgeShapes();
 				const double diagonal = baseShape.getBoundBoxOptimal().CalcDiagonalLength();
-				m_feature->len = diagonal * 0.01;
-				m_minBuildRadius = m_feature->len;
+				FeatureOps::SetFilletLen(*m_feature, static_cast<float>(diagonal * 0.01));
+				m_minBuildRadius = FeatureOps::FilletLen(*m_feature);
 				// The identity value, like a pad's zero length: a fillet of no radius is the shape
 				// as it already is. Nothing is previewed yet, and the radius the first drag has
 				// reached is what it starts from - so it grows out of the original edge instead of
 				// appearing at some radius chosen for the user.
-				m_feature->radius = 0.0f;
+				FeatureOps::SetFilletRadius(*m_feature, 0.0f);
 			}
 			catch (const Standard_Failure& e)
 			{
@@ -273,9 +274,9 @@ namespace MOON
 		// The radius is what the drag has already reached (set by setRadiusFrom before this runs),
 		// so the result grows from the edge the user picked. A fillet opened from the task bar
 		// brought its own starting radius instead, from buildFeature.
-		if (m_feature->radius <= 0.0)
+		if (FeatureOps::FilletRadius(*m_feature) <= 0.0)
 		{
-			m_feature->radius = kSmallestRadius;
+			FeatureOps::SetFilletRadius(*m_feature, static_cast<float>(kSmallestRadius));
 		}
 		m_started = true;
 		roundByCurrentRadius();
@@ -335,7 +336,8 @@ namespace MOON
 		{
 			if (m_feature != nullptr)
 			{
-				m_feature->radius = static_cast<double>(p_handle->getLength()) * m_radiusPerUnit;
+				FeatureOps::SetFilletRadius(*m_feature, static_cast<float>(
+					static_cast<double>(p_handle->getLength()) * m_radiusPerUnit));
 			}
 			Begin();
 			return;
@@ -344,9 +346,10 @@ namespace MOON
 		{
 			return;
 		}
-		m_feature->radius = static_cast<double>(p_handle->getLength()) * m_radiusPerUnit;
+		FeatureOps::SetFilletRadius(*m_feature, static_cast<float>(
+			static_cast<double>(p_handle->getLength()) * m_radiusPerUnit));
 		// The other arrow is the same radius on the other side of the edge.
-		const float travel = static_cast<float>(m_feature->radius / m_radiusPerUnit);
+		const float travel = static_cast<float>(FeatureOps::FilletRadius(*m_feature) / m_radiusPerUnit);
 		if (p_handle == m_handle1 && m_handle2 != nullptr)
 		{
 			m_handle2->setLength(travel);
@@ -368,15 +371,15 @@ namespace MOON
 		{
 			return;
 		}
-		m_feature->radius = static_cast<float>(p_radius);
-		const float travel = static_cast<float>(m_feature->radius / m_radiusPerUnit);
+		FeatureOps::SetFilletRadius(*m_feature, static_cast<float>(p_radius));
+		const float travel = static_cast<float>(FeatureOps::FilletRadius(*m_feature) / m_radiusPerUnit);
 		m_handle1->setLength(travel);
 		m_handle2->setLength(travel);
 	}
 
 	double FilletInteraction::GetRadius() const
 	{
-		return m_feature != nullptr ? m_feature->radius : 0.0;
+		return m_feature != nullptr ? FeatureOps::FilletRadius(*m_feature) : 0.0;
 	}
 
 	void FilletInteraction::UpdatePreview()
@@ -393,7 +396,7 @@ namespace MOON
 		{
 			return false;
 		}
-		if (static_cast<double>(m_feature->radius) < m_minBuildRadius)
+		if (static_cast<double>(FeatureOps::FilletRadius(*m_feature)) < m_minBuildRadius)
 		{
 			// The identity state: nothing is rounded, so the shape the user already sees is the
 			// right answer. Asking the kernel for a fillet of nothing only produces errors.
@@ -403,15 +406,15 @@ namespace MOON
 		// A radius can still be too large for the edge it runs along. execute() only touches the
 		// shape when it succeeds, so trying smaller ones leaves the last valid result in place.
 		int shrinkGuards = 0;
-		while (m_feature->radius > m_minBuildRadius * 0.5f && !m_feature->execute())
+		while (FeatureOps::FilletRadius(*m_feature) > m_minBuildRadius * 0.5f && !FeatureOps::Execute(*m_feature))
 		{
-			m_feature->radius *= 0.5f;
+			FeatureOps::SetFilletRadius(*m_feature, FeatureOps::FilletRadius(*m_feature) * 0.5f);
 			if (++shrinkGuards > 6)
 			{
 				break;
 			}
 		}
-		if (shrinkGuards > 6 || m_feature->radius < m_minBuildRadius * 0.5f)
+		if (shrinkGuards > 6 || FeatureOps::FilletRadius(*m_feature) < m_minBuildRadius * 0.5f)
 		{
 			return false;
 		}
@@ -436,18 +439,25 @@ namespace MOON
 		auto [face1, face2] = getAdjacentFacesFromEdge(edge, baseShape);
 		const DraggerPlacementProps props1 = getDraggerPlacementFromEdgeAndFace(edge, face1);
 		const DraggerPlacementProps props2 = getDraggerPlacementFromEdgeAndFace(edge, face2);
-		m_feature->origin1[0] = props1.position.x;
-		m_feature->origin1[1] = props1.position.y;
-		m_feature->origin1[2] = props1.position.z;
-		m_feature->dir1[0] = props1.dir.x;
-		m_feature->dir1[1] = props1.dir.y;
-		m_feature->dir1[2] = props1.dir.z;
-		m_feature->origin2[0] = props2.position.x;
-		m_feature->origin2[1] = props2.position.y;
-		m_feature->origin2[2] = props2.position.z;
-		m_feature->dir2[0] = props2.dir.x;
-		m_feature->dir2[1] = props2.dir.y;
-		m_feature->dir2[2] = props2.dir.z;
+		// The arrows stand where the rounded surface meets each of the two faces next to
+		// the edge; the feature's row is where that is remembered, so a reopened document
+		// puts the same handles back (see FeatureOps::FilletOrigin1).
+		FeatureOps::SetFilletOrigin1(*m_feature, Maths::FVector3(
+			static_cast<float>(props1.position.x),
+			static_cast<float>(props1.position.y),
+			static_cast<float>(props1.position.z)));
+		FeatureOps::SetFilletDir1(*m_feature, Maths::FVector3(
+			static_cast<float>(props1.dir.x),
+			static_cast<float>(props1.dir.y),
+			static_cast<float>(props1.dir.z)));
+		FeatureOps::SetFilletOrigin2(*m_feature, Maths::FVector3(
+			static_cast<float>(props2.position.x),
+			static_cast<float>(props2.position.y),
+			static_cast<float>(props2.position.z)));
+		FeatureOps::SetFilletDir2(*m_feature, Maths::FVector3(
+			static_cast<float>(props2.dir.x),
+			static_cast<float>(props2.dir.y),
+			static_cast<float>(props2.dir.z)));
 
 		// No extra world scale: the arrows are sized to a fixed number of pixels by the widget
 		// itself (see AxisTranslationWidget::onUpdate), and scaling their geometry by a share of
@@ -470,12 +480,16 @@ namespace MOON
 
 		m_handle1->setUpScale(1.0f);
 		m_handle2->setUpScale(1.0f);
-		m_handle1->setUpOrigin(m_feature->origin1[0], m_feature->origin1[1], m_feature->origin1[2]);
-		m_handle1->setUpDir(m_feature->dir1[0], m_feature->dir1[1], m_feature->dir1[2]);
-		m_handle2->setUpOrigin(m_feature->origin2[0], m_feature->origin2[1], m_feature->origin2[2]);
-		m_handle2->setUpDir(m_feature->dir2[0], m_feature->dir2[1], m_feature->dir2[2]);
-		m_handle1->setLength(static_cast<float>(m_feature->radius / m_radiusPerUnit));
-		m_handle2->setLength(static_cast<float>(m_feature->radius / m_radiusPerUnit));
+		const Maths::FVector3 origin1 = FeatureOps::FilletOrigin1(*m_feature);
+		const Maths::FVector3 dir1 = FeatureOps::FilletDir1(*m_feature);
+		const Maths::FVector3 origin2 = FeatureOps::FilletOrigin2(*m_feature);
+		const Maths::FVector3 dir2 = FeatureOps::FilletDir2(*m_feature);
+		m_handle1->setUpOrigin(origin1.x, origin1.y, origin1.z);
+		m_handle1->setUpDir(dir1.x, dir1.y, dir1.z);
+		m_handle2->setUpOrigin(origin2.x, origin2.y, origin2.z);
+		m_handle2->setUpDir(dir2.x, dir2.y, dir2.z);
+		m_handle1->setLength(static_cast<float>(FeatureOps::FilletRadius(*m_feature) / m_radiusPerUnit));
+		m_handle2->setLength(static_cast<float>(FeatureOps::FilletRadius(*m_feature) / m_radiusPerUnit));
 		return true;
 	}
 
@@ -491,7 +505,7 @@ namespace MOON
 		}
 		try
 		{
-			m_feature = new FilletFeature("Fillet");
+			m_feature = FeatureOps::Create("FilletFeature", "Fillet", "Fillet", 0);
 			m_createdFeature = true;
 			m_feature->setBaseFeature(baseFeature);
 			m_feature->setSubValues(subValues);
@@ -501,9 +515,9 @@ namespace MOON
 			Part::TopoShape baseShape = m_feature->getBaseTopoShape();
 			const std::vector<Part::TopoShape> edges = m_feature->getBaseTopoEdgeShapes();
 			const double diagonal = baseShape.getBoundBoxOptimal().CalcDiagonalLength();
-			m_feature->len = diagonal * 0.01;
-			m_minBuildRadius = m_feature->len;
-			m_feature->radius = safeInitialFilletRadius(edges, diagonal);
+			FeatureOps::SetFilletLen(*m_feature, static_cast<float>(diagonal * 0.01));
+			m_minBuildRadius = FeatureOps::FilletLen(*m_feature);
+			FeatureOps::SetFilletRadius(*m_feature, safeInitialFilletRadius(edges, diagonal));
 		}
 		catch (const Standard_Failure& e)
 		{

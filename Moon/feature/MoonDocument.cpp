@@ -1,4 +1,5 @@
 #include "feature/MoonDocument.h"
+#include "feature/FeatureType.h"
 
 #include <tinyxml2.h>
 
@@ -14,22 +15,14 @@
 #include "core/component/TopoShapeActor.h"
 #include "core/component/CTopoShape.h"
 #include "core/log.h"
-#include "feature/ChamferFeature.h"
-#include "feature/DatumLineFeature.h"
-#include "feature/DatumPlaneFeature.h"
-#include "feature/PipeFeature.h"
-#include "feature/ExtrudeFeature.h"
-#include "feature/FeatureBaseProfile.h"
+#include "feature/DatumPlaneMode.h"
+#include "feature/PipeMode.h"
+#include "feature/Feature.h"
+#include "feature/FeatureData.h"
 #include "feature/FeatureBody.h"
-#include "feature/FilletFeature.h"
-#include "feature/LinearPatternFeature.h"
-#include "feature/MirrorFeature.h"
-#include "feature/HelixFeature.h"
-#include "feature/LoftFeature.h"
-#include "feature/PolarPatternFeature.h"
-#include "feature/RevolveFeature.h"
-#include "feature/SketcherFeature.h"
-#include "feature/ThicknessFeature.h"
+#include "feature/FeatureLinks.h"
+#include "feature/FeatureOps.h"
+#include "feature/HelixMode.h"
 
 namespace MOON
 {
@@ -182,23 +175,6 @@ namespace MOON
 			return { p_point.x, p_point.y, p_point.z };
 		}
 
-		/** Reads three numbers into the fixed array the features carry their picked
-		 * geometry in. A node that does not have them leaves the array alone. */
-		void readVector3(
-			const tinyxml2::XMLElement& p_node,
-			const char* p_name,
-			float p_out[3]
-		)
-		{
-			const std::vector<double> values = getValues(p_node, p_name);
-			if (values.size() < 3) {
-				return;
-			}
-			p_out[0] = static_cast<float>(values[0]);
-			p_out[1] = static_cast<float>(values[1]);
-			p_out[2] = static_cast<float>(values[2]);
-		}
-
 		int indexOf(const std::vector<Feature*>& p_features, const Feature* p_feature)
 		{
 			if (p_feature == nullptr) {
@@ -335,7 +311,10 @@ namespace MOON
 
 		void writeColor(tinyxml2::XMLElement& p_node, Feature& p_feature)
 		{
-			auto* shape = p_feature.GetComponent<Core::ECS::Components::CTopoShape>();
+			// The colour is part of the shape, and the shape's render handle belongs to the
+			// entity (feature/FeatureOps.h) - asking for it by entity is what survives the
+			// feature itself stopping being an actor (stage S4).
+			auto* shape = FeatureOps::FeatureShapeHandle(p_feature);
 			if (shape == nullptr) {
 				return;
 			}
@@ -352,7 +331,7 @@ namespace MOON
 			if (values.size() < 3) {
 				return;
 			}
-			auto* shape = p_feature.GetComponent<Core::ECS::Components::CTopoShape>();
+			auto* shape = FeatureOps::FeatureShapeHandle(p_feature);
 			if (shape == nullptr) {
 				return;
 			}
@@ -724,63 +703,10 @@ namespace MOON
 		}
 
 		// --------------------------------------------------------------- the feature
-		const char* typeNameOf(const Feature* p_feature)
-		{
-			if (dynamic_cast<const SketcherFeature*>(p_feature) != nullptr) {
-				return "SketcherFeature";
-			}
-			if (dynamic_cast<const ExtrudeFeature*>(p_feature) != nullptr) {
-				return "ExtrudeFeature";
-			}
-			if (dynamic_cast<const RevolveFeature*>(p_feature) != nullptr) {
-				return "RevolveFeature";
-			}
-			if (dynamic_cast<const FilletFeature*>(p_feature) != nullptr) {
-				return "FilletFeature";
-			}
-			if (dynamic_cast<const ChamferFeature*>(p_feature) != nullptr) {
-				return "ChamferFeature";
-			}
-			if (dynamic_cast<const ThicknessFeature*>(p_feature) != nullptr) {
-				return "ThicknessFeature";
-			}
-			if (dynamic_cast<const DatumLineFeature*>(p_feature) != nullptr) {
-				return "DatumLineFeature";
-			}
-			if (dynamic_cast<const DatumPlaneFeature*>(p_feature) != nullptr) {
-				return "DatumPlaneFeature";
-			}
-			if (dynamic_cast<const PipeFeature*>(p_feature) != nullptr) {
-				return "PipeFeature";
-			}
-			if (dynamic_cast<const PolarPatternFeature*>(p_feature) != nullptr) {
-				return "PolarPatternFeature";
-			}
-			if (dynamic_cast<const LinearPatternFeature*>(p_feature) != nullptr) {
-				return "LinearPatternFeature";
-			}
-			if (dynamic_cast<const MirrorFeature*>(p_feature) != nullptr) {
-				return "MirrorFeature";
-			}
-			if (dynamic_cast<const LoftFeature*>(p_feature) != nullptr) {
-				return "LoftFeature";
-			}
-			if (dynamic_cast<const HelixFeature*>(p_feature) != nullptr) {
-				return "HelixFeature";
-			}
-			// A shape on its own - an imported one, or a primitive - is what is left when
-			// nothing more specific matched: every feature that produces a solid derives
-			// from this, so the check has to come after all of them. What a document
-			// writes for one is where its shape came from (see writeFeature): without a
-			// type of its own an imported shape was left out of the file, and every
-			// feature built on it - a pad on one of its faces - came back pointing at the
-			// wrong place in the chain.
-			if (dynamic_cast<const Feature3D*>(p_feature) != nullptr) {
-				return "Feature3D";
-			}
-			return nullptr;
-		}
-
+		/** Builds the feature a <Feature> element names.
+		 *
+		 * The list of types lives in FeatureOps (feature/FeatureOps.h) now: a document reads
+		 * them, and that table is the only place that has to know them. */
 		Feature* createFeature(
 			const std::string& p_type,
 			const std::string& p_name,
@@ -788,52 +714,7 @@ namespace MOON
 			int p_addSubType
 		)
 		{
-			if (p_type == "SketcherFeature") {
-				return new SketcherFeature(p_name);
-			}
-			if (p_type == "ExtrudeFeature") {
-				return new ExtrudeFeature(p_name, p_addSubType);
-			}
-			if (p_type == "RevolveFeature") {
-				return new RevolveFeature(p_name, p_addSubType);
-			}
-			if (p_type == "FilletFeature") {
-				return new FilletFeature(p_name);
-			}
-			if (p_type == "ChamferFeature") {
-				return new ChamferFeature(p_name);
-			}
-			if (p_type == "ThicknessFeature") {
-				return new ThicknessFeature(p_name);
-			}
-			if (p_type == "DatumLineFeature") {
-				return new DatumLineFeature(p_name);
-			}
-			if (p_type == "DatumPlaneFeature") {
-				return new DatumPlaneFeature(p_name);
-			}
-			if (p_type == "PipeFeature") {
-				return new PipeFeature(p_name, p_addSubType);
-			}
-			if (p_type == "PolarPatternFeature") {
-				return new PolarPatternFeature(p_name);
-			}
-			if (p_type == "LinearPatternFeature") {
-				return new LinearPatternFeature(p_name);
-			}
-			if (p_type == "MirrorFeature") {
-				return new MirrorFeature(p_name);
-			}
-			if (p_type == "LoftFeature") {
-				return new LoftFeature(p_name, p_addSubType);
-			}
-			if (p_type == "HelixFeature") {
-				return new HelixFeature(p_name, p_addSubType);
-			}
-			if (p_type == "Feature3D") {
-				return new Feature3D(p_name, p_tag);
-			}
-			return nullptr;
+			return FeatureOps::Create(p_type, p_name, p_tag, p_addSubType);
 		}
 
 		/** Writes a placement - the position, rotation and scale a node carries, which
@@ -845,23 +726,39 @@ namespace MOON
 		 * everything below it along - without the node's own placement in the file. */
 		void writePose(
 			tinyxml2::XMLElement& p_parent,
-			const Core::ECS::Components::CTransform& p_transform
+			const Maths::FVector3& p_position,
+			const Maths::FQuaternion& p_rotation,
+			const Maths::FVector3& p_scale
 		)
 		{
 			tinyxml2::XMLElement* node = p_parent.GetDocument()->NewElement(kPose);
-			const Maths::FVector3& position = p_transform.GetLocalPosition();
-			const Maths::FQuaternion& rotation = p_transform.GetLocalRotation();
-			const Maths::FVector3& scale = p_transform.GetLocalScale();
-			setValues(*node, "pos", { position.x, position.y, position.z });
-			setValues(*node, "rot", { rotation.x, rotation.y, rotation.z, rotation.w });
-			setValues(*node, "scale", { scale.x, scale.y, scale.z });
+			setValues(*node, "pos", { p_position.x, p_position.y, p_position.z });
+			setValues(*node, "rot", { p_rotation.x, p_rotation.y, p_rotation.z, p_rotation.w });
+			setValues(*node, "scale", { p_scale.x, p_scale.y, p_scale.z });
 			p_parent.InsertEndChild(node);
 		}
 
-		/** The same, for a feature: it is where it was put with its own pose. */
+		void writePose(
+			tinyxml2::XMLElement& p_parent,
+			const Core::ECS::Components::CTransform& p_transform
+		)
+		{
+			writePose(
+				p_parent,
+				p_transform.GetLocalPosition(),
+				p_transform.GetLocalRotation(),
+				p_transform.GetLocalScale());
+		}
+
+		/** The same, for a feature: its pose is the transform row of its entity, which is what
+		 * a feature carries instead of an actor's transform member (stage S4). */
 		void writePose(tinyxml2::XMLElement& p_parent, const Feature& p_feature)
 		{
-			writePose(p_parent, p_feature.transform);
+			Maths::FVector3 position(0.0f, 0.0f, 0.0f);
+			Maths::FQuaternion rotation;
+			Maths::FVector3 scale(1.0f, 1.0f, 1.0f);
+			FeatureOps::FeatureLocalPose(p_feature, position, rotation, scale);
+			writePose(p_parent, position, rotation, scale);
 		}
 
 		void readPose(
@@ -890,10 +787,34 @@ namespace MOON
 			}
 		}
 
-		/** The same, for a feature. */
+		/** The same, for a feature: what the file carries is laid over the pose the entity's row
+		 * already has, so a <Pose> that only names one of the three keeps the other two (which is
+		 * what the transform overload above does one part at a time). */
 		void readPose(const tinyxml2::XMLElement& p_node, Feature& p_feature)
 		{
-			readPose(p_node, p_feature.transform);
+			const tinyxml2::XMLElement* pose = p_node.FirstChildElement(kPose);
+			if (pose == nullptr) {
+				return;
+			}
+			Maths::FVector3 position(0.0f, 0.0f, 0.0f);
+			Maths::FQuaternion rotation;
+			Maths::FVector3 scale(1.0f, 1.0f, 1.0f);
+			FeatureOps::FeatureLocalPose(p_feature, position, rotation, scale);
+
+			const std::vector<double> positionValues = getValues(*pose, "pos");
+			if (positionValues.size() >= 3) {
+				position = Maths::FVector3(positionValues[0], positionValues[1], positionValues[2]);
+			}
+			const std::vector<double> rotationValues = getValues(*pose, "rot");
+			if (rotationValues.size() >= 4) {
+				rotation = Maths::FQuaternion(
+					rotationValues[0], rotationValues[1], rotationValues[2], rotationValues[3]);
+			}
+			const std::vector<double> scaleValues = getValues(*pose, "scale");
+			if (scaleValues.size() >= 3) {
+				scale = Maths::FVector3(scaleValues[0], scaleValues[1], scaleValues[2]);
+			}
+			FeatureOps::SetFeatureLocalPose(p_feature, position, rotation, scale);
 		}
 
 		void writeReferences(tinyxml2::XMLElement& p_parent, const Feature& p_feature)
@@ -980,33 +901,47 @@ namespace MOON
 		void writeParameters(tinyxml2::XMLElement& p_parent, Feature& p_feature)
 		{
 			tinyxml2::XMLElement* node = p_parent.GetDocument()->NewElement(kParameters);
-			const std::vector<Feature*>& all = FeatureBody::Active()->getFeatures();
-			if (auto* sketch = dynamic_cast<SketcherFeature*>(&p_feature)) {
-				writeSketch(*node, sketch->getSketcherObj());
+			// The chain the indices below point into is the one of the body this feature
+			// belongs to. It used to be asked of FeatureBody::Active(), which *makes* a body
+			// when there is none - saving a document would create one as a side effect (and
+			// that body's scene node a frame later, on a scene that may be going away).
+			static const std::vector<Feature*> kNoChain;
+			FeatureBody* owningBody = p_feature.getBody();
+			const std::vector<Feature*> all = owningBody != nullptr
+				? owningBody->getFeatures()
+				: kNoChain;
+			if (FeatureOps::IsType(p_feature, "SketcherFeature")) {
+				writeSketch(*node, FeatureOps::SketcherObjectOf(p_feature));
 			}
-			else if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
-				setNumber(*node, "lengthForward", extrude->lengthForward);
-				setNumber(*node, "angleForward", extrude->angleForward);
-				setNumber(*node, "lengthRev", extrude->lengthRev);
-				setNumber(*node, "angleRev", extrude->angleRev);
-				setValues(*node, "finalDir", {
-					extrude->finalDir.X(), extrude->finalDir.Y(), extrude->finalDir.Z() });
-				node->SetAttribute("dirType", extrude->dirType);
-				node->SetAttribute("extrudeType", extrude->extrudeType);
-				node->SetAttribute("addSubType", extrude->addSubType);
-				if (extrude->extrudeType == 2) {
+			else if (FeatureOps::IsType(p_feature, "ExtrudeFeature")) {
+				// The seven values are read from the row under the same keys it keeps them in;
+				// the direction is the geometry row and the up-to-face reference is written as
+				// the reference it is, below.
+				setNumber(*node, "lengthForward", FeatureOps::ExtrudeLengthForward(p_feature));
+				setNumber(*node, "angleForward", FeatureOps::ExtrudeAngleForward(p_feature));
+				setNumber(*node, "lengthRev", FeatureOps::ExtrudeLengthRev(p_feature));
+				setNumber(*node, "angleRev", FeatureOps::ExtrudeAngleRev(p_feature));
+				const gp_Vec finalDir = FeatureOps::ExtrudeDirection(p_feature);
+				setValues(*node, "finalDir", { finalDir.X(), finalDir.Y(), finalDir.Z() });
+				node->SetAttribute("dirType", FeatureOps::ExtrudeDirType(p_feature));
+				node->SetAttribute("extrudeType", FeatureOps::ExtrudeTypeOf(p_feature));
+				node->SetAttribute("addSubType", FeatureOps::ExtrudeAddSubType(p_feature));
+				if (FeatureOps::ExtrudeTypeOf(p_feature) == 2) {
 					// The face is written as the reference it is - the feature it
 					// was picked on and the name of the element - so it lands on
 					// whatever that shape looks like when the file is read again.
 					// Writing the shape itself would freeze the geometry at the
 					// day it was picked.
-					const int owner = indexOf(all, extrude->upToFaceFeature);
-					if (owner >= 0 && !extrude->upToFaceRef.empty()) {
+					const int owner = indexOf(all, FeatureOps::ExtrudeUpToFaceFeature(p_feature));
+					const std::string upToFaceRef
+						= FeatureOps::ExtrudeUpToFaceReference(p_feature);
+					if (owner >= 0 && !upToFaceRef.empty()) {
 						tinyxml2::XMLElement* upTo
 							= node->GetDocument()->NewElement(kUpToFace);
 						upTo->SetAttribute("feature", owner);
-						setText(*upTo, "value", extrude->upToFaceRef);
-						for (const std::string& name : extrude->upToFaceNames) {
+						setText(*upTo, "value", upToFaceRef);
+						for (const std::string& name
+							: FeatureOps::ExtrudeUpToFaceNames(p_feature)) {
 							tinyxml2::XMLElement* nameNode
 								= node->GetDocument()->NewElement(kName);
 							nameNode->SetText(name.c_str());
@@ -1022,173 +957,235 @@ namespace MOON
 							"[MoonDocument] {0} is padded up to a face that was not "
 							"picked as a reference of this body; it comes back as a "
 							"plain length",
-							extrude->GetName());
+							p_feature.GetName());
 					}
 				}
 			}
-			else if (auto* revolve = dynamic_cast<RevolveFeature*>(&p_feature)) {
-				const gp_Pnt location = revolve->axis.Location();
-				const gp_Dir direction = revolve->axis.Direction();
-				setValues(*node, "origin", {
-					revolve->origin[0], revolve->origin[1], revolve->origin[2] });
-				setNumber(*node, "angle", revolve->angle);
-				node->SetAttribute("addSubType", revolve->addSubType);
-				node->SetAttribute("axisType", revolve->axisType);
-				node->SetAttribute("reverse", revolve->reverse ? 1 : 0);
+			else if (FeatureOps::IsType(p_feature, "RevolveFeature")) {
+				// The five values are read from the feature's row under the same keys it
+				// keeps them in; the axis is the geometry row (feature/FeatureGeomData.h) and
+				// is written as the point and the direction it is, in double precision.
+				const Maths::FVector3 origin = FeatureOps::RevolveOrigin(p_feature);
+				setValues(*node, "origin", { origin.x, origin.y, origin.z });
+				setNumber(*node, "angle", FeatureOps::RevolveAngle(p_feature));
+				node->SetAttribute("addSubType", FeatureOps::RevolveAddSubType(p_feature));
+				node->SetAttribute("axisType", FeatureOps::RevolveAxisType(p_feature));
+				node->SetAttribute("reverse", FeatureOps::RevolveReverse(p_feature) ? 1 : 0);
+				const gp_Ax1 axis = FeatureOps::RevolveAxis(p_feature);
+				const gp_Pnt location = axis.Location();
+				const gp_Dir direction = axis.Direction();
 				setValues(*node, "axisLocation", {
 					location.X(), location.Y(), location.Z() });
 				setValues(*node, "axisDirection", {
 					direction.X(), direction.Y(), direction.Z() });
 			}
-			else if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
-				setNumber(*node, "radius", fillet->radius);
-				setNumber(*node, "len", fillet->len);
-				node->SetAttribute("useAllEdges", fillet->useAllEdges ? 1 : 0);
-				node->SetAttribute("toolSubtractive", fillet->toolSubtractive ? 1 : 0);
-				setValues(*node, "origin1", {
-					fillet->origin1[0], fillet->origin1[1], fillet->origin1[2] });
-				setValues(*node, "origin2", {
-					fillet->origin2[0], fillet->origin2[1], fillet->origin2[2] });
-				setValues(*node, "dir1", {
-					fillet->dir1[0], fillet->dir1[1], fillet->dir1[2] });
-				setValues(*node, "dir2", {
-					fillet->dir2[0], fillet->dir2[1], fillet->dir2[2] });
+			else if (FeatureOps::IsType(p_feature, "FilletFeature")) {
+				// Everything is in the feature's row, under the keys the document writes; the
+				// accessors live with the type's operations (FeatureOpsFillet.cpp).
+				setNumber(*node, "radius", FeatureOps::FilletRadius(p_feature));
+				setNumber(*node, "len", FeatureOps::FilletLen(p_feature));
+				node->SetAttribute(
+					"useAllEdges", FeatureOps::FilletUseAllEdges(p_feature) ? 1 : 0);
+				node->SetAttribute(
+					"toolSubtractive", FeatureOps::FilletToolSubtractive(p_feature) ? 1 : 0);
+				const Maths::FVector3 origin1 = FeatureOps::FilletOrigin1(p_feature);
+				const Maths::FVector3 origin2 = FeatureOps::FilletOrigin2(p_feature);
+				const Maths::FVector3 dir1 = FeatureOps::FilletDir1(p_feature);
+				const Maths::FVector3 dir2 = FeatureOps::FilletDir2(p_feature);
+				setValues(*node, "origin1", { origin1.x, origin1.y, origin1.z });
+				setValues(*node, "origin2", { origin2.x, origin2.y, origin2.z });
+				setValues(*node, "dir1", { dir1.x, dir1.y, dir1.z });
+				setValues(*node, "dir2", { dir2.x, dir2.y, dir2.z });
 			}
-			else if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
-				setNumber(*node, "size", chamfer->size);
-				setNumber(*node, "size2", chamfer->size2);
-				setNumber(*node, "angle", chamfer->angle);
-				setNumber(*node, "len", chamfer->len);
-				node->SetAttribute("chamferType", chamfer->chamferType);
-				node->SetAttribute("flipDirection", chamfer->flipDirection ? 1 : 0);
-				node->SetAttribute("useAllEdges", chamfer->useAllEdges ? 1 : 0);
-				node->SetAttribute("toolSubtractive", chamfer->toolSubtractive ? 1 : 0);
-				setValues(*node, "origin1", {
-					chamfer->origin1[0], chamfer->origin1[1], chamfer->origin1[2] });
-				setValues(*node, "origin2", {
-					chamfer->origin2[0], chamfer->origin2[1], chamfer->origin2[2] });
-				setValues(*node, "dir1", {
-					chamfer->dir1[0], chamfer->dir1[1], chamfer->dir1[2] });
-				setValues(*node, "dir2", {
-					chamfer->dir2[0], chamfer->dir2[1], chamfer->dir2[2] });
+			else if (FeatureOps::IsType(p_feature, "ChamferFeature")) {
+				// Everything is in the feature's row, under the keys the document writes; the
+				// accessors live with the type's operations (FeatureOpsChamfer.cpp).
+				setNumber(*node, "size", FeatureOps::ChamferSize(p_feature));
+				setNumber(*node, "size2", FeatureOps::ChamferSize2(p_feature));
+				setNumber(*node, "angle", FeatureOps::ChamferAngle(p_feature));
+				setNumber(*node, "len", FeatureOps::ChamferLen(p_feature));
+				node->SetAttribute("chamferType", FeatureOps::ChamferType(p_feature));
+				node->SetAttribute(
+					"flipDirection", FeatureOps::ChamferFlipDirection(p_feature) ? 1 : 0);
+				node->SetAttribute(
+					"useAllEdges", FeatureOps::ChamferUseAllEdges(p_feature) ? 1 : 0);
+				node->SetAttribute(
+					"toolSubtractive",
+					FeatureOps::ChamferToolSubtractive(p_feature) ? 1 : 0);
+				const Maths::FVector3 origin1 = FeatureOps::ChamferOrigin1(p_feature);
+				const Maths::FVector3 origin2 = FeatureOps::ChamferOrigin2(p_feature);
+				const Maths::FVector3 dir1 = FeatureOps::ChamferDir1(p_feature);
+				const Maths::FVector3 dir2 = FeatureOps::ChamferDir2(p_feature);
+				setValues(*node, "origin1", { origin1.x, origin1.y, origin1.z });
+				setValues(*node, "origin2", { origin2.x, origin2.y, origin2.z });
+				setValues(*node, "dir1", { dir1.x, dir1.y, dir1.z });
+				setValues(*node, "dir2", { dir2.x, dir2.y, dir2.z });
 			}
-			else if (auto* thickness = dynamic_cast<ThicknessFeature*>(&p_feature)) {
-				setNumber(*node, "thickNessValue", thickness->thickNessValue);
-				setNumber(*node, "scale", thickness->scale);
-				node->SetAttribute("mode", thickness->mode);
-				node->SetAttribute("joinType", thickness->joinType);
-				node->SetAttribute("reverse", thickness->reverse ? 1 : 0);
-				node->SetAttribute("intersection", thickness->intersection ? 1 : 0);
-				setValues(*node, "dir", {
-					thickness->dir[0], thickness->dir[1], thickness->dir[2] });
-				setValues(*node, "midPoint", {
-					thickness->midPoint[0], thickness->midPoint[1], thickness->midPoint[2] });
+			else if (FeatureOps::IsType(p_feature, "ThicknessFeature")) {
+				// The keys are the ones the feature's row keeps its parameters under
+				// (FeatureOpsThickness.cpp), so "what was built" and "what is written"
+				// are one set of names, not two (stage S5). The type has no class of its
+				// own any more, so it is told apart by the type in its row.
+				const FeatureData& data = *p_feature.Data();
+				setNumber(*node, "thickNessValue", data.Number("thickNessValue", 0.5));
+				setNumber(*node, "scale", data.Number("scale", 1.0));
+				node->SetAttribute("mode", data.Integer("mode", 0));
+				node->SetAttribute("joinType", data.Integer("joinType", 0));
+				node->SetAttribute("reverse", data.Flag("reverse", false) ? 1 : 0);
+				node->SetAttribute("intersection", data.Flag("intersection", false) ? 1 : 0);
+				const Maths::FVector3 dir
+					= data.Vector("dir", Maths::FVector3(0.0f, 0.0f, 1.0f));
+				const Maths::FVector3 midPoint
+					= data.Vector("midPoint", Maths::FVector3(0.0f, 0.0f, 0.0f));
+				setValues(*node, "dir", { dir.x, dir.y, dir.z });
+				setValues(*node, "midPoint", { midPoint.x, midPoint.y, midPoint.z });
 			}
-			else if (auto* datum = dynamic_cast<DatumLineFeature*>(&p_feature)) {
-				setValues(*node, "origin", {
-					datum->origin.x, datum->origin.y, datum->origin.z });
-				setValues(*node, "direction", {
-					datum->direction.x, datum->direction.y, datum->direction.z });
-				setNumber(*node, "length", datum->length);
+			else if (FeatureOps::IsType(p_feature, "DatumLineFeature")) {
+				// The type has no class of its own any more: the parameters are read off its
+				// row (FeatureOpsDatumLine.cpp), under the keys the document writes.
+				const FeatureData& data = *p_feature.Data();
+				const Maths::FVector3 origin
+					= data.Vector("origin", Maths::FVector3(0.0f, 0.0f, 0.0f));
+				const Maths::FVector3 direction
+					= data.Vector("direction", Maths::FVector3(0.0f, 0.0f, 1.0f));
+				setValues(*node, "origin", { origin.x, origin.y, origin.z });
+				setValues(*node, "direction", { direction.x, direction.y, direction.z });
+				setNumber(*node, "length", data.Number("length", 10.0));
 			}
-			else if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
-				setText(*node, "mapMode", DatumPlaneFeature::mapModeName(plane->mapMode));
-				node->SetAttribute("automaticSize", plane->automaticSize ? 1 : 0);
-				setValues(*node, "offset", {
-					plane->offset.x, plane->offset.y, plane->offset.z });
-				setNumber(*node, "rotation", plane->rotation);
-				setNumber(*node, "length", plane->length);
-				setNumber(*node, "width", plane->width);
+			else if (FeatureOps::IsType(p_feature, "DatumPlaneFeature")) {
+				// Everything but the sub-shape references (which travel in the feature's
+				// own reference block) is in the feature's row, under the keys the
+				// document writes.
+				setText(
+					*node,
+					"mapMode",
+					DatumPlaneMapModeName(FeatureOps::DatumPlaneMapModeOf(p_feature)));
+				node->SetAttribute(
+					"automaticSize",
+					FeatureOps::DatumPlaneAutomaticSize(p_feature) ? 1 : 0);
+				const Maths::FVector3 offset = FeatureOps::DatumPlaneOffset(p_feature);
+				setValues(*node, "offset", { offset.x, offset.y, offset.z });
+				setNumber(*node, "rotation", FeatureOps::DatumPlaneRotation(p_feature));
+				setNumber(*node, "length", FeatureOps::DatumPlaneLength(p_feature));
+				setNumber(*node, "width", FeatureOps::DatumPlaneWidth(p_feature));
 				// The placement the attachment last produced: it is what the plane
 				// falls back to when a reference cannot be resolved any more.
-				setValues(*node, "origin", {
-					plane->origin.x, plane->origin.y, plane->origin.z });
-				setValues(*node, "normal", {
-					plane->normal.x, plane->normal.y, plane->normal.z });
-				setValues(*node, "xAxis", {
-					plane->xAxis.x, plane->xAxis.y, plane->xAxis.z });
+				const Maths::FVector3 origin = FeatureOps::DatumPlaneOrigin(p_feature);
+				const Maths::FVector3 normal = FeatureOps::DatumPlaneNormal(p_feature);
+				const Maths::FVector3 xAxis = FeatureOps::DatumPlaneXAxis(p_feature);
+				setValues(*node, "origin", { origin.x, origin.y, origin.z });
+				setValues(*node, "normal", { normal.x, normal.y, normal.z });
+				setValues(*node, "xAxis", { xAxis.x, xAxis.y, xAxis.z });
 			}
-			else if (auto* pipe = dynamic_cast<PipeFeature*>(&p_feature)) {
-				node->SetAttribute("addSubType", pipe->addSubType);
-				setText(*node, "mode", PipeFeature::modeName(pipe->mode));
-				setText(*node, "transition", PipeFeature::transitionName(pipe->transition));
-				setValues(*node, "binormal", {
-					pipe->binormal.x, pipe->binormal.y, pipe->binormal.z });
+			else if (FeatureOps::IsType(p_feature, "PipeFeature")) {
+				// The four values come from the row; the path is the link row (see
+				// FeatureOpsPipe.cpp).
+				node->SetAttribute("addSubType", FeatureOps::PipeAddSubType(p_feature));
+				setText(*node, "mode", PipeModeName(FeatureOps::PipeModeOf(p_feature)));
+				setText(
+					*node,
+					"transition",
+					PipeTransitionName(FeatureOps::PipeTransitionOf(p_feature)));
+				const Maths::FVector3 binormal = FeatureOps::PipeBinormal(p_feature);
+				setValues(*node, "binormal", { binormal.x, binormal.y, binormal.z });
 			}
-			else if (auto* pattern = dynamic_cast<PolarPatternFeature*>(&p_feature)) {
-				const gp_Pnt location = pattern->axis.Location();
-				const gp_Dir direction = pattern->axis.Direction();
-				node->SetAttribute("mode", pattern->mode);
-				node->SetAttribute("axisType", pattern->axisType);
-				node->SetAttribute("occurrences", pattern->occurrences);
-				node->SetAttribute("reverse", pattern->reverse ? 1 : 0);
-				setNumber(*node, "angle", pattern->angle);
+			else if (FeatureOps::IsType(p_feature, "PolarPatternFeature")) {
+				// The five values come from the row, the axis from the geometry row (double
+				// precision) and the originals from the link row - see FeatureOpsPolar.cpp.
+				const gp_Ax1 axis = FeatureOps::PolarAxis(p_feature);
+				const gp_Pnt location = axis.Location();
+				const gp_Dir direction = axis.Direction();
+				node->SetAttribute("mode", FeatureOps::PolarMode(p_feature));
+				node->SetAttribute("axisType", FeatureOps::PolarAxisType(p_feature));
+				node->SetAttribute("occurrences", FeatureOps::PolarOccurrences(p_feature));
+				node->SetAttribute("reverse", FeatureOps::PolarReverse(p_feature) ? 1 : 0);
+				setNumber(*node, "angle", FeatureOps::PolarAngle(p_feature));
 				setValues(*node, "axisLocation", {
 					location.X(), location.Y(), location.Z() });
 				setValues(*node, "axisDirection", {
 					direction.X(), direction.Y(), direction.Z() });
-				setIndices(*node, "originals", indicesOf(all, pattern->originals));
+				setIndices(*node, "originals", indicesOf(all, GetOriginals(p_feature)));
 			}
-			else if (auto* pattern = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
-				node->SetAttribute("mode", pattern->mode);
-				node->SetAttribute("directionType", pattern->directionType);
-				node->SetAttribute("dimensionMode", pattern->dimensionMode);
-				node->SetAttribute("occurrences", pattern->occurrences);
-				node->SetAttribute("reverse", pattern->reverse ? 1 : 0);
-				setNumber(*node, "length", pattern->length);
+			else if (FeatureOps::IsType(p_feature, "LinearPatternFeature")) {
+				// The eleven values come from the row, the two directions from the geometry
+				// row (double precision) and the originals from the link row.
+				const gp_Vec direction1 = FeatureOps::LinearDirection(p_feature, 1);
+				const gp_Vec direction2 = FeatureOps::LinearDirection(p_feature, 2);
+				node->SetAttribute("mode", FeatureOps::LinearMode(p_feature));
+				node->SetAttribute("directionType", FeatureOps::LinearDirectionType(p_feature));
+				node->SetAttribute("dimensionMode", FeatureOps::LinearDimensionMode(p_feature));
+				node->SetAttribute("occurrences", FeatureOps::LinearOccurrences(p_feature));
+				node->SetAttribute("reverse", FeatureOps::LinearReverse(p_feature) ? 1 : 0);
+				setNumber(*node, "length", FeatureOps::LinearLength(p_feature));
 				setValues(*node, "direction", {
-					pattern->direction.X(), pattern->direction.Y(), pattern->direction.Z() });
-				node->SetAttribute("directionType2", pattern->directionType2);
-				node->SetAttribute("dimensionMode2", pattern->dimensionMode2);
-				node->SetAttribute("occurrences2", pattern->occurrences2);
-				node->SetAttribute("reverse2", pattern->reverse2 ? 1 : 0);
-				setNumber(*node, "length2", pattern->length2);
+					direction1.X(), direction1.Y(), direction1.Z() });
+				node->SetAttribute(
+					"directionType2", FeatureOps::LinearDirectionType2(p_feature));
+				node->SetAttribute(
+					"dimensionMode2", FeatureOps::LinearDimensionMode2(p_feature));
+				node->SetAttribute("occurrences2", FeatureOps::LinearOccurrences2(p_feature));
+				node->SetAttribute("reverse2", FeatureOps::LinearReverse2(p_feature) ? 1 : 0);
+				setNumber(*node, "length2", FeatureOps::LinearLength2(p_feature));
 				setValues(*node, "direction2", {
-					pattern->direction2.X(), pattern->direction2.Y(), pattern->direction2.Z() });
-				setIndices(*node, "originals", indicesOf(all, pattern->originals));
+					direction2.X(), direction2.Y(), direction2.Z() });
+				setIndices(*node, "originals", indicesOf(all, GetOriginals(p_feature)));
 			}
-			else if (auto* mirror = dynamic_cast<MirrorFeature*>(&p_feature)) {
-				const gp_Pnt location = mirror->plane.Location();
-				const gp_Dir direction = mirror->plane.Direction();
-				node->SetAttribute("mode", mirror->mode);
-				node->SetAttribute("planeType", mirror->planeType);
+			else if (FeatureOps::IsType(p_feature, "MirrorFeature")) {
+				// The two modes are read from the row, the plane from the geometry row
+				// (double precision) and the originals are a link - see FeatureOpsMirror.cpp.
+				const gp_Ax2 plane = FeatureOps::MirrorPlane(p_feature);
+				const gp_Pnt location = plane.Location();
+				const gp_Dir direction = plane.Direction();
+				node->SetAttribute("mode", FeatureOps::MirrorMode(p_feature));
+				node->SetAttribute("planeType", FeatureOps::MirrorPlaneType(p_feature));
 				setValues(*node, "planeLocation", {
 					location.X(), location.Y(), location.Z() });
 				setValues(*node, "planeDirection", {
 					direction.X(), direction.Y(), direction.Z() });
-				setIndices(*node, "originals", indicesOf(all, mirror->originals));
+				setIndices(*node, "originals", indicesOf(all, GetOriginals(p_feature)));
 			}
-			else if (auto* loft = dynamic_cast<LoftFeature*>(&p_feature)) {
-				node->SetAttribute("addSubType", loft->addSubType);
-				node->SetAttribute("ruled", loft->ruled ? 1 : 0);
-				node->SetAttribute("closed", loft->closed ? 1 : 0);
+			else if (FeatureOps::IsType(p_feature, "LoftFeature")) {
+				// Everything is in the feature's row: the three values below, and the
+				// sections, which are written as the links they are (see FeatureLinks).
+				const FeatureData& data = *p_feature.Data();
+				node->SetAttribute("addSubType", data.Integer("addSubType", 0));
+				node->SetAttribute("ruled", data.Flag("ruled", false) ? 1 : 0);
+				node->SetAttribute("closed", data.Flag("closed", false) ? 1 : 0);
 				// The sections are links like a pattern's instances: the indices they
 				// have in the chain of this body. Their references - a section picked as
 				// a face or an edge of its shape - travel in the feature's own reference
 				// block, the way a pipe's path does.
-				setIndices(*node, "sections", indicesOf(all, loft->sections));
+				setIndices(*node, "sections", indicesOf(all, GetSections(p_feature)));
 			}
-			else if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
-				node->SetAttribute("addSubType", helix->addSubType);
-				setText(*node, "axisMode", HelixFeature::axisModeName(helix->axisMode));
-				setText(*node, "mode", HelixFeature::modeName(helix->mode));
-				setNumber(*node, "pitch", helix->pitch);
-				setNumber(*node, "height", helix->height);
-				setNumber(*node, "turns", helix->turns);
-				setNumber(*node, "angle", helix->angle);
-				setNumber(*node, "growth", helix->growth);
-				node->SetAttribute("leftHanded", helix->leftHanded ? 1 : 0);
-				node->SetAttribute("reversed", helix->reversed ? 1 : 0);
+			else if (FeatureOps::IsType(p_feature, "HelixFeature")) {
+				// Everything but the datum line the axis may come from (a link, written as
+				// an index below) is in the feature's row, under the keys the document
+				// writes.
+				node->SetAttribute("addSubType", FeatureOps::HelixAddSubType(p_feature));
+				setText(*node, "axisMode",
+					HelixAxisModeName(FeatureOps::HelixAxisModeOf(p_feature)));
+				setText(*node, "mode", HelixModeName(FeatureOps::HelixModeOf(p_feature)));
+				setNumber(*node, "pitch", FeatureOps::HelixPitch(p_feature));
+				setNumber(*node, "height", FeatureOps::HelixHeight(p_feature));
+				setNumber(*node, "turns", FeatureOps::HelixTurns(p_feature));
+				setNumber(*node, "angle", FeatureOps::HelixAngle(p_feature));
+				setNumber(*node, "growth", FeatureOps::HelixGrowth(p_feature));
+				node->SetAttribute(
+					"leftHanded", FeatureOps::HelixLeftHanded(p_feature) ? 1 : 0);
+				node->SetAttribute(
+					"reversed", FeatureOps::HelixReversed(p_feature) ? 1 : 0);
 				// The axis is a link while a datum line was given for it - and the place
 				// it ended up on is written either way, so a helix whose axis was taken
 				// from its own profile comes back on the same one.
-				node->SetAttribute("axis", indexOf(all, helix->axisFeature));
+				node->SetAttribute(
+					"axis", indexOf(all, FeatureOps::HelixAxisFeature(p_feature)));
+				const Maths::FVector3 axisBase = FeatureOps::HelixAxisBase(p_feature);
+				const Maths::FVector3 axisDirection
+					= FeatureOps::HelixAxisDirection(p_feature);
 				setValues(*node, "axisBase", {
-					helix->axisBase.x, helix->axisBase.y, helix->axisBase.z });
+					axisBase.x, axisBase.y, axisBase.z });
 				setValues(*node, "axisDir", {
-					helix->axisDirection.x,
-					helix->axisDirection.y,
-					helix->axisDirection.z });
+					axisDirection.x, axisDirection.y, axisDirection.z });
 			}
 			p_parent.InsertEndChild(node);
 		}
@@ -1199,231 +1196,398 @@ namespace MOON
 			if (node == nullptr) {
 				return true;  // nothing stored: the feature keeps its defaults
 			}
-			if (auto* loft = dynamic_cast<LoftFeature*>(&p_feature)) {
-				loft->addSubType = getInt(*node, "addSubType", loft->addSubType);
-				loft->ruled = getFlag(*node, "ruled", loft->ruled);
-				loft->closed = getFlag(*node, "closed", loft->closed);
+			if (FeatureOps::IsType(p_feature, "LoftFeature")) {
+				// A node of an older document that does not carry one of these keeps the
+				// default the constructor put in the row.
+				FeatureData& data = *p_feature.Data();
+				data.SetInteger(
+					"addSubType", getInt(*node, "addSubType", data.Integer("addSubType", 0)));
+				data.SetFlag("ruled", getFlag(*node, "ruled", data.Flag("ruled", false)));
+				data.SetFlag("closed", getFlag(*node, "closed", data.Flag("closed", false)));
 				// The sections themselves are links: they are put in place by the second
 				// pass of the body, where the base, the profile and a pipe's path are
 				// linked up as well.
 				return true;
 			}
-			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
-				helix->addSubType = getInt(*node, "addSubType", helix->addSubType);
-				helix->axisMode = HelixFeature::axisModeFromName(
-					getText(*node, "axisMode", HelixFeature::axisModeName(helix->axisMode)),
-					helix->axisMode);
-				helix->mode = HelixFeature::modeFromName(
-					getText(*node, "mode", HelixFeature::modeName(helix->mode)),
-					helix->mode);
-				helix->pitch = getNumber(*node, "pitch", helix->pitch);
-				helix->height = getNumber(*node, "height", helix->height);
-				helix->turns = getNumber(*node, "turns", helix->turns);
-				helix->angle = getNumber(*node, "angle", helix->angle);
-				helix->growth = getNumber(*node, "growth", helix->growth);
-				helix->leftHanded = getFlag(*node, "leftHanded", helix->leftHanded);
-				helix->reversed = getFlag(*node, "reversed", helix->reversed);
+			if (FeatureOps::IsType(p_feature, "HelixFeature")) {
+				// A node of an older document that does not carry one of these keeps the
+				// default the constructor put in the row.
+				FeatureOps::SetHelixAddSubType(p_feature,
+					getInt(*node, "addSubType", FeatureOps::HelixAddSubType(p_feature)));
+				const HelixAxisMode axisMode = FeatureOps::HelixAxisModeOf(p_feature);
+				FeatureOps::SetHelixAxisMode(p_feature, HelixAxisModeFromName(
+					getText(*node, "axisMode", HelixAxisModeName(axisMode)), axisMode));
+				const HelixMode mode = FeatureOps::HelixModeOf(p_feature);
+				FeatureOps::SetHelixMode(p_feature, HelixModeFromName(
+					getText(*node, "mode", HelixModeName(mode)), mode));
+				FeatureOps::SetHelixPitch(p_feature,
+					getNumber(*node, "pitch", FeatureOps::HelixPitch(p_feature)));
+				FeatureOps::SetHelixHeight(p_feature,
+					getNumber(*node, "height", FeatureOps::HelixHeight(p_feature)));
+				FeatureOps::SetHelixTurns(p_feature,
+					getNumber(*node, "turns", FeatureOps::HelixTurns(p_feature)));
+				FeatureOps::SetHelixAngle(p_feature,
+					getNumber(*node, "angle", FeatureOps::HelixAngle(p_feature)));
+				FeatureOps::SetHelixGrowth(p_feature,
+					getNumber(*node, "growth", FeatureOps::HelixGrowth(p_feature)));
+				FeatureOps::SetHelixLeftHanded(p_feature,
+					getFlag(*node, "leftHanded", FeatureOps::HelixLeftHanded(p_feature)));
+				FeatureOps::SetHelixReversed(p_feature,
+					getFlag(*node, "reversed", FeatureOps::HelixReversed(p_feature)));
 				const std::vector<double> base = getValues(*node, "axisBase");
 				if (base.size() >= 3) {
-					helix->axisBase = Maths::FVector3(
+					FeatureOps::SetHelixAxisBase(p_feature, Maths::FVector3(
 						static_cast<float>(base[0]),
 						static_cast<float>(base[1]),
-						static_cast<float>(base[2]));
+						static_cast<float>(base[2])));
 				}
 				const std::vector<double> direction = getValues(*node, "axisDir");
 				if (direction.size() >= 3) {
-					helix->axisDirection = Maths::FVector3(
+					FeatureOps::SetHelixAxisDirection(p_feature, Maths::FVector3(
 						static_cast<float>(direction[0]),
 						static_cast<float>(direction[1]),
-						static_cast<float>(direction[2]));
+						static_cast<float>(direction[2])));
 				}
 				return true;
 			}
-			if (auto* sketch = dynamic_cast<SketcherFeature*>(&p_feature)) {
+			if (FeatureOps::IsType(p_feature, "SketcherFeature")) {
 				// The curves and constraints live inside the <Sketch> node, one level
 				// below <Parameters>: reading them off the parameters node itself finds
 				// nothing at all, which is how a sketch comes back empty.
 				const tinyxml2::XMLElement* sketchNode = node->FirstChildElement(kSketch);
 				return sketchNode != nullptr
-					? readSketch(*sketchNode, sketch->getSketcherObj())
+					? readSketch(*sketchNode, FeatureOps::SketcherObjectOf(p_feature))
 					: true;
 			}
-			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
-				extrude->lengthForward = static_cast<float>(
-					getNumber(*node, "lengthForward", extrude->lengthForward));
-				extrude->angleForward = getNumber(*node, "angleForward", extrude->angleForward);
-				extrude->lengthRev = getNumber(*node, "lengthRev", extrude->lengthRev);
-				extrude->angleRev = getNumber(*node, "angleRev", extrude->angleRev);
+			if (FeatureOps::IsType(p_feature, "ExtrudeFeature")) {
+				// A node of an older document that does not carry one of these keeps the
+				// default the constructor put in the row.
+				FeatureOps::SetExtrudeLengthForward(p_feature, static_cast<float>(
+					getNumber(*node, "lengthForward",
+						FeatureOps::ExtrudeLengthForward(p_feature))));
+				FeatureOps::SetExtrudeAngleForward(p_feature,
+					getNumber(*node, "angleForward",
+						FeatureOps::ExtrudeAngleForward(p_feature)));
+				FeatureOps::SetExtrudeLengthRev(p_feature,
+					getNumber(*node, "lengthRev", FeatureOps::ExtrudeLengthRev(p_feature)));
+				FeatureOps::SetExtrudeAngleRev(p_feature,
+					getNumber(*node, "angleRev", FeatureOps::ExtrudeAngleRev(p_feature)));
 				const std::vector<double> direction = getValues(*node, "finalDir");
 				if (direction.size() >= 3) {
-					extrude->finalDir = gp_Vec(direction[0], direction[1], direction[2]);
+					FeatureOps::SetExtrudeDirection(p_feature,
+						gp_Vec(direction[0], direction[1], direction[2]));
 				}
-				extrude->dirType = getInt(*node, "dirType", extrude->dirType);
-				extrude->extrudeType = getInt(*node, "extrudeType", extrude->extrudeType);
-				extrude->addSubType = getInt(*node, "addSubType", extrude->addSubType);
+				FeatureOps::SetExtrudeDirType(p_feature,
+					getInt(*node, "dirType", FeatureOps::ExtrudeDirType(p_feature)));
+				FeatureOps::SetExtrudeTypeOf(p_feature,
+					getInt(*node, "extrudeType", FeatureOps::ExtrudeTypeOf(p_feature)));
+				FeatureOps::SetExtrudeAddSubType(p_feature,
+					getInt(*node, "addSubType", FeatureOps::ExtrudeAddSubType(p_feature)));
 				return true;
 			}
-			if (auto* revolve = dynamic_cast<RevolveFeature*>(&p_feature)) {
+			if (FeatureOps::IsType(p_feature, "RevolveFeature")) {
+				// A node of an older document that does not carry one of these keeps the
+				// default the constructor put in the row.
 				const std::vector<double> origin = getValues(*node, "origin");
 				if (origin.size() >= 3) {
-					revolve->origin[0] = static_cast<float>(origin[0]);
-					revolve->origin[1] = static_cast<float>(origin[1]);
-					revolve->origin[2] = static_cast<float>(origin[2]);
+					FeatureOps::SetRevolveOrigin(p_feature, Maths::FVector3(
+						static_cast<float>(origin[0]),
+						static_cast<float>(origin[1]),
+						static_cast<float>(origin[2])));
 				}
-				revolve->angle = static_cast<float>(getNumber(*node, "angle", revolve->angle));
-				revolve->addSubType = getInt(*node, "addSubType", revolve->addSubType);
-				revolve->axisType = getInt(*node, "axisType", revolve->axisType);
-				revolve->reverse = getFlag(*node, "reverse", revolve->reverse);
+				FeatureOps::SetRevolveAngle(p_feature, static_cast<float>(
+					getNumber(*node, "angle", FeatureOps::RevolveAngle(p_feature))));
+				FeatureOps::SetRevolveAddSubType(p_feature,
+					getInt(*node, "addSubType", FeatureOps::RevolveAddSubType(p_feature)));
+				FeatureOps::SetRevolveAxisType(p_feature,
+					getInt(*node, "axisType", FeatureOps::RevolveAxisType(p_feature)));
+				FeatureOps::SetRevolveReverse(p_feature,
+					getFlag(*node, "reverse", FeatureOps::RevolveReverse(p_feature)));
 				const std::vector<double> location = getValues(*node, "axisLocation");
 				const std::vector<double> direction = getValues(*node, "axisDirection");
 				if (location.size() >= 3 && direction.size() >= 3) {
-					revolve->axis = gp_Ax1(
+					FeatureOps::SetRevolveAxis(p_feature, gp_Ax1(
 						gp_Pnt(location[0], location[1], location[2]),
-						gp_Dir(direction[0], direction[1], direction[2]));
+						gp_Dir(direction[0], direction[1], direction[2])));
 				}
 				return true;
 			}
-			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
-				fillet->radius = static_cast<float>(getNumber(*node, "radius", fillet->radius));
-				fillet->len = static_cast<float>(getNumber(*node, "len", fillet->len));
-				fillet->useAllEdges = getFlag(*node, "useAllEdges", fillet->useAllEdges);
-				fillet->toolSubtractive = getFlag(
-					*node, "toolSubtractive", fillet->toolSubtractive);
-				readVector3(*node, "origin1", fillet->origin1);
-				readVector3(*node, "origin2", fillet->origin2);
-				readVector3(*node, "dir1", fillet->dir1);
-				readVector3(*node, "dir2", fillet->dir2);
+			if (FeatureOps::IsType(p_feature, "FilletFeature")) {
+				// A node of an older document that does not carry one of these keeps the
+				// default the constructor put in the row.
+				FeatureOps::SetFilletRadius(p_feature, static_cast<float>(
+					getNumber(*node, "radius", FeatureOps::FilletRadius(p_feature))));
+				FeatureOps::SetFilletLen(p_feature, static_cast<float>(
+					getNumber(*node, "len", FeatureOps::FilletLen(p_feature))));
+				FeatureOps::SetFilletUseAllEdges(p_feature,
+					getFlag(*node, "useAllEdges", FeatureOps::FilletUseAllEdges(p_feature)));
+				FeatureOps::SetFilletToolSubtractive(p_feature,
+					getFlag(*node, "toolSubtractive",
+						FeatureOps::FilletToolSubtractive(p_feature)));
+				const std::vector<double> origin1 = getValues(*node, "origin1");
+				if (origin1.size() >= 3) {
+					FeatureOps::SetFilletOrigin1(p_feature, Maths::FVector3(
+						static_cast<float>(origin1[0]),
+						static_cast<float>(origin1[1]),
+						static_cast<float>(origin1[2])));
+				}
+				const std::vector<double> origin2 = getValues(*node, "origin2");
+				if (origin2.size() >= 3) {
+					FeatureOps::SetFilletOrigin2(p_feature, Maths::FVector3(
+						static_cast<float>(origin2[0]),
+						static_cast<float>(origin2[1]),
+						static_cast<float>(origin2[2])));
+				}
+				const std::vector<double> dir1 = getValues(*node, "dir1");
+				if (dir1.size() >= 3) {
+					FeatureOps::SetFilletDir1(p_feature, Maths::FVector3(
+						static_cast<float>(dir1[0]),
+						static_cast<float>(dir1[1]),
+						static_cast<float>(dir1[2])));
+				}
+				const std::vector<double> dir2 = getValues(*node, "dir2");
+				if (dir2.size() >= 3) {
+					FeatureOps::SetFilletDir2(p_feature, Maths::FVector3(
+						static_cast<float>(dir2[0]),
+						static_cast<float>(dir2[1]),
+						static_cast<float>(dir2[2])));
+				}
 				return true;
 			}
-			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
-				chamfer->size = static_cast<float>(getNumber(*node, "size", chamfer->size));
-				chamfer->size2 = static_cast<float>(getNumber(*node, "size2", chamfer->size2));
-				chamfer->angle = static_cast<float>(getNumber(*node, "angle", chamfer->angle));
-				chamfer->len = static_cast<float>(getNumber(*node, "len", chamfer->len));
-				chamfer->chamferType = getInt(*node, "chamferType", chamfer->chamferType);
-				chamfer->flipDirection = getFlag(
-					*node, "flipDirection", chamfer->flipDirection);
-				chamfer->useAllEdges = getFlag(*node, "useAllEdges", chamfer->useAllEdges);
-				chamfer->toolSubtractive = getFlag(
-					*node, "toolSubtractive", chamfer->toolSubtractive);
-				readVector3(*node, "origin1", chamfer->origin1);
-				readVector3(*node, "origin2", chamfer->origin2);
-				readVector3(*node, "dir1", chamfer->dir1);
-				readVector3(*node, "dir2", chamfer->dir2);
+			if (FeatureOps::IsType(p_feature, "ChamferFeature")) {
+				// A node of an older document that does not carry one of these keeps the
+				// default the constructor put in the row.
+				FeatureOps::SetChamferSize(p_feature, static_cast<float>(
+					getNumber(*node, "size", FeatureOps::ChamferSize(p_feature))));
+				FeatureOps::SetChamferSize2(p_feature, static_cast<float>(
+					getNumber(*node, "size2", FeatureOps::ChamferSize2(p_feature))));
+				FeatureOps::SetChamferAngle(p_feature, static_cast<float>(
+					getNumber(*node, "angle", FeatureOps::ChamferAngle(p_feature))));
+				FeatureOps::SetChamferLen(p_feature, static_cast<float>(
+					getNumber(*node, "len", FeatureOps::ChamferLen(p_feature))));
+				FeatureOps::SetChamferType(p_feature,
+					getInt(*node, "chamferType", FeatureOps::ChamferType(p_feature)));
+				FeatureOps::SetChamferFlipDirection(p_feature,
+					getFlag(*node, "flipDirection",
+						FeatureOps::ChamferFlipDirection(p_feature)));
+				FeatureOps::SetChamferUseAllEdges(p_feature,
+					getFlag(*node, "useAllEdges",
+						FeatureOps::ChamferUseAllEdges(p_feature)));
+				FeatureOps::SetChamferToolSubtractive(p_feature,
+					getFlag(*node, "toolSubtractive",
+						FeatureOps::ChamferToolSubtractive(p_feature)));
+				const std::vector<double> origin1 = getValues(*node, "origin1");
+				if (origin1.size() >= 3) {
+					FeatureOps::SetChamferOrigin1(p_feature, Maths::FVector3(
+						static_cast<float>(origin1[0]),
+						static_cast<float>(origin1[1]),
+						static_cast<float>(origin1[2])));
+				}
+				const std::vector<double> origin2 = getValues(*node, "origin2");
+				if (origin2.size() >= 3) {
+					FeatureOps::SetChamferOrigin2(p_feature, Maths::FVector3(
+						static_cast<float>(origin2[0]),
+						static_cast<float>(origin2[1]),
+						static_cast<float>(origin2[2])));
+				}
+				const std::vector<double> dir1 = getValues(*node, "dir1");
+				if (dir1.size() >= 3) {
+					FeatureOps::SetChamferDir1(p_feature, Maths::FVector3(
+						static_cast<float>(dir1[0]),
+						static_cast<float>(dir1[1]),
+						static_cast<float>(dir1[2])));
+				}
+				const std::vector<double> dir2 = getValues(*node, "dir2");
+				if (dir2.size() >= 3) {
+					FeatureOps::SetChamferDir2(p_feature, Maths::FVector3(
+						static_cast<float>(dir2[0]),
+						static_cast<float>(dir2[1]),
+						static_cast<float>(dir2[2])));
+				}
 				return true;
 			}
-			if (auto* thickness = dynamic_cast<ThicknessFeature*>(&p_feature)) {
-				thickness->thickNessValue = static_cast<float>(
-					getNumber(*node, "thickNessValue", thickness->thickNessValue));
-				thickness->scale = static_cast<float>(getNumber(*node, "scale", thickness->scale));
-				thickness->mode = getInt(*node, "mode", thickness->mode);
-				thickness->joinType = getInt(*node, "joinType", thickness->joinType);
-				thickness->reverse = getFlag(*node, "reverse", thickness->reverse);
-				thickness->intersection = getFlag(
-					*node, "intersection", thickness->intersection);
-				readVector3(*node, "dir", thickness->dir);
-				readVector3(*node, "midPoint", thickness->midPoint);
+			if (FeatureOps::IsType(p_feature, "ThicknessFeature")) {
+				// A node of an older document that does not carry one of these keeps the
+				// default the constructor put in the row, so the panel always has a value.
+				FeatureData& data = *p_feature.Data();
+				data.SetNumber(
+					"thickNessValue",
+					getNumber(*node, "thickNessValue", data.Number("thickNessValue", 0.5)));
+				data.SetNumber("scale", getNumber(*node, "scale", data.Number("scale", 1.0)));
+				data.SetInteger("mode", getInt(*node, "mode", data.Integer("mode", 0)));
+				data.SetInteger(
+					"joinType", getInt(*node, "joinType", data.Integer("joinType", 0)));
+				data.SetFlag("reverse", getFlag(*node, "reverse", data.Flag("reverse", false)));
+				data.SetFlag(
+					"intersection",
+					getFlag(*node, "intersection", data.Flag("intersection", false)));
+				const std::vector<double> dir = getValues(*node, "dir");
+				if (dir.size() >= 3) {
+					data.SetVector("dir", Maths::FVector3(
+						static_cast<float>(dir[0]),
+						static_cast<float>(dir[1]),
+						static_cast<float>(dir[2])));
+				}
+				const std::vector<double> midPoint = getValues(*node, "midPoint");
+				if (midPoint.size() >= 3) {
+					data.SetVector("midPoint", Maths::FVector3(
+						static_cast<float>(midPoint[0]),
+						static_cast<float>(midPoint[1]),
+						static_cast<float>(midPoint[2])));
+				}
 				return true;
 			}
-			if (auto* datum = dynamic_cast<DatumLineFeature*>(&p_feature)) {
+			if (FeatureOps::IsType(p_feature, "DatumLineFeature")) {
+				FeatureData& data = *p_feature.Data();
 				const std::vector<double> origin = getValues(*node, "origin");
 				const std::vector<double> direction = getValues(*node, "direction");
 				if (origin.size() >= 3) {
-					datum->origin = Maths::FVector3(origin[0], origin[1], origin[2]);
+					data.SetVector(
+						"origin", Maths::FVector3(origin[0], origin[1], origin[2]));
 				}
 				if (direction.size() >= 3) {
-					datum->direction = Maths::FVector3(direction[0], direction[1], direction[2]);
+					data.SetVector(
+						"direction", Maths::FVector3(direction[0], direction[1], direction[2]));
 				}
-				datum->length = static_cast<float>(getNumber(*node, "length", datum->length));
+				data.SetNumber("length", getNumber(*node, "length", data.Number("length", 10.0)));
 				return true;
 			}
-			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
-				// readVector3() is for the plain float[3] members other features use;
-				// these are Maths::FVector3, so they go through the same list the
-				// datum line's origin and direction are read from.
+			if (FeatureOps::IsType(p_feature, "DatumPlaneFeature")) {
+				// A node of an older document that does not carry one of these keeps the
+				// default the constructor put in the row. These are Maths::FVector3, so they
+				// go through the same list the datum line's origin and direction are read
+				// from; a node without them leaves the value the row already holds.
 				const auto readPlaneVector = [&](const char* p_name, Maths::FVector3& p_target) {
 					const std::vector<double> values = getValues(*node, p_name);
 					if (values.size() >= 3) {
-						p_target = Maths::FVector3(values[0], values[1], values[2]);
+						p_target = Maths::FVector3(
+							static_cast<float>(values[0]),
+							static_cast<float>(values[1]),
+							static_cast<float>(values[2]));
 					}
 					};
-				plane->mapMode = DatumPlaneFeature::mapModeFromName(
-					getText(*node, "mapMode", DatumPlaneFeature::mapModeName(plane->mapMode)),
-					plane->mapMode);
-				plane->automaticSize = getFlag(*node, "automaticSize", plane->automaticSize);
-				readPlaneVector("offset", plane->offset);
-				plane->rotation
-					= static_cast<float>(getNumber(*node, "rotation", plane->rotation));
-				plane->length = static_cast<float>(getNumber(*node, "length", plane->length));
-				plane->width = static_cast<float>(getNumber(*node, "width", plane->width));
-				readPlaneVector("origin", plane->origin);
-				readPlaneVector("normal", plane->normal);
-				readPlaneVector("xAxis", plane->xAxis);
+				const DatumPlaneMapMode mapMode = FeatureOps::DatumPlaneMapModeOf(p_feature);
+				FeatureOps::SetDatumPlaneMapMode(p_feature,
+					DatumPlaneMapModeFromName(
+						getText(*node, "mapMode", DatumPlaneMapModeName(mapMode)),
+						mapMode));
+				FeatureOps::SetDatumPlaneAutomaticSize(p_feature,
+					getFlag(*node, "automaticSize",
+						FeatureOps::DatumPlaneAutomaticSize(p_feature)));
+				Maths::FVector3 offset = FeatureOps::DatumPlaneOffset(p_feature);
+				readPlaneVector("offset", offset);
+				FeatureOps::SetDatumPlaneOffset(p_feature, offset);
+				FeatureOps::SetDatumPlaneRotation(p_feature, static_cast<float>(
+					getNumber(*node, "rotation", FeatureOps::DatumPlaneRotation(p_feature))));
+				FeatureOps::SetDatumPlaneLength(p_feature, static_cast<float>(
+					getNumber(*node, "length", FeatureOps::DatumPlaneLength(p_feature))));
+				FeatureOps::SetDatumPlaneWidth(p_feature, static_cast<float>(
+					getNumber(*node, "width", FeatureOps::DatumPlaneWidth(p_feature))));
+				Maths::FVector3 origin = FeatureOps::DatumPlaneOrigin(p_feature);
+				readPlaneVector("origin", origin);
+				FeatureOps::SetDatumPlaneOrigin(p_feature, origin);
+				Maths::FVector3 normal = FeatureOps::DatumPlaneNormal(p_feature);
+				readPlaneVector("normal", normal);
+				FeatureOps::SetDatumPlaneNormal(p_feature, normal);
+				Maths::FVector3 xAxis = FeatureOps::DatumPlaneXAxis(p_feature);
+				readPlaneVector("xAxis", xAxis);
+				FeatureOps::SetDatumPlaneXAxis(p_feature, xAxis);
 				return true;
 			}
-			if (auto* pipe = dynamic_cast<PipeFeature*>(&p_feature)) {
-				pipe->addSubType = getInt(*node, "addSubType", pipe->addSubType);
-				pipe->mode = PipeFeature::modeFromName(
-					getText(*node, "mode", PipeFeature::modeName(pipe->mode)),
-					pipe->mode);
-				pipe->transition = PipeFeature::transitionFromName(
-					getText(*node, "transition", PipeFeature::transitionName(pipe->transition)),
-					pipe->transition);
+			if (FeatureOps::IsType(p_feature, "PipeFeature")) {
+				// A node of an older document that does not carry one of these keeps the
+				// default the constructor put in the row.
+				FeatureOps::SetPipeAddSubType(p_feature,
+					getInt(*node, "addSubType", FeatureOps::PipeAddSubType(p_feature)));
+				const PipeMode mode = FeatureOps::PipeModeOf(p_feature);
+				FeatureOps::SetPipeMode(p_feature, PipeModeFromName(
+					getText(*node, "mode", PipeModeName(mode)), mode));
+				const PipeTransition transition = FeatureOps::PipeTransitionOf(p_feature);
+				FeatureOps::SetPipeTransition(p_feature, PipeTransitionFromName(
+					getText(*node, "transition", PipeTransitionName(transition)),
+					transition));
 				const std::vector<double> binormal = getValues(*node, "binormal");
 				if (binormal.size() >= 3) {
-					pipe->binormal
-						= Maths::FVector3(binormal[0], binormal[1], binormal[2]);
+					FeatureOps::SetPipeBinormal(p_feature, Maths::FVector3(
+						static_cast<float>(binormal[0]),
+						static_cast<float>(binormal[1]),
+						static_cast<float>(binormal[2])));
 				}
 				return true;
 			}
-			if (auto* pattern = dynamic_cast<PolarPatternFeature*>(&p_feature)) {
-				pattern->mode = getInt(*node, "mode", pattern->mode);
-				pattern->axisType = getInt(*node, "axisType", pattern->axisType);
-				pattern->occurrences = getInt(*node, "occurrences", pattern->occurrences);
-				pattern->reverse = getFlag(*node, "reverse", pattern->reverse);
-				pattern->angle = static_cast<float>(getNumber(*node, "angle", pattern->angle));
+			if (FeatureOps::IsType(p_feature, "PolarPatternFeature")) {
+				// A node of an older document that does not carry one of these keeps the
+				// default the constructor put in the row.
+				FeatureOps::SetPolarMode(p_feature,
+					getInt(*node, "mode", FeatureOps::PolarMode(p_feature)));
+				FeatureOps::SetPolarAxisType(p_feature,
+					getInt(*node, "axisType", FeatureOps::PolarAxisType(p_feature)));
+				FeatureOps::SetPolarOccurrences(p_feature,
+					getInt(*node, "occurrences", FeatureOps::PolarOccurrences(p_feature)));
+				FeatureOps::SetPolarReverse(p_feature,
+					getFlag(*node, "reverse", FeatureOps::PolarReverse(p_feature)));
+				FeatureOps::SetPolarAngle(p_feature, static_cast<float>(
+					getNumber(*node, "angle", FeatureOps::PolarAngle(p_feature))));
 				const std::vector<double> location = getValues(*node, "axisLocation");
 				const std::vector<double> direction = getValues(*node, "axisDirection");
 				if (location.size() >= 3 && direction.size() >= 3) {
-					pattern->axis = gp_Ax1(
+					FeatureOps::SetPolarAxis(p_feature, gp_Ax1(
 						gp_Pnt(location[0], location[1], location[2]),
-						gp_Dir(direction[0], direction[1], direction[2]));
+						gp_Dir(direction[0], direction[1], direction[2])));
 				}
 				return true;
 			}
-			if (auto* pattern = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
-				pattern->mode = getInt(*node, "mode", pattern->mode);
-				pattern->directionType = getInt(*node, "directionType", pattern->directionType);
-				pattern->dimensionMode = getInt(*node, "dimensionMode", pattern->dimensionMode);
-				pattern->occurrences = getInt(*node, "occurrences", pattern->occurrences);
-				pattern->reverse = getFlag(*node, "reverse", pattern->reverse);
-				pattern->length = static_cast<float>(getNumber(*node, "length", pattern->length));
+			if (FeatureOps::IsType(p_feature, "LinearPatternFeature")) {
+				// A node of an older document that does not carry one of these keeps the
+				// default the constructor put in the row.
+				FeatureOps::SetLinearMode(p_feature,
+					getInt(*node, "mode", FeatureOps::LinearMode(p_feature)));
+				FeatureOps::SetLinearDirectionType(p_feature, getInt(
+					*node, "directionType", FeatureOps::LinearDirectionType(p_feature)));
+				FeatureOps::SetLinearDimensionMode(p_feature, getInt(
+					*node, "dimensionMode", FeatureOps::LinearDimensionMode(p_feature)));
+				FeatureOps::SetLinearOccurrences(p_feature,
+					getInt(*node, "occurrences", FeatureOps::LinearOccurrences(p_feature)));
+				FeatureOps::SetLinearReverse(p_feature,
+					getFlag(*node, "reverse", FeatureOps::LinearReverse(p_feature)));
+				FeatureOps::SetLinearLength(p_feature, static_cast<float>(
+					getNumber(*node, "length", FeatureOps::LinearLength(p_feature))));
 				const std::vector<double> direction = getValues(*node, "direction");
 				if (direction.size() >= 3) {
-					pattern->direction = gp_Dir(direction[0], direction[1], direction[2]);
+					FeatureOps::SetLinearDirection(p_feature, 1,
+						gp_Dir(direction[0], direction[1], direction[2]));
 				}
-				pattern->directionType2 = getInt(
-					*node, "directionType2", pattern->directionType2);
-				pattern->dimensionMode2 = getInt(
-					*node, "dimensionMode2", pattern->dimensionMode2);
-				pattern->occurrences2 = getInt(*node, "occurrences2", pattern->occurrences2);
-				pattern->reverse2 = getFlag(*node, "reverse2", pattern->reverse2);
-				pattern->length2 = static_cast<float>(getNumber(*node, "length2", pattern->length2));
+				FeatureOps::SetLinearDirectionType2(p_feature, getInt(
+					*node, "directionType2", FeatureOps::LinearDirectionType2(p_feature)));
+				FeatureOps::SetLinearDimensionMode2(p_feature, getInt(
+					*node, "dimensionMode2", FeatureOps::LinearDimensionMode2(p_feature)));
+				FeatureOps::SetLinearOccurrences2(p_feature,
+					getInt(*node, "occurrences2", FeatureOps::LinearOccurrences2(p_feature)));
+				FeatureOps::SetLinearReverse2(p_feature,
+					getFlag(*node, "reverse2", FeatureOps::LinearReverse2(p_feature)));
+				FeatureOps::SetLinearLength2(p_feature, static_cast<float>(
+					getNumber(*node, "length2", FeatureOps::LinearLength2(p_feature))));
 				const std::vector<double> direction2 = getValues(*node, "direction2");
 				if (direction2.size() >= 3) {
-					pattern->direction2 = gp_Dir(direction2[0], direction2[1], direction2[2]);
+					FeatureOps::SetLinearDirection(p_feature, 2,
+						gp_Dir(direction2[0], direction2[1], direction2[2]));
 				}
 				return true;
 			}
-			if (auto* mirror = dynamic_cast<MirrorFeature*>(&p_feature)) {
-				mirror->mode = getInt(*node, "mode", mirror->mode);
-				mirror->planeType = getInt(*node, "planeType", mirror->planeType);
+			if (FeatureOps::IsType(p_feature, "MirrorFeature")) {
+				// A node of an older document that does not carry one of these keeps the
+				// default the constructor put in the row. The originals are a link and
+				// are put in place by the second pass of the body.
+				FeatureOps::SetMirrorMode(p_feature,
+					getInt(*node, "mode", FeatureOps::MirrorMode(p_feature)));
+				FeatureOps::SetMirrorPlaneType(p_feature,
+					getInt(*node, "planeType", FeatureOps::MirrorPlaneType(p_feature)));
 				const std::vector<double> location = getValues(*node, "planeLocation");
 				const std::vector<double> direction = getValues(*node, "planeDirection");
 				if (location.size() >= 3 && direction.size() >= 3) {
-					mirror->plane = gp_Ax2(
+					FeatureOps::SetMirrorPlane(p_feature, gp_Ax2(
 						gp_Pnt(location[0], location[1], location[2]),
-						gp_Dir(direction[0], direction[1], direction[2]));
+						gp_Dir(direction[0], direction[1], direction[2])));
 				}
 				return true;
 			}
@@ -1436,7 +1600,7 @@ namespace MOON
 			const std::vector<Feature*>& p_features
 		)
 		{
-			const char* type = typeNameOf(&p_feature);
+			const char* type = FeatureTypeOf(&p_feature);
 			if (type == nullptr) {
 				CORE_WARN(
 					"[MoonDocument] {0} has no document type; it is left out of the file",
@@ -1448,16 +1612,19 @@ namespace MOON
 			node->SetAttribute("name", p_feature.GetName().c_str());
 			node->SetAttribute("tag", p_feature.GetTag().c_str());
 			node->SetAttribute("base", indexOf(p_features, p_feature.getBaseFeature()));
-			if (auto* profile = dynamic_cast<FeatureBaseProfile*>(&p_feature)) {
-				node->SetAttribute("profile", indexOf(p_features, profile->getProfile()));
-			}
-			if (auto* pipe = dynamic_cast<PipeFeature*>(&p_feature)) {
+			// The profile is a link every feature with one has, whether it is a class of its own
+			// or (since stage S5) a plain feature whose type is in its row: read it through the
+			// link row, not through a cast to FeatureBaseProfile.
+			node->SetAttribute(
+				"profile", indexOf(p_features, GetProfile(p_feature)));
+			if (FeatureOps::IsType(p_feature, "PipeFeature")) {
 				// The path lives in another feature, so it is a link like the base and
 				// the profile - and it is written where the loader reads it from. It
 				// used to go into <Parameters>, the block of the feature's own values,
 				// while the loader looked for the attribute on the feature element:
 				// a pipe came back without its path.
-				node->SetAttribute("spine", indexOf(p_features, pipe->spineFeature));
+				node->SetAttribute(
+					"spine", indexOf(p_features, FeatureOps::PipeSpine(p_feature)));
 			}
 			if (auto* shape = dynamic_cast<Feature3D*>(&p_feature)) {
 				// The shape of a shape feature is not something a document can write: what
@@ -1469,10 +1636,13 @@ namespace MOON
 			}
 			// What the tree view's eye switched off is part of the document: a feature is
 			// hidden with its own flag, and everything under it (the render anchors and
-			// the topology actors) by name.
+			// the topology actors) by name. Those hang under the actor the entity is drawn
+			// through, which is what asks for them now (feature/FeatureOps.h).
 			node->SetAttribute("active", p_feature.IsSelfActive() ? 1 : 0);
 			std::vector<std::string> hidden;
-			collectHiddenActors(p_feature, hidden);
+			if (Core::ECS::Actor* anchor = FeatureOps::FeatureAnchorActor(p_feature)) {
+				collectHiddenActors(*anchor, hidden);
+			}
 			if (!hidden.empty()) {
 				tinyxml2::XMLElement* hosts =
 					p_parent.GetDocument()->NewElement(kHidden);
@@ -1525,8 +1695,12 @@ namespace MOON
 				return false;
 			}
 			features.push_back(feature);  // from here on it is dropped with the rest
-			feature->SetName(name);
-			feature->SetTag(getText(*node, "tag", feature->GetTag().c_str()));
+			// The identity goes to the scene's row, by entity (feature/FeatureOps.h): the same
+			// place Actor::SetName/SetTag wrote, but the file does not have to care whether a
+			// feature is an actor any more.
+			FeatureOps::SetFeatureName(*feature, name);
+			FeatureOps::SetFeatureTag(
+				*feature, getText(*node, "tag", FeatureOps::FeatureTag(*feature).c_str()));
 			// A shape on its own carries the file it was read from - the file is all the
 			// document has of its shape, and the feature reads it again when it is built.
 			if (auto* shape = dynamic_cast<Feature3D*>(feature)) {
@@ -1578,25 +1752,31 @@ namespace MOON
 		for (int i = 0; i < static_cast<int>(features.size()); ++i) {
 			Feature* feature = features[i];
 			feature->setBaseFeature(at(features, baseIndices[i]));
-			if (auto* profile = dynamic_cast<FeatureBaseProfile*>(feature)) {
-				profile->setProfile(dynamic_cast<SketcherFeature*>(at(features, profileIndices[i])));
+			// The profile again: through the link, so a feature that is a plain row-based one
+			// (every type ported in stage S5) gets its profile back as well.
+			SetProfile(*feature,
+				at(features, profileIndices[i]));
+			if (FeatureOps::IsType(*feature, "PipeFeature")) {
+				// Through the setter: it keeps the feature's link row in step as well.
+				FeatureOps::SetPipeSpine(*feature, at(features, spineIndices[i]));
 			}
-			if (auto* pipe = dynamic_cast<PipeFeature*>(feature)) {
-				pipe->spineFeature = at(features, spineIndices[i]);
-			}
-			if (auto* loft = dynamic_cast<LoftFeature*>(feature)) {
+			if (FeatureOps::IsType(*feature, "LoftFeature")) {
 				std::vector<Feature*> sections;
 				for (const int index : sectionIndices[i]) {
 					if (Feature* section = at(features, index)) {
 						sections.push_back(section);
 					}
 				}
-				loft->sections = sections;
+				// The sections are a link in a row of its own (SectionsData); the class that
+				// used to keep them is gone, so they are written through the row.
+				SetSections(*feature, sections);
 			}
-			if (auto* helix = dynamic_cast<HelixFeature*>(feature)) {
-				helix->axisFeature = at(features, axisIndices[i]);
+			if (FeatureOps::IsType(*feature, "HelixFeature")) {
+				// Through the setter, which keeps the link row (AxisLinkData) in step.
+				FeatureOps::SetHelixAxisFeature(
+					*feature, at(features, axisIndices[i]));
 			}
-			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(feature)) {
+			if (FeatureOps::IsType(*feature, "ExtrudeFeature")) {
 				const StoredUpToFace& upTo = upToFaceRefs[i];
 				if (Feature* target = at(features, upTo.feature)) {
 					if (target == feature) {
@@ -1610,9 +1790,10 @@ namespace MOON
 							feature->GetName(),
 							upTo.value);
 					}
-					extrude->upToFaceFeature = target;
-					extrude->upToFaceRef = upTo.value;
-					extrude->upToFaceNames = upTo.names;
+					// Through the setter: it keeps the feature's reference row
+					// (UpToFaceData) in step as well.
+					FeatureOps::SetExtrudeUpToFaceTarget(
+						*feature, target, upTo.value, upTo.names);
 				}
 			}
 			std::vector<Feature*> originals;
@@ -1621,15 +1802,23 @@ namespace MOON
 					originals.push_back(original);
 				}
 			}
-			if (auto* pattern = dynamic_cast<PolarPatternFeature*>(feature)) {
-				pattern->originals = originals;
+			// Through the setters: each keeps its feature's link row (RepeatData) in step,
+			// so the whole-feature mirror below only has to cover the rest.
+			if (FeatureOps::IsType(*feature, "PolarPatternFeature")) {
+				// The circular pattern has no class of its own any more either.
+				SetOriginals(*feature, originals);
 			}
-			else if (auto* pattern = dynamic_cast<LinearPatternFeature*>(feature)) {
-				pattern->originals = originals;
+			else if (FeatureOps::IsType(*feature, "LinearPatternFeature")) {
+				// The linear pattern has no class of its own any more either.
+				SetOriginals(*feature, originals);
 			}
-			else if (auto* mirror = dynamic_cast<MirrorFeature*>(feature)) {
-				mirror->originals = originals;
+			else if (FeatureOps::IsType(*feature, "MirrorFeature")) {
+				// The mirror has no class of its own any more: its originals are the link row.
+				SetOriginals(*feature, originals);
 			}
+			// The links of this feature were just put in place: their rows follow. It does
+			// nothing for a feature that has none of them.
+			MirrorLinks(*feature);
 		}
 
 		// The sketches of this body go into the manager before its chain is built: the
@@ -1637,8 +1826,8 @@ namespace MOON
 		// being built would otherwise find nothing. The sketches of the bodies that were
 		// up before leave the manager once the whole document has been read.
 		for (Feature* feature : features) {
-			if (auto* sketch = dynamic_cast<SketcherFeature*>(feature)) {
-				SketcherObjManager::instance().addSketcherFeature(sketch);
+			if (FeatureOps::IsType(*feature, "SketcherFeature")) {
+				SketcherObjManager::instance().addSketcherFeature(feature);
 			}
 		}
 		for (Feature* feature : features) {
@@ -1650,7 +1839,9 @@ namespace MOON
 			// feature is reported, and the rest of the document is still read.
 			bool built = false;
 			try {
-				built = feature->execute();
+				// Through the operation table, not the virtual: the dispatch of a feature's
+				// operation has one home (feature/FeatureOps.h).
+				built = FeatureOps::Execute(*feature);
 			}
 			catch (const Base::Exception& e) {
 				CORE_ERROR("[MoonDocument] {0}: {1}", feature->GetName(), e.what());
@@ -1684,8 +1875,10 @@ namespace MOON
 		for (int i = 0; i < static_cast<int>(features.size()); ++i) {
 			Feature* feature = features[i];
 			feature->SetActive(activeFlags[i]);
+			// The names are the children of the render object of the entity (the anchor actor).
+			Core::ECS::Actor* anchor = FeatureOps::FeatureAnchorActor(*feature);
 			for (const std::string& name : hiddenNames[i]) {
-				if (Core::ECS::Actor* actor = findActor(*feature, name)) {
+				if (Core::ECS::Actor* actor = anchor != nullptr ? findActor(*anchor, name) : nullptr) {
 					actor->SetActive(false);
 				}
 			}
@@ -1728,8 +1921,8 @@ namespace MOON
 				continue;
 			}
 			for (Feature* feature : body->getFeatures()) {
-				if (auto* sketch = dynamic_cast<SketcherFeature*>(feature)) {
-					SketcherObjManager::instance().removeSketcherFeature(sketch);
+				if (FeatureOps::IsType(*feature, "SketcherFeature")) {
+					SketcherObjManager::instance().removeSketcherFeature(feature);
 				}
 			}
 		}
@@ -1938,8 +2131,8 @@ namespace MOON
 		// sketches leave the sketch manager - a stale pointer there is a crash the next
 		// time a drawing tool asks about it.
 		for (Feature* feature : previousFeatures) {
-			if (auto* sketch = dynamic_cast<SketcherFeature*>(feature)) {
-				SketcherObjManager::instance().removeSketcherFeature(sketch);
+			if (FeatureOps::IsType(*feature, "SketcherFeature")) {
+				SketcherObjManager::instance().removeSketcherFeature(feature);
 			}
 		}
 		for (const std::unique_ptr<FeatureBody>& oldBody : previousBodies) {
@@ -1950,7 +2143,7 @@ namespace MOON
 		// A feature the file described but that came out without a shape is worth saying
 		// out loud: the model would otherwise just be missing a part of itself.
 		for (Feature* feature : allFeatures) {
-			if (feature->GetTopoShape().isNull()) {
+			if (FeatureOps::FeatureShape(*feature).isNull()) {
 				CORE_WARN(
 					"[MoonDocument] {0} came back without a shape",
 					feature->GetName());

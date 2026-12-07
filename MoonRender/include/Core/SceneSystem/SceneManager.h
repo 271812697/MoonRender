@@ -11,9 +11,11 @@ namespace Core::SceneSystem
 
 		/** 
 		* Default constructor
+		* @param p_managers where the components of the scenes' entities live (owned by the
+		*        engine, see Ecs/ManagerSet.h)
 		* @param p_sceneRootFolder (Optional)
 		*/
-		SceneManager(const std::string& p_sceneRootFolder = "");
+		SceneManager(Ecs::ManagerSet& p_managers, const std::string& p_sceneRootFolder = "");
 
 		/**
 		* Default destructor
@@ -98,6 +100,8 @@ namespace Core::SceneSystem
 
 	private:
 		const std::string m_sceneRootFolder;
+		/// The component storage the scenes' entities live in. Not owned: the engine holds it.
+		Ecs::ManagerSet& m_managers;
 		std::unique_ptr<Scene> m_currentScene = nullptr;
 
 		bool m_currentSceneLoadedFromPath = false;

@@ -6,7 +6,6 @@
 namespace MOON
 {
 	class Feature;
-	class HelixFeature;
 
 	/** The panel a helix is made and edited in: the profile sketch, the axis it winds
 	 * around (a datum line, an edge of the body, or nothing, which leaves the helix on

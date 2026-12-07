@@ -2,6 +2,7 @@
 #include "Core/Global/ServiceLocator.h"
 #include <Core/Rendering/EngineBufferRenderFeature.h>
 #include "renderer/SceneView.h"
+#include "Core/SceneSystem/Scene.h"
 #include "Sketcher/SketcherObjManager.h"
 #include "Sketcher/SketcherObj.h"
 #include "Core/ECS/Components/CMaterialRenderer.h"
@@ -148,8 +149,13 @@ namespace MOON {
 		virtual void execute()override {
 			bool value=action()->isChecked();
 			auto& view = GetService(Editor::Panels::SceneView);
-			if (view.IsSelectActor()) {
-				auto matList=view.GetSelectedActor()->GetComponent<Core::ECS::Components::CMaterialRenderer>();
+			if (view.HasSelectedEntity()) {
+				// The material renderer of the selection is a row of its component store.
+				auto* scene = view.GetScene();
+				auto* matList = scene != nullptr
+					? scene->GetComponentStore<Core::ECS::Components::CMaterialRenderer>()
+						.Get(view.GetSelectedEntity())
+					: nullptr;
 				if (matList) {
 					auto mat = matList->GetMaterialAtIndex(0);
 					if (mat&&mat->SupportsFeature("WITH_EDGE")) {

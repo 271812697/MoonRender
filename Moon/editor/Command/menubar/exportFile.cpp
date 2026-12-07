@@ -2,6 +2,7 @@
 #include "editor/Language.h"
 #include "renderer/SceneView.h"
 #include "Core/Global/ServiceLocator.h"
+#include "Core/SceneSystem/Scene.h"
 #include "core/component/CTopoShape.h"
 #include "TopoShape.h"
 #include "core/log.h"
@@ -35,14 +36,20 @@ namespace MOON {
 		if (fileName.isEmpty())
 			return;
 		auto& viewer = GetService(Editor::Panels::SceneView);
-		if (!viewer.IsSelectActor())
+		if (!viewer.HasSelectedEntity())
 			return;
 
-		auto& selectActor = *viewer.GetSelectedActor();
-		if (!selectActor.HasComponent("CTopoShape"))
+		// What gets exported is the topology shape of the selected entity, which is a row of
+		// its component store - the editor object behind the entity is not needed for it.
+		auto* scene = viewer.GetScene();
+		auto* topoComponent = scene != nullptr
+			? scene->GetComponentStore<Core::ECS::Components::CTopoShape>()
+				.Get(viewer.GetSelectedEntity())
+			: nullptr;
+		if (topoComponent == nullptr)
 			return;
 
-		auto& topoShape = selectActor.GetComponent<Core::ECS::Components::CTopoShape>()->GetTopoShape();
+		auto& topoShape = topoComponent->GetTopoShape();
 
 		// ======================
 		// 关键：自动识别后缀

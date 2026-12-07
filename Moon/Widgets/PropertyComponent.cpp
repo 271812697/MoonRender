@@ -42,11 +42,16 @@ namespace MOON {
 	ActorPropertyComponent::ActorPropertyComponent(Core::ECS::Components::AComponent* comp):component(comp)
 	{
 	}
+	ActorPropertyComponent::ActorPropertyComponent(::Ecs::Entity p_entity, const QString& p_name)
+		: component(nullptr), m_entity(p_entity), m_rowName(p_name)
+	{
+	}
 	ActorPropertyComponent::~ActorPropertyComponent()
 	{
 	}
 	QString ActorPropertyComponent::getComponentName()
 	{
-		return QString::fromStdString(component->GetName());
+		// A row section names itself: there is no component object to ask (stage S6).
+		return component != nullptr ? QString::fromStdString(component->GetName()) : m_rowName;
 	}
 }

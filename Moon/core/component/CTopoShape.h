@@ -1,23 +1,24 @@
 ﻿#pragma once
 #include <vector>
+#include <memory>
 #include <Core/ECS/Components/AComponent.h>
+#include "core/component/TopoShapeData.h"
+
 namespace Part {
 	class TopoShape;
+	class TopoShapeManager;
 }
 namespace Core::ECS { class Actor; }
+namespace Core::SceneSystem { class Scene; }
 namespace Core::ECS::Components
 {
-	struct HighLightOption
-	{
-		enum Mode
-		{
-			Color=0,
-			Transparent=1
-		};
-		Mode mode{ Color };
-		Maths::FVector4 hoverColor = { 1,0.706,0,1 };
-		Maths::FVector4 selectColor = {1,0.510,0,1};
-	};
+	/** The topology shape of a TopoActor.
+	 *
+	 * It is a handle: the state (Part::TopoShapeData - the shape, the batched meshes it built,
+	 * the leaf actors, the colour table) lives in MOON::EcsContext's Part::TopoShapeManager,
+	 * one row per entity, and while the actor is not in a scene it lives in the staging member
+	 * below. Exactly the shape CCamera and the other ECS-backed components have (see
+	 * docs/ECS-Handoff.md §5): the component keeps the behaviour, the manager keeps the data. */
 	class CTopoShape : public AComponent
 	{
 	public:
@@ -46,8 +47,25 @@ namespace Core::ECS::Components
 		 * nowhere to go until this runs - TopoActor() calls it once the material
 		 * exists. */
 		void ApplyColor();
+		/** The per-face colour table - one entry per face domain - and the overrides the
+		 * hover and the selection put on top of it.
+		 *
+		 * It used to live in a `CBatchMeshTriangle` component on the "AllFaces" child. That
+		 * component existed for nothing else, so the table moved in here, next to the shape
+		 * it colours. What it feeds is the "domainColorTex" texture buffer of the face
+		 * material (slot 0); the upload is deferred to the next OnUpdate, because allocating
+		 * it is a GL call. */
+		void SetDomainColors(const std::vector<Maths::FVector4>& p_colors);
+		void SetDomainCandidates(const std::vector<int>& p_faceIndices);
+		void SetDomainSelectColor(const Maths::FVector4& p_color);
+		void SetDomainHoverColor(int p_faceIndex, const Maths::FVector4& p_color);
+		void ClearDomainHoverColor();
 		virtual void OnUpdate(float p_deltaTime) override;
 		virtual void OnStart() override;
+		/** Takes the row in the Moon-side manager and copies the staged state into it. */
+		void OnAttachToScene(Core::SceneSystem::Scene& p_scene) override;
+		/** Copies the row back into the staging member and releases it. */
+		void OnDetachFromScene() override;
 		void updateChildBuffer();
 		std::vector<std::pair<int, int>>GetChildMeshInfo();
 		void setChildsMeshTransParent(const std::vector<int>& childs,bool updateBuffer=true);
@@ -58,9 +76,9 @@ namespace Core::ECS::Components
 		void hoverChild(int childId);
 		void selectChildFaces(const std::vector<int>&childIds);
 		void hoverChildLine(int childId);
-		void selectChildLines(const std::vector<int>& childIds);
+		void selectChildLines(const std::vector<int>&childIds);
 		void hoverChildVertex(int childId);
-		void selectChildVertex(const std::vector<int>& childIds);
+		void selectChildVertex(const std::vector<int>&childIds);
 		void clearHover();
 		void clearHoverLine();
 		void clearSelectLines();
@@ -73,12 +91,28 @@ namespace Core::ECS::Components
 		virtual void OnSerialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_node) override;
 		virtual void OnDeserialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_node)override;
 	private:
+		/** The state of this shape: the manager's row while attached, the staging copy while
+		 * not. A row can be released and taken again (an actor can leave a scene and come
+		 * back), so the row is resolved through the manager every time rather than cached. */
+		Part::TopoShapeData& D();
+		Part::TopoShapeData const& D() const;
 		void updateChildMesh();
 		void updateEdgeMesh();
 		void updateVertexMesh();
 		void rebuildTopologyTree();
+		/** Writes the colour table (defaults + candidates + hover) into the face material. */
+		void ApplyDomainColors();
+		/** The line segments of one edge of the batched line mesh, in the shape's own space.
+		 * It reads the edge ranges the discretization keeps, so nothing has to be kept on
+		 * the "AllEdges" child for it (that is what CBatchMeshLine used to hold). */
+		std::vector<Maths::FVector3> EdgeLineSegments(int p_edgeIndex) const;
 		Core::ECS::Actor* getOrCreateTopoGroup(int shellIndex, const std::string& fallbackName);
-		class CTopoShapeInternal;
-		CTopoShapeInternal* mInternal = nullptr;
+
+		Part::TopoShapeManager* m_manager = nullptr;
+		/// The row in m_manager. 0 while detached (then m_staging holds the state).
+		uint32_t m_instance = 0;
+		/// The state while the actor is not in a scene; always valid, so D() has something to
+		/// answer with before the first attach and after a detach.
+		std::unique_ptr<Part::TopoShapeData> m_staging;
 	};
 }

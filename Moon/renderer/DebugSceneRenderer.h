@@ -1,30 +1,31 @@
 ﻿#pragma once
-#include <Rendering/Entities/Camera.h>
-#include <Rendering/Features/DebugShapeRenderFeature.h>
-
-#include <Core/ECS/Actor.h>
-#include <Core/SceneSystem/SceneManager.h>
-#include <Core/ECS/Components/CModelRenderer.h>
-#include <Core/Resources/MaterialAsset.h>
-#include <Core/ECS/Components/CAmbientBoxLight.h>
-#include <Core/ECS/Components/CAmbientSphereLight.h>
 #include <Core/Rendering/SceneRenderer.h>
+
+#include <Ecs/Entity.h>
+
 #include "GizmoBehaviour.h"
-#include "Context.h"
+
+#include <optional>
 
 namespace Editor::Panels { class AView; }
 
 namespace Editor::Rendering
 {
-
+	/** The scene renderer of the viewport: the engine's renderer, plus the descriptor the
+	 * editor's passes read. It carries entities - the passes resolve the rows they draw
+	 * from the scene themselves (see docs/ECS-Handoff.md §8), so nothing here needs an
+	 * editor object. */
 	class DebugSceneRenderer : public ::Core::Rendering::SceneRenderer
 	{
 	public:
 		struct DebugSceneDescriptor
 		{
 			Editor::Core::EGizmoOperation gizmoOperation;
-			Tools::Utils::OptRef<::Core::ECS::Actor> highlightedActor;
-			Tools::Utils::OptRef<::Core::ECS::Actor> selectedActor;
+			/// What the cursor is over and what is selected - entities. The passes resolve the
+			/// rows they draw from (PointRenderPass reads the renderable/transform columns);
+			/// the gizmo drags the selected entity's transform row.
+			::Ecs::Entity highlightedEntity;
+			::Ecs::Entity selectedEntity;
 			std::optional<Editor::Core::GizmoBehaviour::EDirection> highlightedGizmoDirection;
 		};
 		DebugSceneRenderer(::Rendering::Context::Driver& p_driver);

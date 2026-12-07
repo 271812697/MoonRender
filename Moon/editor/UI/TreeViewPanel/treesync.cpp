@@ -13,27 +13,27 @@ namespace MOON
 		return sync;
 	}
 
-	void TreeViewSync::Add(Core::ECS::Actor* p_actor)
+	void TreeViewSync::Add(::Ecs::Entity p_entity)
 	{
-		if (p_actor != nullptr)
+		if (!p_entity.isNull())
 		{
-			m_added.push_back(p_actor);
+			m_added.push_back(p_entity);
 		}
 	}
 
-	void TreeViewSync::Remove(Core::ECS::Actor* p_actor)
+	void TreeViewSync::Remove(::Ecs::Entity p_entity)
 	{
-		if (p_actor != nullptr)
+		if (!p_entity.isNull())
 		{
-			m_removed.push_back(p_actor);
+			m_removed.push_back(p_entity);
 		}
 	}
 
-	void TreeViewSync::Update(Core::ECS::Actor* p_actor)
+	void TreeViewSync::Update(::Ecs::Entity p_entity)
 	{
-		if (p_actor != nullptr)
+		if (!p_entity.isNull())
 		{
-			m_modified.push_back(p_actor);
+			m_modified.push_back(p_entity);
 		}
 	}
 
@@ -73,7 +73,7 @@ namespace MOON
 			operations.push_back(TreeViewPanel::Operation(TreeViewPanel::OperationType::Add, m_added));
 			operations.push_back(TreeViewPanel::Operation(TreeViewPanel::OperationType::Remove, m_removed));
 			operations.push_back(TreeViewPanel::Operation(TreeViewPanel::OperationType::Update, m_modified));
-			GetTreeView.updateActorInTree(operations);
+			GetTreeView.updateEntitiesInTree(operations);
 			m_added.clear();
 			m_removed.clear();
 			m_modified.clear();

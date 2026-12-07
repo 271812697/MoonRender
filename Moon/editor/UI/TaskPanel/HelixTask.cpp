@@ -1,11 +1,11 @@
 #include "editor/UI/TaskPanel/HelixTask.h"
 
 #include "editor/UI/PropertyPanel/Collapsiblegroupboxwidget.h"
-#include "feature/DatumLineFeature.h"
+#include "feature/FeatureLinks.h"
+#include "feature/FeatureOps.h"
 #include "feature/Feature.h"
 #include "feature/FeatureBody.h"
-#include "feature/HelixFeature.h"
-#include "feature/SketcherFeature.h"
+#include "feature/Feature.h"
 #include "Sketcher/SketcherObjManager.h"
 #include "core/SelectionManager.h"
 #include "core/ViewTool.h"
@@ -37,7 +37,9 @@ namespace MOON
 		Feature* featureOfSelectedActor(Core::ECS::Actor& p_actor, std::string& p_reference)
 		{
 			p_reference.clear();
-			if (Feature* feature = dynamic_cast<Feature*>(&p_actor)) {
+			// By entity (feature/FeatureOps.h): a row in the tree or a picked leaf is an entity,
+			// and a feature is that entity - not the actor the row happens to be drawn through.
+			if (Feature* feature = FeatureOps::FeatureOfEntity(p_actor.GetEntity())) {
 				return feature;
 			}
 			Feature* feature = nullptr;
@@ -55,15 +57,15 @@ namespace MOON
 			: self(p_self)
 		{
 			if (p_feature != nullptr) {
-				helix = dynamic_cast<HelixFeature*>(p_feature);
+				helix = FeatureOps::IsType(*p_feature, "HelixFeature") ? p_feature : nullptr;
 			}
 			else {
-				helix = new HelixFeature("Helix", p_addSubType);
+				helix = FeatureOps::Create("HelixFeature", "Helix", "Helix", p_addSubType);
 				isCreatedFeature = true;
 				FeatureBody::Active()->setBaseFeatureFor(helix);
-				SketcherFeature* selectedSketch
-					= dynamic_cast<SketcherFeature*>(ViewTool::getSelectedFeature());
-				helix->setProfile(
+				Feature* selectedSketch
+					= FeatureOps::AsSketch(ViewTool::getSelectedFeature());
+				MOON::SetProfile(*helix,
 					selectedSketch != nullptr
 						? selectedSketch
 						: SketcherObjManager::instance().GetLastSketcherFeature());
@@ -72,19 +74,19 @@ namespace MOON
 			if (helix == nullptr) {
 				return;
 			}
-			backupMode = helix->mode;
-			backupAxisMode = helix->axisMode;
-			backupPitch = helix->pitch;
-			backupHeight = helix->height;
-			backupTurns = helix->turns;
-			backupAngle = helix->angle;
-			backupGrowth = helix->growth;
-			backupLeftHanded = helix->leftHanded;
-			backupReversed = helix->reversed;
-			backupAxisFeature = helix->axisFeature;
+			backupMode = FeatureOps::HelixModeOf(*helix);
+			backupAxisMode = FeatureOps::HelixAxisModeOf(*helix);
+			backupPitch = FeatureOps::HelixPitch(*helix);
+			backupHeight = FeatureOps::HelixHeight(*helix);
+			backupTurns = FeatureOps::HelixTurns(*helix);
+			backupAngle = FeatureOps::HelixAngle(*helix);
+			backupGrowth = FeatureOps::HelixGrowth(*helix);
+			backupLeftHanded = FeatureOps::HelixLeftHanded(*helix);
+			backupReversed = FeatureOps::HelixReversed(*helix);
+			backupAxisFeature = FeatureOps::HelixAxisFeature(*helix);
 			backupReferences = helix->getSubValues();
 			backupReferenceNames = helix->getReferenceNames();
-			backupProfile = helix->getProfile();
+			backupProfile = GetProfile(*helix);
 		}
 
 		~Internal()
@@ -93,9 +95,9 @@ namespace MOON
 
 		int modeRow() const
 		{
-			const std::vector<HelixFeature::Mode>& modes = HelixFeature::allModes();
+			const std::vector<HelixMode>& modes = HelixModes();
 			for (int i = 0; i < static_cast<int>(modes.size()); ++i) {
-				if (modes[i] == helix->mode) {
+				if (modes[i] == FeatureOps::HelixModeOf(*helix)) {
 					return i;
 				}
 			}
@@ -104,9 +106,9 @@ namespace MOON
 
 		int axisRow() const
 		{
-			const std::vector<HelixFeature::AxisMode>& modes = HelixFeature::allAxisModes();
+			const std::vector<HelixAxisMode>& modes = HelixAxisModes();
 			for (int i = 0; i < static_cast<int>(modes.size()); ++i) {
-				if (modes[i] == helix->axisMode) {
+				if (modes[i] == FeatureOps::HelixAxisModeOf(*helix)) {
 					return i;
 				}
 			}
@@ -115,37 +117,38 @@ namespace MOON
 
 		QString profileText() const
 		{
-			if (helix->getProfile() == nullptr) {
+			if (GetProfile(*helix) == nullptr) {
 				return QObject::tr("none - pick the profile sketch");
 			}
-			return QString::fromStdString(helix->getProfile()->GetName());
+			return QString::fromStdString(GetProfile(*helix)->GetName());
 		}
 
 		QString axisText() const
 		{
-			if (helix->axisMode != HelixFeature::AxisMode::Reference) {
+			if (FeatureOps::HelixAxisModeOf(*helix) != HelixAxisMode::Reference) {
 				return QObject::tr("%1, through the origin of the sketch")
 					.arg(QString::fromStdString(
-						HelixFeature::axisModeLabel(helix->axisMode)));
+						HelixAxisModeLabel(FeatureOps::HelixAxisModeOf(*helix))));
 			}
-			if (helix->axisFeature == nullptr) {
+			Feature* axis = FeatureOps::HelixAxisFeature(*helix);
+			if (axis == nullptr) {
 				return QObject::tr("none picked yet - pick a datum line or an edge");
 			}
 			return QObject::tr("the picked line: %1")
-				.arg(QString::fromStdString(helix->axisFeature->GetName()));
+				.arg(QString::fromStdString(axis->GetName()));
 		}
 
 		friend HelixTask;
 		HelixTask* self = nullptr;
-		HelixFeature* helix = nullptr;
+		Feature* helix = nullptr;
 		bool isCreatedFeature = false;
 		EnumProperty* modeProperty = nullptr;
 		EnumProperty* axisProperty = nullptr;
 		QLabel* profileLabel = nullptr;
 		QLabel* axisLabel = nullptr;
 
-		HelixFeature::Mode backupMode = HelixFeature::Mode::PitchHeightAngle;
-		HelixFeature::AxisMode backupAxisMode = HelixFeature::AxisMode::Vertical;
+		HelixMode backupMode = HelixMode::PitchHeightAngle;
+		HelixAxisMode backupAxisMode = HelixAxisMode::Vertical;
 		double backupPitch = 10.0;
 		double backupHeight = 30.0;
 		double backupTurns = 3.0;
@@ -156,7 +159,7 @@ namespace MOON
 		Feature* backupAxisFeature = nullptr;
 		std::vector<std::string> backupReferences;
 		std::vector<std::vector<std::string>> backupReferenceNames;
-		SketcherFeature* backupProfile = nullptr;
+		Feature* backupProfile = nullptr;
 	};
 
 	HelixTask::HelixTask(QWidget* parent, int p_addSubType, Feature* p_feature)
@@ -205,14 +208,14 @@ namespace MOON
 		if (mInternal->helix == nullptr) {
 			return;
 		}
-		HelixFeature& feature = *mInternal->helix;
-		pitch->updateWidgetValue(feature.pitch);
-		height->updateWidgetValue(feature.height);
-		turns->updateWidgetValue(feature.turns);
-		angle->updateWidgetValue(feature.angle);
-		growth->updateWidgetValue(feature.growth);
-		leftHanded->updateWidgetValue(feature.leftHanded);
-		reversed->updateWidgetValue(feature.reversed);
+		Feature& feature = *mInternal->helix;
+		pitch->updateWidgetValue(static_cast<float>(FeatureOps::HelixPitch(feature)));
+		height->updateWidgetValue(static_cast<float>(FeatureOps::HelixHeight(feature)));
+		turns->updateWidgetValue(static_cast<float>(FeatureOps::HelixTurns(feature)));
+		angle->updateWidgetValue(static_cast<float>(FeatureOps::HelixAngle(feature)));
+		growth->updateWidgetValue(static_cast<float>(FeatureOps::HelixGrowth(feature)));
+		leftHanded->updateWidgetValue(FeatureOps::HelixLeftHanded(feature));
+		reversed->updateWidgetValue(FeatureOps::HelixReversed(feature));
 
 		// What a helix is made of: the profile, and the axis it winds around.
 		auto* references = new QWidget(this);
@@ -271,16 +274,16 @@ namespace MOON
 		});
 
 		if (mInternal->isCreatedFeature && ViewTool::getLastestActorSelected() != nullptr
-			&& feature.axisFeature == nullptr) {
+			&& FeatureOps::HelixAxisFeature(feature) == nullptr) {
 			// A datum line (or an edge of the body) picked before the panel was opened is
 			// the axis, so opening Additive Helix right after picking one needs no second
 			// click - and a sketch picked the same way stays the profile.
-			feature.axisMode = HelixFeature::AxisMode::Reference;
+			FeatureOps::SetHelixAxisMode(feature, HelixAxisMode::Reference);
 			applyPickedAxis();
-			if (feature.axisFeature == nullptr) {
+			if (FeatureOps::HelixAxisFeature(feature) == nullptr) {
 				// Nothing usable was selected after all: back to the sketch's own axis,
 				// which is what the panel shows as its default.
-				feature.axisMode = HelixFeature::AxisMode::Vertical;
+				FeatureOps::SetHelixAxisMode(feature, HelixAxisMode::Vertical);
 			}
 		}
 		refreshReferenceRows();
@@ -297,41 +300,41 @@ namespace MOON
 		if (mInternal->helix == nullptr) {
 			return QVariant();
 		}
-		HelixFeature& helix = *mInternal->helix;
+		Feature& helix = *mInternal->helix;
 		if (propertyName == "Helix:Axis") {
 			QList<QString> labels;
-			for (HelixFeature::AxisMode axis : HelixFeature::allAxisModes()) {
-				labels.push_back(HelixFeature::axisModeLabel(axis));
+			for (HelixAxisMode axis : HelixAxisModes()) {
+				labels.push_back(HelixAxisModeLabel(axis));
 			}
 			return QVariant::fromValue(labels);
 		}
 		if (propertyName == "Helix:Mode") {
 			QList<QString> labels;
-			for (HelixFeature::Mode mode : HelixFeature::allModes()) {
-				labels.push_back(HelixFeature::modeLabel(mode));
+			for (HelixMode mode : HelixModes()) {
+				labels.push_back(HelixModeLabel(mode));
 			}
 			return QVariant::fromValue(labels);
 		}
 		if (propertyName == "Helix:Pitch") {
-			return QVariant::fromValue(static_cast<float>(helix.pitch));
+			return QVariant::fromValue(static_cast<float>(FeatureOps::HelixPitch(helix)));
 		}
 		if (propertyName == "Helix:Height") {
-			return QVariant::fromValue(static_cast<float>(helix.height));
+			return QVariant::fromValue(static_cast<float>(FeatureOps::HelixHeight(helix)));
 		}
 		if (propertyName == "Helix:Turns") {
-			return QVariant::fromValue(static_cast<float>(helix.turns));
+			return QVariant::fromValue(static_cast<float>(FeatureOps::HelixTurns(helix)));
 		}
 		if (propertyName == "Helix:Angle") {
-			return QVariant::fromValue(static_cast<float>(helix.angle));
+			return QVariant::fromValue(static_cast<float>(FeatureOps::HelixAngle(helix)));
 		}
 		if (propertyName == "Helix:Growth") {
-			return QVariant::fromValue(static_cast<float>(helix.growth));
+			return QVariant::fromValue(static_cast<float>(FeatureOps::HelixGrowth(helix)));
 		}
 		if (propertyName == "Helix:LeftHanded") {
-			return QVariant::fromValue(helix.leftHanded);
+			return QVariant::fromValue(FeatureOps::HelixLeftHanded(helix));
 		}
 		if (propertyName == "Helix:Reversed") {
-			return QVariant::fromValue(helix.reversed);
+			return QVariant::fromValue(FeatureOps::HelixReversed(helix));
 		}
 		return QVariant();
 	}
@@ -341,51 +344,51 @@ namespace MOON
 		if (mInternal->helix == nullptr) {
 			return;
 		}
-		HelixFeature& helix = *mInternal->helix;
+		Feature& helix = *mInternal->helix;
 		bool changed = false;
 		if (propertyName == "Helix:Axis") {
-			const std::vector<HelixFeature::AxisMode>& axes = HelixFeature::allAxisModes();
+			const std::vector<HelixAxisMode>& axes = HelixAxisModes();
 			const int row = value.toInt();
 			if (row >= 0 && row < static_cast<int>(axes.size())) {
-				helix.axisMode = axes[row];
+				FeatureOps::SetHelixAxisMode(helix, axes[row]);
 				changed = true;
 			}
 		}
 		else
 		if (propertyName == "Helix:Mode") {
-			const std::vector<HelixFeature::Mode>& modes = HelixFeature::allModes();
+			const std::vector<HelixMode>& modes = HelixModes();
 			const int row = value.toInt();
 			if (row >= 0 && row < static_cast<int>(modes.size())) {
-				helix.mode = modes[row];
+				FeatureOps::SetHelixMode(helix, modes[row]);
 				changed = true;
 			}
 		}
 		else if (propertyName == "Helix:Pitch") {
-			helix.pitch = value.toFloat();
+			FeatureOps::SetHelixPitch(helix, value.toFloat());
 			changed = true;
 		}
 		else if (propertyName == "Helix:Height") {
-			helix.height = value.toFloat();
+			FeatureOps::SetHelixHeight(helix, value.toFloat());
 			changed = true;
 		}
 		else if (propertyName == "Helix:Turns") {
-			helix.turns = value.toFloat();
+			FeatureOps::SetHelixTurns(helix, value.toFloat());
 			changed = true;
 		}
 		else if (propertyName == "Helix:Angle") {
-			helix.angle = value.toFloat();
+			FeatureOps::SetHelixAngle(helix, value.toFloat());
 			changed = true;
 		}
 		else if (propertyName == "Helix:Growth") {
-			helix.growth = value.toFloat();
+			FeatureOps::SetHelixGrowth(helix, value.toFloat());
 			changed = true;
 		}
 		else if (propertyName == "Helix:LeftHanded") {
-			helix.leftHanded = value.toBool();
+			FeatureOps::SetHelixLeftHanded(helix, value.toBool());
 			changed = true;
 		}
 		else if (propertyName == "Helix:Reversed") {
-			helix.reversed = value.toBool();
+			FeatureOps::SetHelixReversed(helix, value.toBool());
 			changed = true;
 		}
 		if (changed && hasInitUi) {
@@ -417,22 +420,22 @@ namespace MOON
 			return;
 		}
 		// An existing helix goes back to what it was when the panel opened.
-		HelixFeature& helix = *mInternal->helix;
-		helix.mode = mInternal->backupMode;
-		helix.axisMode = mInternal->backupAxisMode;
-		helix.pitch = mInternal->backupPitch;
-		helix.height = mInternal->backupHeight;
-		helix.turns = mInternal->backupTurns;
-		helix.angle = mInternal->backupAngle;
-		helix.growth = mInternal->backupGrowth;
-		helix.leftHanded = mInternal->backupLeftHanded;
-		helix.reversed = mInternal->backupReversed;
-		helix.axisFeature = mInternal->backupAxisFeature;
+		Feature& helix = *mInternal->helix;
+		FeatureOps::SetHelixMode(helix, mInternal->backupMode);
+		FeatureOps::SetHelixAxisMode(helix, mInternal->backupAxisMode);
+		FeatureOps::SetHelixPitch(helix, mInternal->backupPitch);
+		FeatureOps::SetHelixHeight(helix, mInternal->backupHeight);
+		FeatureOps::SetHelixTurns(helix, mInternal->backupTurns);
+		FeatureOps::SetHelixAngle(helix, mInternal->backupAngle);
+		FeatureOps::SetHelixGrowth(helix, mInternal->backupGrowth);
+		FeatureOps::SetHelixLeftHanded(helix, mInternal->backupLeftHanded);
+		FeatureOps::SetHelixReversed(helix, mInternal->backupReversed);
+		FeatureOps::SetHelixAxisFeature(helix, mInternal->backupAxisFeature);
 		helix.setSubValues(mInternal->backupReferences);
 		helix.setReferenceNames(mInternal->backupReferenceNames);
-		helix.setProfile(mInternal->backupProfile);
+		FeatureOps::SetProfile(helix, mInternal->backupProfile);
 		helix.execute();
-		helix.GetComponent<Core::ECS::Components::CTopoShape>()->discretizationShape();
+		FeatureOps::RefreshShapeDisplay(helix);
 	}
 
 	void HelixTask::onSelectEdge(const std::vector<Part::TopoShape>& edge)
@@ -454,15 +457,15 @@ namespace MOON
 		if (mInternal->helix == nullptr) {
 			return;
 		}
-		SketcherFeature* sketch
-			= dynamic_cast<SketcherFeature*>(ViewTool::getSelectedFeature());
+		Feature* sketch
+			= FeatureOps::AsSketch(ViewTool::getSelectedFeature());
 		if (sketch == nullptr) {
 			CORE_WARN(
 				"[Helix] {0}: select the profile sketch in the tree first",
 				mInternal->helix->GetName());
 			return;
 		}
-		mInternal->helix->setProfile(sketch);
+		MOON::SetProfile(*mInternal->helix, sketch);
 		refreshReferenceRows();
 		updatePreview();
 	}
@@ -472,15 +475,15 @@ namespace MOON
 		if (mInternal->helix == nullptr) {
 			return;
 		}
-		HelixFeature& helix = *mInternal->helix;
-		if (helix.axisMode != HelixFeature::AxisMode::Reference) {
+		Feature& helix = *mInternal->helix;
+		if (FeatureOps::HelixAxisModeOf(helix) != HelixAxisMode::Reference) {
 			// Only this choice looks at a picked line (see HelixFeature::resolveAxis):
 			// saying so is better than taking the pick and quietly not using it.
 			CORE_WARN(
 				"[Helix] {0}: the axis is '{1}' - choose 'Pick a reference (datum line or "
 				"edge)' in Axis first, or the picked line is ignored",
 				helix.GetName(),
-				HelixFeature::axisModeLabel(helix.axisMode));
+				HelixAxisModeLabel(FeatureOps::HelixAxisModeOf(helix)));
 			return;
 		}
 		Core::SceneSystem::Scene* scene = GetSceneView.GetScene();
@@ -490,14 +493,14 @@ namespace MOON
 		Feature* axis = nullptr;
 		std::string reference;
 		for (const SelectID& id : SelectionManager::instance().getSelect()) {
-			Core::ECS::Actor* actor = scene->FindActorByID(id);
+			Core::ECS::Actor* actor = scene->GetActor(id.entity);
 			if (actor == nullptr) {
 				continue;
 			}
 			std::string picked;
 			Feature* feature = featureOfSelectedActor(*actor, picked);
 			if (feature == nullptr || feature == &helix
-				|| feature == helix.getProfile()) {
+				|| feature == GetProfile(helix)) {
 				continue;
 			}
 			axis = feature;
@@ -516,7 +519,7 @@ namespace MOON
 				helix.GetName());
 			return;
 		}
-		helix.axisFeature = axis;
+		FeatureOps::SetHelixAxisFeature(helix, axis);
 		helix.setSubValues(reference.empty() ? std::vector<std::string>()
 		                                     : std::vector<std::string>{ reference });
 		helix.setReferenceNames(std::vector<std::vector<std::string>>(
@@ -530,11 +533,11 @@ namespace MOON
 		if (mInternal->helix == nullptr) {
 			return;
 		}
-		mInternal->helix->axisFeature = nullptr;
+		FeatureOps::SetHelixAxisFeature(*mInternal->helix, nullptr);
 		// With the picked line gone the axis is one of the sketch's own again: clearing
 		// leaves the helix on the in-plane one rather than on a reference that is not
 		// there any more.
-		mInternal->helix->axisMode = HelixFeature::AxisMode::Vertical;
+		FeatureOps::SetHelixAxisMode(*mInternal->helix, HelixAxisMode::Vertical);
 		mInternal->helix->setSubValues({});
 		mInternal->helix->setReferenceNames({});
 		refreshReferenceRows();

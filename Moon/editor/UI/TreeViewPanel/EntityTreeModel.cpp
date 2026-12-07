@@ -2,6 +2,7 @@
 #include "editor/Language.h"
 #include "Core/Global/ServiceLocator.h"
 #include "core/component/CTopoShape.h"
+#include "Core/ECS/Actor.h"
 #include "Core/SceneSystem/Scene.h"
 #include "renderer/Context.h"
 #include "treeViewpanel.h"
@@ -10,6 +11,9 @@
 #include "core/log.h"
 #include "feature/Feature.h"
 #include "feature/FeatureBody.h"
+#include "feature/FeatureOps.h"
+#include <Ecs/EntityInfoManager.h>
+#include <Ecs/TransformManager.h>
 #include <algorithm>
 #include <functional>
 #include <unordered_map>
@@ -17,6 +21,124 @@
 #include <QTimer>
 
 namespace MOON {
+
+	namespace
+	{
+		/** The scene the tree is showing. The rows read everything they display through it. */
+		Core::SceneSystem::Scene* CurrentScene()
+		{
+			return GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
+		}
+
+		/** The editor object an entity stands for, or null when no scene knows it (an entity
+		 * of a scene that has been replaced, an actor that never joined one). Only the CAD
+		 * features need it: their chain, their names and their bodies live outside the ECS. */
+		Core::ECS::Actor* ActorOf(::Ecs::Entity p_entity)
+		{
+			if (p_entity.isNull())
+			{
+				return nullptr;
+			}
+			Core::SceneSystem::Scene* scene = CurrentScene();
+			return scene != nullptr ? scene->GetActor(p_entity) : nullptr;
+		}
+
+		/** What a row shows as its name. An actor that has joined a scene has a row in the
+		 * info manager; one that has not carries its name on the editor object until then
+		 * (see TreeViewSync: a feature tells the tree about itself right away). */
+		std::string EntityName(::Ecs::Entity p_entity)
+		{
+			Core::SceneSystem::Scene* scene = CurrentScene();
+			if (scene == nullptr || p_entity.isNull())
+			{
+				return {};
+			}
+			::Ecs::EntityInfoManager& infos = scene->GetEntityInfoManager();
+			if (infos.HasComponent(p_entity))
+			{
+				return infos.GetName(p_entity);
+			}
+			Core::ECS::Actor* actor = scene->GetActor(p_entity);
+			return actor != nullptr ? actor->GetName() : std::string();
+		}
+
+		std::string EntityTag(::Ecs::Entity p_entity)
+		{
+			Core::SceneSystem::Scene* scene = CurrentScene();
+			if (scene == nullptr || p_entity.isNull())
+			{
+				return {};
+			}
+			::Ecs::EntityInfoManager& infos = scene->GetEntityInfoManager();
+			if (infos.HasComponent(p_entity))
+			{
+				return infos.GetTag(p_entity);
+			}
+			Core::ECS::Actor* actor = scene->GetActor(p_entity);
+			return actor != nullptr ? actor->GetTag() : std::string();
+		}
+
+		bool EntityIsActive(::Ecs::Entity p_entity)
+		{
+			Core::SceneSystem::Scene* scene = CurrentScene();
+			if (scene == nullptr || p_entity.isNull())
+			{
+				return false;
+			}
+			::Ecs::EntityInfoManager& infos = scene->GetEntityInfoManager();
+			if (infos.HasComponent(p_entity))
+			{
+				return infos.IsActive(p_entity);
+			}
+			Core::ECS::Actor* actor = scene->GetActor(p_entity);
+			return actor != nullptr ? actor->IsActive() : false;
+		}
+
+		/** The transform column: the tree's hierarchy is the one the transform manager holds. */
+		::Ecs::TransformManager* Transforms()
+		{
+			Core::SceneSystem::Scene* scene = CurrentScene();
+			return scene != nullptr ? &scene->GetTransformManager() : nullptr;
+		}
+
+		::Ecs::TransformManager::Instance InstanceOf(::Ecs::Entity p_entity)
+		{
+			::Ecs::TransformManager* transforms = Transforms();
+			return transforms != nullptr ? transforms->GetInstance(p_entity) : 0;
+		}
+
+		bool HasParent(::Ecs::Entity p_entity)
+		{
+			::Ecs::TransformManager* transforms = Transforms();
+			const ::Ecs::TransformManager::Instance i = InstanceOf(p_entity);
+			return transforms != nullptr && i != 0 && transforms->GetParent(i) != 0;
+		}
+
+		/** The children of an entity, oldest first - the order the rows are listed in.
+		 *
+		 * The transform manager keeps its children in a singly linked list whose head is the
+		 * *newest* child (InsertNode inserts first), so the walk itself comes out backwards;
+		 * the tree has always listed them in the order they were made, so it is turned round
+		 * here. */
+		std::vector<::Ecs::Entity> ChildrenOf(::Ecs::Entity p_entity)
+		{
+			std::vector<::Ecs::Entity> children;
+			::Ecs::TransformManager* transforms = Transforms();
+			const ::Ecs::TransformManager::Instance i = InstanceOf(p_entity);
+			if (transforms == nullptr || i == 0)
+			{
+				return children;
+			}
+			for (auto child = transforms->GetFirstChild(i);
+				child != 0;
+				child = transforms->GetNextSibling(child))
+			{
+				children.push_back(transforms->GetEntity(child));
+			}
+			std::reverse(children.begin(), children.end());
+			return children;
+		}
+	}
 
 	class EntityTreeModel::EntityTreeModelInternal {
 	public:
@@ -80,7 +202,7 @@ namespace MOON {
 		QStandardItem* sceneRoot = nullptr;
 		QStandardItem* sketcherRoot = nullptr;
 		std::unordered_map<std::string, QIcon>mIconMaps;
-		std::unordered_map<Core::ECS::Actor*, QStandardItem*>actorToItem;
+		std::unordered_map<::Ecs::Entity, QStandardItem*, utils::Entity::Hasher> entityToItem;
 
 	};
 	EntityTreeModel::EntityTreeModel(TreeViewPanel* parent) :
@@ -140,67 +262,65 @@ namespace MOON {
 	{
 		m_itemPool.release(item);
 	}
-	void EntityTreeModel::notifyActorsCreated(const std::vector<Core::ECS::Actor*>& actors)
+	void EntityTreeModel::notifyEntitiesCreated(const std::vector<::Ecs::Entity>& entities)
 	{
-		if (actors.empty()) return;
+		if (entities.empty()) return;
 
 		if (m_batchMode) {
 			// 批量模式：收集操作
 			PendingOperation op;
 			op.type = PendingOperation::Add;
-			op.actors = actors;
+			op.entities = entities;
 			m_pendingOps.push_back(std::move(op));
 			return;
 		}
 
 		// 直接处理
-		processBatchAdd(actors);
+		processBatchAdd(entities);
 	}
-	void EntityTreeModel::notifyActorsRemoved(const std::vector<Core::ECS::Actor*>& actors)
+	void EntityTreeModel::notifyEntitiesRemoved(const std::vector<::Ecs::Entity>& entities)
 	{
-		if (actors.empty()) return;
+		if (entities.empty()) return;
 
 		if (m_batchMode) {
 			PendingOperation op;
 			op.type = PendingOperation::Remove;
-			op.actors = actors;
+			op.entities = entities;
 			m_pendingOps.push_back(std::move(op));
 			return;
 		}
 
-		processBatchRemove(actors);
+		processBatchRemove(entities);
 	}
-	void EntityTreeModel::notifyActorsModified(const std::vector<Core::ECS::Actor*>& actors)
+	void EntityTreeModel::notifyEntitiesModified(const std::vector<::Ecs::Entity>& entities)
 	{
-		if (actors.empty()) return;
+		if (entities.empty()) return;
 
 		if (m_batchMode) {
 			PendingOperation op;
 			op.type = PendingOperation::Modify;
-			op.actors = actors;
+			op.entities = entities;
 			m_pendingOps.push_back(std::move(op));
 			return;
 		}
-		processBatchModify(actors);
+		processBatchModify(entities);
 	}
-	void EntityTreeModel::notifyActorCreated(Core::ECS::Actor* actor)
+	void EntityTreeModel::notifyEntityCreated(::Ecs::Entity entity)
 	{
+		if (entity.isNull()) return;
+
 		if (m_batchMode) {
 			// 合并到批量操作
-			bool found = false;
 			for (auto& op : m_pendingOps) {
 				if (op.type == PendingOperation::Add) {
-					op.actors.push_back(actor);
-					found = true;
-					break;
+					op.entities.push_back(entity);
+					return;
 				}
 			}
-			if (!found) {
-				PendingOperation op;
-				op.type = PendingOperation::Add;
-				op.actors.push_back(actor);
-				m_pendingOps.push_back(op);
-			}
+			PendingOperation op;
+			op.type = PendingOperation::Add;
+			op.entities.push_back(entity);
+			m_pendingOps.push_back(op);
 			return;
 		}
 
@@ -214,24 +334,26 @@ namespace MOON {
 		// 添加到待处理列表
 		PendingOperation op;
 		op.type = PendingOperation::Add;
-		op.actors = { actor };
+		op.entities = { entity };
 		m_pendingOps.push_back(op);
 
 		m_pendingTimer->start(50);  // 50ms内所有更新合并为一次
 	}
-	void EntityTreeModel::notifyActorRemoved(Core::ECS::Actor* actor)
+	void EntityTreeModel::notifyEntityRemoved(::Ecs::Entity entity)
 	{
+		if (entity.isNull()) return;
+
 		if (m_batchMode) {
 			// 合并到批量操作
 			for (auto& op : m_pendingOps) {
 				if (op.type == PendingOperation::Remove) {
-					op.actors.push_back(actor);
+					op.entities.push_back(entity);
 					return;
 				}
 			}
 			PendingOperation op;
 			op.type = PendingOperation::Remove;
-			op.actors = { actor };
+			op.entities = { entity };
 			m_pendingOps.push_back(op);
 			return;
 		}
@@ -239,7 +361,7 @@ namespace MOON {
 		// 使用延迟合并
 		PendingOperation op;
 		op.type = PendingOperation::Remove;
-		op.actors = { actor };
+		op.entities = { entity };
 		m_pendingOps.push_back(op);
 
 		if (m_pendingTimer) {
@@ -266,7 +388,7 @@ namespace MOON {
 	}
 	void EntityTreeModel::onSceneRootChange()
 	{
-		Core::SceneSystem::Scene* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
+		Core::SceneSystem::Scene* scene = CurrentScene();
 		if (scene == nullptr) {
 			return;
 		}
@@ -274,10 +396,12 @@ namespace MOON {
 		mInternal->mTreeView->clearLastHoverIndex();
 		mInternal->manaulCheck = false;
 		mInternal->sceneRoot->removeRows(0, mInternal->sceneRoot->rowCount());
-		mInternal->actorToItem.clear();
-		auto& actors = scene->GetActors();
+		mInternal->entityToItem.clear();
+		// The entities of the scene are what the tree shows - one row per actor, in the
+		// order they were created in.
+		const std::vector<::Ecs::Entity>& entities = scene->GetEntities();
 		beginBatchOperation();
-		notifyActorsCreated(actors);
+		notifyEntitiesCreated(entities);
 		
 		endBatchOperation();
 	
@@ -286,44 +410,44 @@ namespace MOON {
 	void EntityTreeModel::processPendingUpdates()
 	{
 		if (m_pendingOps.empty()) return;
-		// 🔥 合并操作（同类型且同Actor只保留最后一次）
-		std::unordered_map<Core::ECS::Actor*, PendingOperation::Type> lastOp;
+		// 🔥 合并操作（同类型且同Entity只保留最后一次）
+		std::unordered_map<::Ecs::Entity, PendingOperation::Type, utils::Entity::Hasher> lastOp;
 		// 从后往前遍历，保留最后一次操作
 		for (auto it = m_pendingOps.rbegin(); it != m_pendingOps.rend(); ++it) {
-			for (auto* actor : it->actors) {
-				if (lastOp.find(actor) == lastOp.end()) {
-					lastOp[actor] = it->type;
+			for (auto entity : it->entities) {
+				if (lastOp.find(entity) == lastOp.end()) {
+					lastOp[entity] = it->type;
 				}
 				else if (it->type== PendingOperation::Type::Remove) {
-					lastOp[actor] = it->type;
+					lastOp[entity] = it->type;
 				}
 			}
 		}
 
 		// 按类型分组处理
-		std::vector<Core::ECS::Actor*> toAdd;
-		std::vector<Core::ECS::Actor*> toRemove;
-		std::vector<Core::ECS::Actor*> toModify;
+		std::vector<::Ecs::Entity> toAdd;
+		std::vector<::Ecs::Entity> toRemove;
+		std::vector<::Ecs::Entity> toModify;
 
-		// Walked in the order the actors were queued in rather than over the map: the
-		// map only says *what* happened to each actor, and its own order is a hash
+		// Walked in the order the entities were queued in rather than over the map: the
+		// map only says *what* happened to each entity, and its own order is a hash
 		// order, which is how the features of a document that was just read ended up
 		// in the tree in an order that was not the one they were built in.
-		std::unordered_set<Core::ECS::Actor*> queued;
+		std::unordered_set<::Ecs::Entity, utils::Entity::Hasher> queued;
 		for (const PendingOperation& op : m_pendingOps) {
-			for (Core::ECS::Actor* actor : op.actors) {
-				if (!queued.insert(actor).second) {
+			for (::Ecs::Entity entity : op.entities) {
+				if (!queued.insert(entity).second) {
 					continue;  // already placed by its first appearance
 				}
-				switch (lastOp[actor]) {
+				switch (lastOp[entity]) {
 				case PendingOperation::Add:
-					toAdd.push_back(actor);
+					toAdd.push_back(entity);
 					break;
 				case PendingOperation::Remove:
-					toRemove.push_back(actor);
+					toRemove.push_back(entity);
 					break;
 				case PendingOperation::Modify:
-					toModify.push_back(actor);
+					toModify.push_back(entity);
 					break;
 				}
 			}
@@ -351,12 +475,10 @@ namespace MOON {
 	{
 		return mInternal->sceneRoot;
 	}
-	QStandardItem* EntityTreeModel::actorItem(Core::ECS::Actor* actor)
+	QStandardItem* EntityTreeModel::entityItem(::Ecs::Entity p_entity)
 	{
-		if (mInternal->actorToItem.find(actor) != mInternal->actorToItem.end()) {
-			return mInternal->actorToItem[actor];
-		}
-		return nullptr;
+		auto found = mInternal->entityToItem.find(p_entity);
+		return found != mInternal->entityToItem.end() ? found->second : nullptr;
 	}
 	// 同步子节点状态（父节点勾选/取消时调用）
 	void syncChildItems(QStandardItem* parent, Qt::CheckState state) {
@@ -425,22 +547,27 @@ namespace MOON {
 		}
 
 		if (item->isCheckable()) {
-			Core::ECS::Actor* actor = static_cast<Core::ECS::Actor*>(item->data(Qt::UserRole).value<void*>());
-			if (actor) {
-				Qt::CheckState currentState = item->checkState();
-				if (currentState == Qt::Checked) {
-					actor->SetActive(true);
+			const ::Ecs::Entity entity = getEntityFromItem(item);
+			if (!entity.isNull()) {
+				const bool checked = item->checkState() == Qt::Checked;
+				// The eye below the row's name. It goes through the editor object when there
+				// is one, because switching an actor off is not only its own flag: the
+				// descendants follow it and the enable/disable callbacks run (see
+				// Actor::SetActive). The manager is the fallback for a row whose actor is
+				// already gone.
+				if (Core::ECS::Actor* actor = ActorOf(entity)) {
+					actor->SetActive(checked);
 				}
-				else //if (currentState == Qt::Unchecked)
-				{
-					actor->SetActive(false);
+				else if (Core::SceneSystem::Scene* scene = CurrentScene()) {
+					scene->GetEntityInfoManager().SetActiveSelf(entity, checked);
 				}
 				// Walk up the hierarchy and refresh the TopoShape render buffer
 				// whenever any node of a topo actor is toggled. The topology
 				// leaves (Face_*/Edge_*) can now live at arbitrary depth below
 				// the topo actor (Solid/Shell groups), so a plain parent lookup
 				// is no longer enough.
-				for (Core::ECS::Actor* cur = actor; cur; cur = cur->HasParent() ? cur->GetParent() : nullptr) {
+				for (Core::ECS::Actor* cur = ActorOf(entity);
+					cur; cur = cur->HasParent() ? cur->GetParent() : nullptr) {
 					if (cur->HasComponent("CTopoShape")) {
 						cur->GetComponent<::Core::ECS::Components::CTopoShape>()->updateChildBuffer();
 						break;
@@ -450,48 +577,54 @@ namespace MOON {
 		}
 		isProcessing = false;
 	}
-	void EntityTreeModel::processBatchAdd(const std::vector<Core::ECS::Actor*>& actors)
+	void EntityTreeModel::processBatchAdd(const std::vector<::Ecs::Entity>& entities)
 	{
-		for (int i = 0; i < actors.size(); i++) {
-			if (!actors[i]->HasParent()) {
-				std::vector <QStandardItem*> root = { mInternal->sceneRoot };
-				std::vector<Core::ECS::Actor*> s = { actors[i] };
-				while (!s.empty()) {
-					Core::ECS::Actor* cur = s.back(); s.pop_back();
-					QStandardItem* parent = root.back(); root.pop_back();
-					QStandardItem* temp = m_itemPool.acquire();;
-					mInternal->actorToItem[cur] = temp;
-					auto name = cur->GetName();
-					auto tag = cur->GetTag();
-					temp->setText(QString::fromStdString(name));
-					if (mInternal->mIconMaps.find(tag) != mInternal->mIconMaps.end()) {
-						temp->setIcon(mInternal->mIconMaps[tag]);
-					}
-					temp->setCheckable(true);
-					temp->setCheckState(cur->IsActive()?Qt::Checked:Qt::Unchecked);
-					temp->setData(QVariant::fromValue((void*)cur), Qt::UserRole);
-					// The feature this row stands for, stamped while the actor is alive:
-					// the sort below reads it back instead of following the pointer.
-					if (Feature* feature = dynamic_cast<Feature*>(cur)) {
-						temp->setData(QVariant::fromValue(static_cast<void*>(feature)), kFeatureRole);
-					}
-					parent->appendRow( temp);
+		struct PendingAdd
+		{
+			::Ecs::Entity entity;
+			QStandardItem* parent = nullptr;
+		};
 
-					QModelIndex index = this->indexFromItem(temp);
-					std::vector<Core::ECS::Actor*>& childList = cur->GetChildren();
-					if (childList.size() > 0) {
-						for (int i = childList.size() - 1;i >= 0;i--) {
-							s.push_back(childList[i]);
-							root.push_back(temp);
-						}
-					}
+		for (const ::Ecs::Entity root : entities) {
+			if (HasParent(root)) {
+				continue;  // its parent's row carries it
+			}
+			std::vector<PendingAdd> stack;
+			stack.push_back({ root, mInternal->sceneRoot });
+			while (!stack.empty()) {
+				const PendingAdd current = stack.back();
+				stack.pop_back();
 
+				QStandardItem* temp = m_itemPool.acquire();
+				mInternal->entityToItem[current.entity] = temp;
+				const std::string name = EntityName(current.entity);
+				const std::string tag = EntityTag(current.entity);
+				temp->setText(QString::fromStdString(name));
+				if (mInternal->mIconMaps.find(tag) != mInternal->mIconMaps.end()) {
+					temp->setIcon(mInternal->mIconMaps[tag]);
+				}
+				temp->setCheckable(true);
+				temp->setCheckState(EntityIsActive(current.entity) ? Qt::Checked : Qt::Unchecked);
+				temp->setData(QVariant::fromValue(current.entity.getId()), Qt::UserRole);
+				// The feature this row stands for - asked by entity (feature/FeatureOps.h), so the
+				// row keeps answering after the feature stops being an actor. Stamped while the
+				// actor is alive: the sort below reads it back instead of following the pointer.
+				if (Feature* feature = FeatureOps::FeatureOfEntity(current.entity)) {
+					temp->setData(QVariant::fromValue(static_cast<void*>(feature)), kFeatureRole);
+				}
+				current.parent->appendRow(temp);
+
+				const std::vector<::Ecs::Entity> childList = ChildrenOf(current.entity);
+				// Reversed, so the first child is the one that comes out first: the stack
+				// hands them out in the opposite order they were pushed in.
+				for (auto it = childList.rbegin(); it != childList.rend(); ++it) {
+					stack.push_back({ *it, temp });
 				}
 			}
 		}
 		// 统计
-		m_stats.totalCreated += actors.size();
-		m_stats.poolHitCount += actors.size();
+		m_stats.totalCreated += static_cast<int>(entities.size());
+		m_stats.poolHitCount += static_cast<int>(entities.size());
 		sortFeatureItems();
 	}
 	/** The features at the scene root are listed in the order they are built in, the
@@ -590,22 +723,22 @@ namespace MOON {
 		};
 		sortUnder(mInternal->sceneRoot);
 	}
-	void EntityTreeModel::processBatchRemove(const std::vector<Core::ECS::Actor*>& actors)
+	void EntityTreeModel::processBatchRemove(const std::vector<::Ecs::Entity>& entities)
 	{
 		std::vector<QStandardItem*> rootItem;
-		//remove actors
-		for (int i = 0;i < actors.size();i++) {
-			auto it = mInternal->actorToItem.find(actors[i]);
-			if (it != mInternal->actorToItem.end()) {
+		//remove entities
+		for (::Ecs::Entity entity : entities) {
+			auto it = mInternal->entityToItem.find(entity);
+			if (it != mInternal->entityToItem.end()) {
 				std::vector<QStandardItem*>stack;
 				QStandardItem* curRootItem = it->second;
 				rootItem.push_back(curRootItem);
 				stack.push_back(curRootItem);
 				while (!stack.empty()) {
 					QStandardItem* item = stack.back();stack.pop_back();
-					Core::ECS::Actor* actor = static_cast<Core::ECS::Actor*>(item->data(Qt::UserRole).value<void*>());
-					if (actor) {
-						mInternal->actorToItem.erase(actor);
+					const ::Ecs::Entity rowEntity = getEntityFromItem(item);
+					if (!rowEntity.isNull()) {
+						mInternal->entityToItem.erase(rowEntity);
 					}
 					int rowCnt = item->rowCount();
 					for (int i = 0;i < rowCnt;i++) {
@@ -617,30 +750,17 @@ namespace MOON {
 		}
 		//remove QStandardItem
 		for (int i = 0;i < rootItem.size();i++) {
-			std::vector<QStandardItem*>stack;
 			QStandardItem* curRootItem = rootItem[i];
-			//stack.push_back(curRootItem);
 			curRootItem->parent()->removeRow(curRootItem->row());
-			//while (!stack.empty()) {
-			//	QStandardItem* item = stack.back();stack.pop_back();
-			//	int rowCnt = item->rowCount();
-			//	for (int i = 0;i < rowCnt;i++) {
-			//		QStandardItem* child = item->child(i);
-			//		item->takeChild(i);
-			//		stack.push_back(child);
-			//	}
-			//	// 🔥 回收Item到池中
-			//	m_itemPool.release(item);
-			//	m_stats.totalRemoved++;
-			//}
 		}
+		m_stats.totalRemoved += static_cast<int>(rootItem.size());
 	}
-	void EntityTreeModel::processBatchModify(const std::vector<Core::ECS::Actor*>& actors)
+	void EntityTreeModel::processBatchModify(const std::vector<::Ecs::Entity>& entities)
 	{
 		// 处理修改（名称、tag、激活状态等）
-		for (auto* actor : actors) {
-			auto it = mInternal->actorToItem.find(actor);
-			if (it != mInternal->actorToItem.end()) {
+		for (::Ecs::Entity entity : entities) {
+			auto it = mInternal->entityToItem.find(entity);
+			if (it != mInternal->entityToItem.end()) {
 				QStandardItem* item = it->second;
 
 				// 更新名称
@@ -650,7 +770,7 @@ namespace MOON {
 				//}
 
 				// 更新激活状态
-				bool active = actor->IsActive();
+				const bool active = EntityIsActive(entity);
 				Qt::CheckState newState = active ? Qt::Checked : Qt::Unchecked;
 				if (item->checkState() != newState) {
 					item->setCheckState(newState);
@@ -667,66 +787,76 @@ namespace MOON {
 			}
 		}
 	}
-	QStandardItem* EntityTreeModel::createItemFromActor(Core::ECS::Actor* actor)
+	QStandardItem* EntityTreeModel::createItemFromEntity(::Ecs::Entity entity)
 	{
-		if (!actor) return nullptr;
+		if (entity.isNull()) return nullptr;
 
 		QStandardItem* item = m_itemPool.acquire();
 
-		item->setText(QString::fromStdString(actor->GetName()));
+		const std::string tag = EntityTag(entity);
+		item->setText(QString::fromStdString(EntityName(entity)));
 
-		auto tag = actor->GetTag();
 		auto it = mInternal->mIconMaps.find(tag);
 		if (it != mInternal->mIconMaps.end()) {
 			item->setIcon(it->second);
 		}
 
 		item->setCheckable(true);
-		item->setCheckState(actor->IsActive() ? Qt::Checked : Qt::Unchecked);
-		item->setData(QVariant::fromValue((void*)actor), Qt::UserRole);
-		if (Feature* feature = dynamic_cast<Feature*>(actor)) {
+		item->setCheckState(EntityIsActive(entity) ? Qt::Checked : Qt::Unchecked);
+		item->setData(QVariant::fromValue(entity.getId()), Qt::UserRole);
+		// The editor object is only resolved here, while the actor is known to be alive,
+		// and only its two CAD facts are kept: no pointer to it is stored on the row.
+		// The feature is asked by entity (feature/FeatureOps.h), which is what a row can ask
+		// after the feature itself stops being an actor.
+		Core::ECS::Actor* actor = ActorOf(entity);
+		Feature* feature = FeatureOps::FeatureOfEntity(entity);
+		if (feature != nullptr) {
 			item->setData(QVariant::fromValue(static_cast<void*>(feature)), kFeatureRole);
 		}
 		// Whether this row carries a name of its own (see flags()): the actor is alive
 		// here, and the answer is kept on the item so that painting a row never has to
 		// follow the pointer again - a row can outlive the actor it stands for.
 		item->setData(
-			dynamic_cast<Feature*>(actor) != nullptr || actor->GetTag() == "Body",
+			feature != nullptr || tag == "Body",
 			kRenamableRole
 		);
 		return item;
 	}
-	void EntityTreeModel::addActorToTree(Core::ECS::Actor* actor, QStandardItem* parent)
+	void EntityTreeModel::addEntityToTree(::Ecs::Entity entity, QStandardItem* parent)
 	{
-		if (!actor) return;
+		if (entity.isNull()) return;
 
-		QStandardItem* item = createItemFromActor(actor);
+		QStandardItem* item = createItemFromEntity(entity);
 		if (!item) return;
 
-		mInternal->actorToItem[actor] = item;
+		mInternal->entityToItem[entity] = item;
 
 		if (parent) {
 			parent->appendRow(item);
 		}
-		else if (actor->HasParent()) {
-			auto parentIt = mInternal->actorToItem.find(actor->GetParent());
-			if (parentIt != mInternal->actorToItem.end()) {
-				parentIt->second->appendRow(item);
-			}
-			else {
-				mInternal->sceneRoot->appendRow(item);
-			}
-		}
 		else {
-			mInternal->sceneRoot->appendRow(item);
+			// Under the row of its parent entity, or at the root when that row is not
+			// there (its parent is not in the tree at all).
+			QStandardItem* parentItem = nullptr;
+			if (HasParent(entity)) {
+				if (::Ecs::TransformManager* transforms = Transforms()) {
+					const ::Ecs::TransformManager::Instance i = InstanceOf(entity);
+					const ::Ecs::TransformManager::Instance parentInstance =
+						transforms->GetParent(i);
+					if (parentInstance != 0) {
+						parentItem = entityItem(transforms->GetEntity(parentInstance));
+					}
+				}
+			}
+			(parentItem != nullptr ? parentItem : mInternal->sceneRoot)->appendRow(item);
 		}
 	}
-	void EntityTreeModel::removeActorFromTree(Core::ECS::Actor* actor)
+	void EntityTreeModel::removeEntityFromTree(::Ecs::Entity entity)
 	{
-		if (!actor) return;
+		if (entity.isNull()) return;
 
-		auto it = mInternal->actorToItem.find(actor);
-		if (it == mInternal->actorToItem.end()) return;
+		auto it = mInternal->entityToItem.find(entity);
+		if (it == mInternal->entityToItem.end()) return;
 
 		QStandardItem* item = it->second;
 		QStandardItem* parent = item->parent();
@@ -744,32 +874,32 @@ namespace MOON {
 			}
 		}
 
-		mInternal->actorToItem.erase(it);
+		mInternal->entityToItem.erase(it);
 		m_itemPool.release(item);
 	}
-	void EntityTreeModel::updateActorInTree(Core::ECS::Actor* actor)
+	void EntityTreeModel::updateEntityInTree(::Ecs::Entity entity)
 	{
-		if (!actor) return;
+		if (entity.isNull()) return;
 
-		auto it = mInternal->actorToItem.find(actor);
-		if (it == mInternal->actorToItem.end()) return;
+		auto it = mInternal->entityToItem.find(entity);
+		if (it == mInternal->entityToItem.end()) return;
 
 		QStandardItem* item = it->second;
 
 		// 更新名称
-		QString newName = QString::fromStdString(actor->GetName());
+		QString newName = QString::fromStdString(EntityName(entity));
 		if (item->text() != newName) {
 			item->setText(newName);
 		}
 
 		// 更新激活状态
-		Qt::CheckState newState = actor->IsActive() ? Qt::Checked : Qt::Unchecked;
+		Qt::CheckState newState = EntityIsActive(entity) ? Qt::Checked : Qt::Unchecked;
 		if (item->checkState() != newState) {
 			item->setCheckState(newState);
 		}
 
 		// 更新图标
-		auto tag = actor->GetTag();
+		const std::string tag = EntityTag(entity);
 		auto iconIt = mInternal->mIconMaps.find(tag);
 		if (iconIt != mInternal->mIconMaps.end()) {
 			if (item->icon().cacheKey() != iconIt->second.cacheKey()) {
@@ -777,52 +907,52 @@ namespace MOON {
 			}
 		}
 	}
-	Core::ECS::Actor* EntityTreeModel::getActorFromItem(QStandardItem* item)
+	::Ecs::Entity EntityTreeModel::getEntityFromItem(QStandardItem* item) const
 	{
-		if (!item) return nullptr;
-		return static_cast<Core::ECS::Actor*>(item->data(Qt::UserRole).value<void*>());
+		if (!item) return ::Ecs::Entity{};
+		return ::Ecs::Entity::import(static_cast<int32_t>(item->data(Qt::UserRole).toUInt()));
 	}
-	void EntityTreeModel::updateActorName(Core::ECS::Actor* p_actor)
+	void EntityTreeModel::updateEntityName(::Ecs::Entity p_entity)
 	{
-		if (mInternal == nullptr || p_actor == nullptr) {
+		if (mInternal == nullptr || p_entity.isNull()) {
 			return;
 		}
-		const auto found = mInternal->actorToItem.find(p_actor);
-		if (found == mInternal->actorToItem.end() || found->second == nullptr) {
+		const auto found = mInternal->entityToItem.find(p_entity);
+		if (found == mInternal->entityToItem.end() || found->second == nullptr) {
 			return;
 		}
 		// The name an item was made with is its text; renaming an actor does not tell the
 		// item, so it is written over here.
-		found->second->setText(QString::fromStdString(p_actor->GetName()));
+		found->second->setText(QString::fromStdString(EntityName(p_entity)));
 	}
 
-	void EntityTreeModel::startRename(Core::ECS::Actor* p_actor)
+	void EntityTreeModel::startRename(::Ecs::Entity p_entity)
 	{
-		if (mInternal == nullptr || p_actor == nullptr || mInternal->mTreeView == nullptr) {
+		if (mInternal == nullptr || p_entity.isNull() || mInternal->mTreeView == nullptr) {
 			CORE_WARN(
-				"[TreeView] cannot rename: model {0}, actor {1}, view {2}",
+				"[TreeView] cannot rename: model {0}, entity {1}, view {2}",
 				mInternal != nullptr,
-				p_actor != nullptr,
+				!p_entity.isNull(),
 				mInternal != nullptr && mInternal->mTreeView != nullptr);
 			return;
 		}
-		QStandardItem* item = actorItem(p_actor);
+		QStandardItem* item = entityItem(p_entity);
 		if (item == nullptr) {
 			CORE_WARN(
 				"[TreeView] cannot rename '{0}': it has no row in the tree",
-				p_actor->GetName());
+				EntityName(p_entity));
 			return;
 		}
 		const QModelIndex index = indexFromItem(item);
 		if (!index.isValid()) {
 			CORE_WARN(
 				"[TreeView] cannot rename '{0}': its row is not an index",
-				p_actor->GetName());
+				EntityName(p_entity));
 			return;
 		}
 		CORE_INFO(
 			"[TreeView] renaming '{0}': editable {1}, triggers {2}",
-			p_actor->GetName(),
+			EntityName(p_entity),
 			(item->flags() & Qt::ItemIsEditable) != 0,
 			static_cast<int>(mInternal->mTreeView->editTriggers()));
 		// The editor is put on the row itself: what is typed there arrives in setData().
@@ -838,7 +968,7 @@ namespace MOON {
 		}
 		const QStandardItem* item = itemFromIndex(index);
 		// Whether the row can be edited in place is read off the item, where it was put
-		// while the actor was alive (see createItemFromActor). Qt asks this for every row
+		// while the actor was alive (see createItemFromEntity). Qt asks this for every row
 		// it paints, hovers or selects, and a row can outlive the actor it stands for - so
 		// the actor is never looked at from here.
 		if (item != nullptr && item->data(kRenamableRole).toBool()) {
@@ -853,7 +983,7 @@ namespace MOON {
 	bool EntityTreeModel::setData(const QModelIndex& index, const QVariant& value, int role)
 	{
 		if (role == Qt::EditRole && index.isValid()) {
-			Core::ECS::Actor* actor = getActorFromItem(itemFromIndex(index));
+			Core::ECS::Actor* actor = ActorOf(getEntityFromItem(itemFromIndex(index)));
 			if (actor != nullptr) {
 				const std::string wanted = value.toString().trimmed().toStdString();
 				if (wanted.empty() || wanted == actor->GetName()) {
@@ -873,7 +1003,7 @@ namespace MOON {
 					}
 					body->SetName(wanted);
 				}
-				else if (Feature* feature = dynamic_cast<Feature*>(actor)) {
+				else if (Feature* feature = FeatureOps::FeatureOfEntity(actor->GetEntity())) {
 					// The name has to stay unique inside the body: the tree shows it, and a
 					// document finds an actor by name when it puts back what the eye
 					// switched off.
@@ -889,7 +1019,9 @@ namespace MOON {
 							}
 						}
 					}
-					feature->SetName(wanted);
+					// By entity (feature/FeatureOps.h), like the read side: the name is the
+					// scene's row, so a feature that stops being an actor keeps working.
+					FeatureOps::SetFeatureName(*feature, wanted);
 				}
 				else {
 					return false;  // a row that has no name of its own

@@ -6,7 +6,8 @@
 #include "Widgets/BoolProperty.h"
 #include "TopoShape.h"
 #include "core/ViewTool.h"
-#include "feature/FilletFeature.h"
+#include "feature/Feature.h"
+#include "feature/FeatureOps.h"
 #include "core/log.h"
 #include <QListWidget>
 #include <QToolButton>
@@ -130,7 +131,7 @@ namespace MOON {
         delete mInternal;
     }
 
-    FilletFeature* FilletTask::feature() const
+    Feature* FilletTask::feature() const
     {
         return m_fillet != nullptr ? m_fillet->GetFillet() : nullptr;
     }
@@ -148,10 +149,10 @@ namespace MOON {
             return QVariant();
         }
         if (propertyName == "Fillet:Radius") {
-            return QVariant::fromValue(feature()->radius);
+            return QVariant::fromValue(FeatureOps::FilletRadius(*feature()));
         }
         else if (propertyName == "Fillet:Use ALL Edges") {
-            return QVariant::fromValue(feature()->useAllEdges);
+            return QVariant::fromValue(FeatureOps::FilletUseAllEdges(*feature()));
         }
         return QVariant();
     }
@@ -167,7 +168,7 @@ namespace MOON {
             updatePreView = true;
         }
         else if (propertyName == "Fillet:Use ALL Edges") {
-            feature()->useAllEdges = value.value<bool>();
+            FeatureOps::SetFilletUseAllEdges(*feature(), value.value<bool>());
             updatePreView = true;
         }
         if (updatePreView) {
@@ -196,7 +197,7 @@ namespace MOON {
         }
         const std::vector<std::string>& references = feature()->getSubValues();
         if (mInternal->edgeLabel != nullptr) {
-            if (feature()->useAllEdges) {
+            if (FeatureOps::FilletUseAllEdges(*feature())) {
                 mInternal->edgeLabel->setText(tr("Edges: every edge of the shape below"));
             }
             else {
@@ -212,7 +213,8 @@ namespace MOON {
             }
             // With "Use ALL Edges" the list is not what the fillet works from, so it is
             // shown but not something to add to or take from.
-            mInternal->edgeList->setEnabled(!feature()->useAllEdges && !references.empty());
+            mInternal->edgeList->setEnabled(
+                !FeatureOps::FilletUseAllEdges(*feature()) && !references.empty());
         }
     }
 
@@ -221,7 +223,7 @@ namespace MOON {
         if (feature() == nullptr) {
             return;
         }
-        FilletFeature& filletFeature = *feature();
+        Feature& filletFeature = *feature();
         Feature* base = nullptr;
         std::vector<std::string> picked;
         if (!ViewTool::getSelectedBasedFeature(base, picked) || base == nullptr) {

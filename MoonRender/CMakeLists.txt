@@ -22,6 +22,9 @@ target_link_libraries(${TARGET_NAME} PUBLIC
  MoonShader
  # The engine logs through spdlog (the editor's CORE_* macros are built on it too).
  spdlog
+ # Filament's utils (Entity/EntityManager, SingleInstanceComponentManager, StructureOfArrays,
+ # Allocator...), vendored verbatim. The new ECS managers are built on top of it.
+ filament_utils
  )
 target_compile_options(${TARGET_NAME} PRIVATE /bigobj )
 target_compile_definitions(${TARGET_NAME} PUBLIC GRAPHICS_API_OPENGL)

@@ -1,4 +1,4 @@
-﻿set(lib_folder "Extern")
+set(lib_folder "Extern")
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(CMAKE_CXX_STANDARD 20)
 if(NOT TARGET glad)
@@ -90,4 +90,10 @@ if(NOT TARGET tracy)
     )
     target_include_directories(tracy PUBLIC $<BUILD_INTERFACE:${tracy_SOURCE_DIR_}>)
     set_target_properties(tracy PROPERTIES FOLDER ${lib_folder}/tracy)
+endif()
+
+# Filament's utils (StructureOfArrays / SingleInstanceComponentManager / Allocator and their
+# dependency closure), copied verbatim. See filament-utils/README.md for provenance.
+if(NOT TARGET filament_utils)
+    add_subdirectory(filament-utils)
 endif()

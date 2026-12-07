@@ -1,9 +1,5 @@
-﻿#include <Core/ECS/Components/CCamera.h>
-#include <Core/ECS/Components/CDirectionalLight.h>
-#include <Core/ECS/Components/CMaterialRenderer.h>
+﻿#include <Core/ECS/Components/CMaterialRenderer.h>
 
-#include <Core/ECS/Components/CPointLight.h>
-#include <Core/ECS/Components/CSpotLight.h>
 #include <Core/Rendering/EngineDrawableDescriptor.h>
 #include <Core/Rendering/ReflectionRenderFeature.h>
 
@@ -42,13 +38,6 @@ namespace
 
 	constexpr float kHeredOutlineWidth = 2.5f;
 	constexpr float kSelectedOutlineWidth = 5.0f;
-
-	Maths::FMatrix4 CalculateUnscaledModelMatrix(Core::ECS::Actor& p_actor)
-	{
-		auto translation = FMatrix4::Translation(p_actor.transform.GetWorldPosition());
-		auto rotation = FQuaternion::ToMatrix4(p_actor.transform.GetWorldRotation());
-		return translation * rotation;
-	}
 
 	std::optional<std::string> GetLightTypeTextureName(Rendering::Settings::ELightType type)
 	{

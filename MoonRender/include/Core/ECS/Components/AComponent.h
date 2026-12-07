@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "Core/API/IInspectorItem.h"
 namespace Core::ECS { class Actor; }
+namespace Core::SceneSystem { class Scene; }
 namespace Core::ECS::Components
 {
 	/**
@@ -70,6 +71,18 @@ namespace Core::ECS::Components
 		* Returns the name of the component
 		*/
 		virtual std::string GetName() = 0;
+
+		/**
+		* Called when the owning actor enters a scene, and when the component is added to an
+		* actor that is already in one. ECS-backed components create their manager row here.
+		*/
+		virtual void OnAttachToScene(Core::SceneSystem::Scene&) {}
+
+		/**
+		* Called when the actor leaves its scene (or dies). ECS-backed components release their
+		* manager row here.
+		*/
+		virtual void OnDetachFromScene() {}
 
 	public:
 		ECS::Actor& owner;

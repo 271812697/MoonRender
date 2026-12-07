@@ -81,15 +81,16 @@ namespace MOON
 		const auto pick = m_sceneView->GetPickResult();
 		if (pick.has_value())
 		{
-			if (const auto actor = std::get_if<Tools::Utils::OptRef<::Core::ECS::Actor>>(&pick.value()))
+			if (const auto entity = std::get_if<::Ecs::Entity>(&pick.value()))
 			{
-				if (*actor)
+				if (!entity->isNull())
 				{
-					GetTreeView.highlightByActor(&actor->value());
+					// The tree and the selection both speak the entity now.
+					GetTreeView.highlightByEntity(*entity);
 					// This is the click in the viewport turned into a selection event: the tree
 					// follows it, the task panels hear it, and a task that can be built on the
 					// face can open from it (see SelectionTaskLauncher).
-					SelectionManager::instance().select({ actor->value().GetID() });
+					SelectionManager::instance().select({ SelectID{ *entity } });
 					return;
 				}
 			}
@@ -121,11 +122,11 @@ namespace MOON
 		const auto pick = m_sceneView->GetPickResult();
 		if (pick.has_value())
 		{
-			if (const auto actor = std::get_if<Tools::Utils::OptRef<::Core::ECS::Actor>>(&pick.value()))
+			if (const auto entity = std::get_if<::Ecs::Entity>(&pick.value()))
 			{
-				if (*actor)
+				if (!entity->isNull())
 				{
-					GetSelection.setPreselect({ actor->value().GetID() });
+					GetSelection.setPreselect(SelectID{ *entity });
 					return;
 				}
 			}

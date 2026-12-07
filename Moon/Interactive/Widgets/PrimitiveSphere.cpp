@@ -5,6 +5,7 @@
 #include "core/component/CTopoShape.h"
 #include "core/component/TopoShapeActor.h"
 #include "feature/Feature.h"
+#include "feature/FeatureOps.h"
 #include "TopoShape.h"
 
 #include <BRepPrimAPI_MakeSphere.hxx>
@@ -32,8 +33,7 @@ namespace MOON {
 		TopoDS_Shape ResultShape = mkSphere.Shape();
 	
 		auto topoActor = new Feature3D("SphereFeature", "Sphere");
-		const auto& topoComp = topoActor->GetComponent<Core::ECS::Components::CTopoShape>();
-		Part::TopoShape& topo = topoComp->GetTopoShape();
+		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
 
 		topo.setShape(ResultShape,false);
 

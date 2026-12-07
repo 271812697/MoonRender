@@ -5,8 +5,13 @@ namespace Core::ECS {
 }
 #include <string>
 #include <vector>
+
+#include <Ecs/Entity.h>
+
 namespace MOON { 
 	class Feature;
+	/// The body's data row (feature/BodyData.h): the chain of entities and the name.
+	struct BodyData;
 	class FeatureBody  {
 	public:
 		FeatureBody(const std::string& p_name);
@@ -21,6 +26,9 @@ namespace MOON {
 		/** The body whose scene node p_anchor is, or null: the tree uses it to make the
 		 * body the user clicked the active one. */
 		static FeatureBody* Of(const Core::ECS::Actor* p_anchor);
+		/** The body with this entity, or null. A feature's body is an entity in its row
+		 * (FeatureData::body), so this is how it gets back to the editor object. */
+		static FeatureBody* OfEntity(::Ecs::Entity p_entity);
 		/** A name for a new body of this scene, based on p_base: "Body", then "Body001",
 		 * "Body002" ... the way FreeCAD numbers them, so a scene with several bodies has
 		 * names that tell them apart. */
@@ -31,12 +39,18 @@ namespace MOON {
 		static std::vector<std::unique_ptr<FeatureBody>> TakeAll();
 		static void Adopt(std::vector<std::unique_ptr<FeatureBody>> p_bodies);
 
-		const std::string& GetName() const { return m_name; }
+		/** Read from the body's row (BodyData::name) once it has one. */
+		const std::string& GetName() const;
 		/** Renames the body: the name is what the tree shows it as and what a document
 		 * writes into its <Body> node, so the scene node is renamed with it. */
 		void SetName(const std::string& p_name);
-		/** The actor this body is shown as, and the parent its features hang under. */
-		Core::ECS::Actor* GetAnchor() const { return m_anchor; }
+		/** The actor this body is shown as, and the parent its features hang under. It is
+		 * the body's own entity (BodyData::anchor), resolved through the scene. */
+		Core::ECS::Actor* GetAnchor() const;
+		/** The body's own entity - the scene node it is shown as, and the key of its row.
+		 * A null entity while the body has no node yet ("New Project" makes the first body
+		 * before the viewport exists). */
+		::Ecs::Entity GetEntity() const { return m_entity; }
 		virtual ~FeatureBody() ;
 		void addFeature(Feature* feature);
 		bool removeFeature(Feature* feature);
@@ -62,18 +76,43 @@ namespace MOON {
 		 * @return true when the feature moved. */
 		bool moveFeature(Feature* feature, int p_index);
 		/** The features of the body, in the order they were created: that order is the
-		 * chain, and it is what a document stores. */
-		const std::vector<Feature*>& getFeatures() const;
+		 * chain, and it is what a document stores.
+		 *
+		 * Returned by value: the chain is the body's row now (BodyData::chain, entities),
+		 * so the list is translated on every call - and a by-value list cannot be
+		 * invalidated by a nested call the way a cached one could. */
+		std::vector<Feature*> getFeatures() const;
 		/** Puts a whole chain in place, without executing it: the caller rebuilds the
 		 * features itself (see MoonDocument::open). */
 		void setFeatures(const std::vector<Feature*>& p_features);
 		/** Drops every feature: their actors leave the scene with them (the render
 		 * anchors and topology actors they spawned go too). */
 		void clear();
+		/** The editor object behind a chain entry (the chain stores entities).
+		 *
+		 * Public because a link is resolved through the body as well as through the scene: a
+		 * task panel rolls a feature out of the scene while it is open, and the chain still
+		 * names it (see FeatureLinks::ResolveLinkIn). */
+		Feature* FeatureOfEntity(::Ecs::Entity p_entity) const;
 	private:
+		/** The body's row in MOON::EcsContext's BodyManager, keyed by its anchor's entity
+		 * (see docs/FeatureRebuild.md). Returns false while there is no anchor - a body made
+		 * before the scene exists gets its row when its node appears. */
+		bool EnsureBodyRow();
+		/** The row, or null while the body has no scene node yet. */
+		BodyData* Row() const;
+		/** Writes the body's state into its row: name, anchor and the chain (as entities).
+		 * The old members are still written as well until the flip is complete (see
+		 * getFeatures/GetName, which already read the row). */
+		void MirrorToBodyData();
+
+		/** The name, until the body has a row: a body made before its scene exists ("New
+		 * Project") has nowhere else to keep it, so it is kept here and copied into the row
+		 * when the row appears. Read through GetName(), never directly. */
 		std::string m_name;
-		/** The scene node of this body; the features are its children. */
-		Core::ECS::Actor* m_anchor = nullptr;
+		/** The body's own entity - the scene node it is shown as, and the key of its row in
+		 * the Moon-side BodyManager. 0 until that node is made. */
+		::Ecs::Entity m_entity;
 		class Internal;
 		Internal* mInternal = nullptr;
 	};

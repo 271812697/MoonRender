@@ -265,11 +265,12 @@ bool Rendering::Data::Frustum::CubeInFrustum(float x, float y, float z, float si
 	return true;
 }
 
-bool Rendering::Data::Frustum::BoundingSphereInFrustum(const Rendering::Geometry::BoundingSphere& p_boundingSphere, const Maths::FTransform& p_transform) const
+bool Rendering::Data::Frustum::BoundingSphereInFrustum(const Rendering::Geometry::BoundingSphere& p_boundingSphere, const Maths::FMatrix4& p_worldTransform) const
 {
-	const auto& position = p_transform.GetWorldPosition();
-	const auto& rotation = p_transform.GetWorldRotation();
-	const auto& scale = p_transform.GetWorldScale();
+	Maths::FVector3 position;
+	Maths::FQuaternion rotation;
+	Maths::FVector3 scale;
+	Maths::FTransform::DecomposeWorldMatrix(p_worldTransform, position, rotation, scale);
 
 	float maxScale = std::max(std::max(std::max(scale.x, scale.y), scale.z), 0.0f);
 	float scaledRadius = p_boundingSphere.radius * maxScale;
@@ -280,12 +281,12 @@ bool Rendering::Data::Frustum::BoundingSphereInFrustum(const Rendering::Geometry
 	return SphereInFrustum(worldCenter.x, worldCenter.y, worldCenter.z, scaledRadius);
 }
 
-bool Rendering::Data::Frustum::IsMeshInFrustum(Rendering::Resources::Mesh& p_mesh, const Maths::FTransform& p_transform) const
+bool Rendering::Data::Frustum::IsMeshInFrustum(Rendering::Resources::Mesh& p_mesh, const Maths::FMatrix4& p_worldTransform) const
 {
-	return BoundingSphereInFrustum(p_mesh.GetBoundingSphere(), p_transform);
+	return BoundingSphereInFrustum(p_mesh.GetBoundingSphere(), p_worldTransform);
 }
 
-std::vector<Rendering::Resources::Mesh*> Rendering::Data::Frustum::GetMeshesInFrustum(Rendering::Resources::Model& p_model, const Rendering::Geometry::BoundingSphere& p_modelBoundingSphere, const Maths::FTransform& p_modelTransform, Rendering::Settings::ECullingOptions p_cullingOptions) const
+std::vector<Rendering::Resources::Mesh*> Rendering::Data::Frustum::GetMeshesInFrustum(Rendering::Resources::Model& p_model, const Rendering::Geometry::BoundingSphere& p_modelBoundingSphere, const Maths::FMatrix4& p_modelTransform, Rendering::Settings::ECullingOptions p_cullingOptions) const
 {
 	const bool frustumPerModel = Rendering::Settings::IsFlagSet(Settings::ECullingOptions::FRUSTUM_PER_MODEL, p_cullingOptions);
 

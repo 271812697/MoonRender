@@ -4,10 +4,13 @@
 #include "core/component/CTopoShape.h"
 #include <Core/Global/ServiceLocator.h>
 #include "Feature.h"
+#include "core/EcsContext.h"
+#include <Core/SceneSystem/Scene.h>
+#include "feature/FeatureType.h"
 #include "feature/FeatureBody.h"
-#include "feature/FeatureBaseProfile.h"
+#include "feature/FeatureLinks.h"
+#include "feature/FeatureOps.h"
 #include "feature/SubShapeRef.h"
-#include "SketcherFeature.h"
 #include "Sketcher/SketcherObj.h"
 #include "Sketcher/SketcherObjManager.h"
 #include "TopoShape.h"
@@ -18,55 +21,269 @@
 #include <algorithm>
 
 namespace MOON {
-	class Feature::Internal {
-	public:
-		Internal(Feature* f):self(f) {
-		}
-		~Internal() {
-		}
-	private:
-		friend Feature;
-		Feature* self = nullptr;
-		Part::TopoShape previewShape;
-	};
-	Feature::Feature(const std::string& p_name,  const std::string& tag) :TopoActor( p_name, tag, true, false),mInternal(new Internal(this))
+	Feature::Feature(const std::string& p_name,  const std::string& tag)
 	{
+		// The render object first (stage S4, docs/FeatureRebuild.md): a plain anchor actor, which
+		// makes the entity, the CTopoShape and the three render anchors, and enters the scene.
+		// From here on the feature *is* that entity and its rows; the actor is only how the shape
+		// is drawn, and it is deleted with the feature.
+		auto* anchor = new TopoActor(p_name, tag, true, false);
+		m_anchor = anchor;
+		m_entity = anchor->GetEntity();
+		m_scene = anchor->GetScene();
+
 		// A feature is made into the body that is active, and hangs under that body's
 		// node in the scene: that is what lets a scene hold several bodies without every
 		// panel having to be told which one it is editing.
 		m_body = FeatureBody::Active();
 		if (m_body != nullptr) {
 			m_body->addFeature(this);
-			if (Core::ECS::Actor* anchor = m_body->GetAnchor()) {
-				SetParent(*anchor);
+			if (Core::ECS::Actor* bodyAnchor = m_body->GetAnchor()) {
+				anchor->SetParent(*bodyAnchor);
 			}
 		}
 		else {
 			CORE_WARN(
 				"[Feature] {0} was made without a body, so it belongs to no chain", p_name);
 		}
+		MirrorToFeatureData();
 	}
 	Feature::~Feature()
 	{
+		// The row is the manager's and holds no pointer into this object (see
+		// feature/FeatureData.h): it is released by Gc or when the manager goes. It is not
+		// destroyed here on purpose - a feature can be torn down while the editor's context
+		// is already going, and the EcsContext singleton's destruction order is not
+		// specified, so reaching for it from a destructor is a crash at exit.
+		//
+		// The render object is this object's, though, so it goes - unless RemoveFromScene() already
+		// took it (the call sites remove and then delete, and that is where the actor is deleted).
+		// A pointer the scene no longer shows is not followed: a body node going away deletes the
+		// actors that hang under it, and that includes this anchor.
+		if (m_anchor != nullptr) {
+			if (m_scene != nullptr && m_scene->GetActor(m_entity) == m_anchor) {
+				m_scene->RemoveActor(m_anchor);
+				delete m_anchor;
+			}
+			m_anchor = nullptr;
+		}
 		if (m_body != nullptr) {
 			m_body->removeFeature(this);
 			m_body = nullptr;
 		}
-		delete mInternal;
+	}
+
+	// ---- the entity's rows, asked rather than copied -----------------------------------
+	const std::string& Feature::GetName() const
+	{
+		if (m_scene != nullptr) {
+			::Ecs::EntityInfoManager& infos = m_scene->GetEntityInfoManager();
+			if (infos.HasComponent(m_entity)) {
+				return infos.GetName(m_entity);
+			}
+		}
+		// Out of the scene there is no row, and a feature keeps no copy of its own name on
+		// purpose: a second copy is what a rename leaves stale (docs/FeatureRebuild.md §4b.11).
+		static const std::string kNoName;
+		return kNoName;
+	}
+
+	const std::string& Feature::GetTag() const
+	{
+		if (m_scene != nullptr) {
+			::Ecs::EntityInfoManager& infos = m_scene->GetEntityInfoManager();
+			if (infos.HasComponent(m_entity)) {
+				return infos.GetTag(m_entity);
+			}
+		}
+		static const std::string kNoTag;
+		return kNoTag;
+	}
+
+	void Feature::SetName(const std::string& p_name)
+	{
+		// One write path for the identity (feature/FeatureOps.h): a call site that goes through
+		// here and one that calls the free function write exactly the same row.
+		FeatureOps::SetFeatureName(*this, p_name);
+	}
+
+	void Feature::SetTag(const std::string& p_tag)
+	{
+		FeatureOps::SetFeatureTag(*this, p_tag);
+	}
+
+	bool Feature::IsSelfActive() const
+	{
+		if (m_scene == nullptr) {
+			return true;
+		}
+		return m_scene->GetEntityInfoManager().IsActiveSelf(m_entity);
+	}
+
+	bool Feature::IsActive() const
+	{
+		if (m_scene == nullptr) {
+			return true;
+		}
+		// The row walks the ancestor chain itself (Ecs::EntityInfoManager::IsActive), so the
+		// effective flag does not need the actor either.
+		return m_scene->GetEntityInfoManager().IsActive(m_entity);
+	}
+
+	void Feature::SetActive(bool p_active)
+	{
+		// Through the anchor actor on purpose: its SetActive also switches the three render
+		// anchors below it, and those are entities of their own - the flag on this entity alone
+		// would leave the shape on screen (the same thing the feature-as-actor did for itself).
+		if (m_anchor != nullptr) {
+			m_anchor->SetActive(p_active);
+		}
+	}
+
+	void Feature::RemoveFromScene()
+	{
+		// Out of the scene, and the render object is deleted here: every call site is on its way to
+		// deleting the feature (a cancel that drops a feature, a chain being removed, a document
+		// being closed), and the anchor's children - the three render anchors and the topology
+		// actors - are the scene's to delete ("Scene::RemoveActor" takes them along).
+		GetTreeViewSync.Remove(m_entity);
+		if (m_anchor != nullptr) {
+			if (m_scene != nullptr && m_scene->GetActor(m_entity) == m_anchor) {
+				m_scene->RemoveActor(m_anchor);
+				delete m_anchor;
+			}
+			m_anchor = nullptr;
+		}
 	}
 	void Feature::forgetBody()
 	{
 		// The body is the one going away here, not this feature: there is nothing of the
 		// body left to unlist from, and nothing of it is touched.
 		m_body = nullptr;
+		MirrorToFeatureData();
 	}
 	bool Feature::execute()
 	{
 		return true;
 	}
+
+	Feature* Feature::getBaseFeature()
+	{
+		// The link is an entity in the row (FeatureData::base). The member is the fallback:
+		// a feature can be out of the scene while a task panel has it rolled back, and then
+		// its id resolves to nothing - and while the two are kept in step, a mutation that
+		// forgot to mirror must not be able to change what the chain means.
+		FeatureData* data = GetEcsContext.GetFeatureManager().Find(GetEntity());
+		if (data == nullptr || data->base.isNull()) {
+			return m_baseFeature;
+		}
+		// The link is resolved as "which feature is this entity", not "which actor is it" (see
+		// FeatureOps::FeatureOfEntity): a feature is its entity and its rows, and after stage S4
+		// the actor behind an entity is only how it is drawn.
+		if (Feature* base = FeatureOps::FeatureOfEntity(data->base)) {
+			return base;
+		}
+		return m_baseFeature;
+	}
+
+	FeatureBody* Feature::getBody()
+	{
+		FeatureData* data = GetEcsContext.GetFeatureManager().Find(GetEntity());
+		if (data == nullptr || data->body.isNull()) {
+			return m_body;
+		}
+		if (FeatureBody* body = FeatureBody::OfEntity(data->body)) {
+			return body;
+		}
+		return m_body;
+	}
+
+	Feature* Feature::resolveLink(::Ecs::Entity p_entity) const
+	{
+		if (p_entity.isNull()) {
+			return nullptr;
+		}
+		// By entity, through the bodies (see getBaseFeature): the link says which feature, and
+		// that no longer means "which actor".
+		return FeatureOps::FeatureOfEntity(p_entity);
+	}
+
+	bool Feature::resolveLinks(
+		const std::vector<::Ecs::Entity>& p_entities,
+		std::vector<Feature*>& p_out) const
+	{
+		p_out.clear();
+		p_out.reserve(p_entities.size());
+		for (const ::Ecs::Entity entity : p_entities) {
+			if (Feature* feature = resolveLink(entity)) {
+				p_out.push_back(feature);
+			}
+		}
+		// Fewer resolved than the list holds means one of them is not alive any more - an
+		// aggregate that lost an entry is not the list the user built, so the caller is told
+		// to fall back to its member (see FeatureBody::getFeatures, same rule).
+		return p_out.size() == p_entities.size();
+	}
+
+	const FeatureBody* Feature::getBody() const
+	{
+		FeatureData* data = GetEcsContext.GetFeatureManager().Find(GetEntity());
+		if (data == nullptr || data->body.isNull()) {
+			return m_body;
+		}
+		if (FeatureBody* body = FeatureBody::OfEntity(data->body)) {
+			return body;
+		}
+		return m_body;
+	}
+
+	FeatureData* Feature::Data()
+	{
+		MOON::EcsManager<FeatureData>& features = GetEcsContext.GetFeatureManager();
+		const ::Ecs::Entity entity = GetEntity();
+		if (!features.HasComponent(entity)) {
+			features.Create(entity);
+		}
+		return features.Find(entity);
+	}
+
+	void Feature::MirrorToFeatureData()
+	{
+		MOON::EcsManager<FeatureData>& features = GetEcsContext.GetFeatureManager();
+		const ::Ecs::Entity entity = GetEntity();
+		if (!features.HasComponent(entity)) {
+			features.Create(entity);
+		}
+		FeatureData& data = features.GetData(features.GetInstance(entity));
+
+		// The document's type name is the dispatch key of the whole system (see
+		// feature/FeatureType.h): one place decides it, not the writer of the file.
+		const char* type = FeatureTypeOf(this);
+		data.type = type != nullptr ? type : "";
+
+		// No name/tag are mirrored: the identity lives in the scene's Ecs::EntityInfoManager,
+		// keyed by this entity, and is read and written through FeatureOps::FeatureName/Tag
+		// (see FeatureData.h - a copy here would be a second truth a rename leaves stale).
+
+		// Links are entities, not pointers: a reference to a feature that has been deleted
+		// reads as "no longer alive" instead of pointing at freed memory (see FeatureData.h).
+		data.base = m_baseFeature != nullptr ? m_baseFeature->GetEntity() : ::Ecs::Entity{};
+		data.body = m_body != nullptr ? m_body->GetEntity() : ::Ecs::Entity{};
+
+		data.subValues = subValues;
+		data.referenceNames = m_referenceNames;
+
+		// Where an imported shape came from: a document cannot write a shape, it writes the
+		// file it was read from (see Feature3D).
+		if (auto* shape = dynamic_cast<Feature3D*>(this)) {
+			data.sourcePath = shape->GetSourcePath();
+		}
+	}
 	Part::TopoShape Feature::getWorldTopoShape()
 	{
-		Part::TopoShape shape = GetTopoShape();
+		// Read by entity (feature/FeatureOps.h), not off the actor: the shape is a row, and that
+		// is what stage S4 of docs/FeatureRebuild.md is moving every consumer onto.
+		Part::TopoShape shape = FeatureOps::FeatureShape(*this);
 		if (shape.isNull()) {
 			return shape;
 		}
@@ -90,7 +307,9 @@ namespace MOON {
 		// when that shape is drawn through the actor matrices - and a feature that had
 		// been rotated or moved as a whole would tear the chain apart. For a body left
 		// at the origin (the common case) the two matrices are one and the same.
-		const Maths::FMatrix4& local = p_feature.transform.GetLocalMatrix();
+		// The pose comes from the entity's transform row now (FeatureOps::FeatureLocalMatrix), not
+		// from the actor: see stage S4 in docs/FeatureRebuild.md.
+		const Maths::FMatrix4 local = FeatureOps::FeatureLocalMatrix(p_feature);
 		bool identity = true;
 		for (int i = 0; i < 16 && identity; ++i) {
 			const float expected = (i % 5 == 0) ? 1.0f : 0.0f;
@@ -133,11 +352,11 @@ namespace MOON {
 				"recompute is free to move",
 				GetName());
 		}
-		topoShape->setShape(p_shape);
+		FeatureOps::FeatureShape(*this).setShape(p_shape);
 	}
 	void Feature::refineResultShape()
 	{
-		if (!isRefineActive() || topoShape->isNull()) {
+		if (!isRefineActive() || FeatureOps::FeatureShape(*this).isNull()) {
 			return;
 		}
 		// The refinement belongs to the moment the result is committed rather than to
@@ -147,7 +366,8 @@ namespace MOON {
 		// shape that is displayed is the raw one anyway. Merging is idempotent, so a
 		// shape that is already refined comes out unchanged.
 		try {
-			topoShape->setShape(topoShape->makeElementRefine());
+			Part::TopoShape& shape = FeatureOps::FeatureShape(*this);
+			shape.setShape(shape.makeElementRefine());
 		}
 		catch (const Standard_Failure& err) {
 			CORE_ERROR(
@@ -160,11 +380,12 @@ namespace MOON {
 	SketcherObj* Feature::findBaseSketch()
 	{
 		for (Feature* f = getBaseFeature(); f != nullptr; f = f->getBaseFeature()) {
-			auto* profile = dynamic_cast<FeatureBaseProfile*>(f);
-			if (profile == nullptr || profile->getProfile() == nullptr) {
-				continue;
+			// Through the row, not a cast: a feature built from a sketch reports the sketch's
+			// object whether or not the sketch is still a class of its own (see stage S5).
+			SketcherObj* sketch = FeatureOps::SketchObjectUnder(*f);
+			if (sketch != nullptr) {
+				return sketch;
 			}
-			return profile->getProfile()->getSketcherObj();
 		}
 		// Nothing in the chain was built from a sketch, so the one being edited is
 		// the next best guess.
@@ -172,10 +393,10 @@ namespace MOON {
 	}
 	Part::TopoShape Feature::getToolShape()
 	{
-		// The features that build something of their own override this; everything
-		// else - sketches, datums, the transform features - has no material to
-		// transform on its own.
-		return Part::TopoShape();
+		// The features that build something of their own fill `toolShape` in; everything
+		// else - sketches, datums, the transform features - has no material to transform
+		// on its own, and a shape that was never set is null.
+		return toolShape;
 	}
 	Part::TopoShape Feature::resolveBaseSubShape(int p_index)
 	{
@@ -233,12 +454,19 @@ namespace MOON {
 	}
 	Part::TopoShape& Feature::getPreviewShape()
 	{
-		return mInternal->previewShape;
+		// The preview shape is part of the feature's row now (feature/FeatureData.h): the
+		// panel builds a shape into it and the feature draws it while the panel is open.
+		MOON::EcsManager<FeatureData>& features = GetEcsContext.GetFeatureManager();
+		const ::Ecs::Entity entity = GetEntity();
+		if (!features.HasComponent(entity)) {
+			features.Create(entity);
+		}
+		return features.GetData(features.GetInstance(entity)).previewShape;
 	}
 	void Feature::makeDone()
 	{
 		if (!hasInTree) {
-			GetTreeViewSync.Add(this);
+			GetTreeViewSync.Add(GetEntity());
 			hasInTree = true;
 		}
 		// This is the commit point: OK of a task panel, the end of a recompute and
@@ -246,14 +474,14 @@ namespace MOON {
 		// shape the same way - built up to a face, with the coplanar faces it fused
 		// merged into one.
 		refineResultShape();
-		auto comp =GetComponent<Core::ECS::Components::CTopoShape>();
-		comp->discretizationShape();
+		// The render handle of the entity, not a component of this object (feature/FeatureOps.h).
+		FeatureOps::RefreshShapeDisplay(*this);
 		if (m_body != nullptr) {
 			m_body->populateFeature(this);
 		}
 	}
 	Part::TopoShape Feature3D::getToolShape() {
-		return GetTopoShape();
+		return FeatureOps::FeatureShape(*this);
 	}
 	bool Feature3D::execute()
 	{
@@ -261,12 +489,12 @@ namespace MOON {
 		// feature that has a file and no shape reads it again: that is what an opened
 		// document finds. A shape that is already there is left alone, because reading a
 		// STEP file is far too expensive to do on every recompute.
-		if (m_sourcePath.empty() || !GetTopoShape().isNull()) {
+		if (m_sourcePath.empty() || !FeatureOps::FeatureShape(*this).isNull()) {
 			return true;
 		}
 		try
 		{
-			GetTopoShape().importStep(m_sourcePath.c_str());
+			FeatureOps::FeatureShape(*this).importStep(m_sourcePath.c_str());
 		}
 		catch (Base::Exception& e)
 		{

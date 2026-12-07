@@ -1,9 +1,7 @@
 #pragma once
-#include <vector>
+#include <Ecs/Entity.h>
 
-namespace Core::ECS {
-	class Actor;
-}
+#include <vector>
 
 namespace MOON
 {
@@ -19,6 +17,11 @@ namespace MOON
 	 * the scene has been updated and before the frame that draws it. A flush empties the
 	 * queue; a request that arrives while one is running is applied by the next one.
 	 *
+	 * What travels is the entity, not the editor object: it is what the tree is keyed by
+	 * (an id with a generation, so a row cannot answer for a later actor that reused it),
+	 * and it stays valid while the actor that queued the request is already being torn
+	 * down - a destructor queues the removal of its own row.
+	 *
 	 * This is deliberately not a QObject: it is reached from an actor's destructor, from a
 	 * job thread and from the document reader, and none of those may depend on a widget
 	 * being alive. A request made before the tree exists is dropped, not queued forever.
@@ -31,12 +34,12 @@ namespace MOON
 		TreeViewSync(const TreeViewSync&) = delete;
 		TreeViewSync& operator=(const TreeViewSync&) = delete;
 
-		/** Adds p_actor (with the children it already has) under the scene root. */
-		void Add(Core::ECS::Actor* p_actor);
-		/** Takes the row of p_actor out of the tree. The actor itself is not touched. */
-		void Remove(Core::ECS::Actor* p_actor);
-		/** Re-reads the row of p_actor: its name, its active state, its children. */
-		void Update(Core::ECS::Actor* p_actor);
+		/** Adds p_entity (with the children it already has) under the scene root. */
+		void Add(::Ecs::Entity p_entity);
+		/** Takes the row of p_entity out of the tree. The entity itself is not touched. */
+		void Remove(::Ecs::Entity p_entity);
+		/** Re-reads the row of p_entity: its name, its active state, its children. */
+		void Update(::Ecs::Entity p_entity);
 		/** Rebuilds the whole tree from the scene - what a document read needs, because
 		 * discretizing a shape rebuilds the topology actors under it. */
 		void Refresh();
@@ -54,9 +57,9 @@ namespace MOON
 	private:
 		TreeViewSync() = default;
 
-		std::vector<Core::ECS::Actor*> m_added;
-		std::vector<Core::ECS::Actor*> m_removed;
-		std::vector<Core::ECS::Actor*> m_modified;
+		std::vector<::Ecs::Entity> m_added;
+		std::vector<::Ecs::Entity> m_removed;
+		std::vector<::Ecs::Entity> m_modified;
 		bool m_refresh = false;
 	};
 }

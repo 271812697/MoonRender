@@ -1,24 +1,30 @@
 ﻿#pragma once
 #include <vector>
-#include <limits> // 支持 numeric_limits
+#include <Ecs/Entity.h>
 #include <Interactive/Interactive/EventObject.h>
 #define GetSelection MOON::SelectionManager::instance()
 namespace MOON
 {
+	/**
+	* One entry of the selection: an entity.
+	*
+	* This used to be the editor object's integer id. The pick results are entities now (see
+	* Core::SceneSystem::HitRes), and an entity id carries its generation, so a selection left
+	* behind by a destroyed object can be told apart from a live one instead of silently
+	* resolving to whatever took its slot. The editor object is a lookup away
+	* (Core::SceneSystem::Scene::GetActor) and stays the thing the tree and the property panel
+	* work with.
+	*/
 	struct SelectID
 	{
-		static constexpr size_t InvalidID = std::numeric_limits<size_t>::max();
 		SelectID() = default;
-		SelectID(int64_t actid) { actorId = static_cast<size_t>(actid); }
-		SelectID(int actid) { actorId = static_cast<size_t>(actid); }
-		SelectID(size_t actid) { actorId = actid; }
-		operator int64_t() const {
-			return static_cast<int64_t>(actorId);
-		}
+		explicit SelectID(Ecs::Entity p_entity) : entity(p_entity) {}
 
-		void reset() { actorId = InvalidID; }
-		bool isValid() const { return actorId != InvalidID; }
-		size_t actorId = InvalidID;
+		bool operator==(const SelectID& p_other) const = default;
+
+		void reset() { entity = Ecs::Entity{}; }
+		bool isValid() const { return !entity.isNull(); }
+		Ecs::Entity entity;
 	};
 
 	enum SelectEvent {

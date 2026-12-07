@@ -70,38 +70,38 @@ namespace MOON
 		}
 
 		auto& tree = GetTreeView;
-		QObject::connect(&tree, &TreeViewPanel::setSelectActor, &p_owner,
-			[this](Core::ECS::Actor* p_actor) { OnActorSelected(p_actor); });
+		QObject::connect(&tree, &TreeViewPanel::setSelectEntity, &p_owner,
+			[this](::Ecs::Entity p_entity) { OnEntitySelected(p_entity); });
 		QObject::connect(&tree, &TreeViewPanel::itemHovered, &p_owner,
-			[this](Core::ECS::Actor* p_actor) { OnActorHovered(p_actor); });
+			[this](::Ecs::Entity p_entity) { OnEntityHovered(p_entity); });
 		QObject::connect(&tree, &TreeViewPanel::itemLeave, &p_owner,
-			[this](Core::ECS::Actor* p_actor) { OnActorHoverLeaved(p_actor); });
+			[this](::Ecs::Entity p_entity) { OnEntityHoverLeaved(p_entity); });
 	}
 
-	void ViewportFrame::OnActorSelected(Core::ECS::Actor* p_actor)
+	void ViewportFrame::OnEntitySelected(::Ecs::Entity p_entity)
 	{
-		if (p_actor == nullptr)
+		if (p_entity.isNull())
 		{
 			return;
 		}
 		if (auto* view = View())
 		{
-			view->SelectActor(*p_actor);
+			view->SelectEntity(p_entity);
 		}
-		GetSelection.select({ p_actor->GetID() });
+		GetSelection.select({ SelectID{ p_entity } });
 	}
 
-	void ViewportFrame::OnActorHovered(Core::ECS::Actor* p_actor)
+	void ViewportFrame::OnEntityHovered(::Ecs::Entity p_entity)
 	{
-		if (p_actor != nullptr)
+		if (!p_entity.isNull())
 		{
-			GetSelection.setPreselect(p_actor->GetID());
+			GetSelection.setPreselect(SelectID{ p_entity });
 		}
 	}
 
-	void ViewportFrame::OnActorHoverLeaved(Core::ECS::Actor* p_actor)
+	void ViewportFrame::OnEntityHoverLeaved(::Ecs::Entity p_entity)
 	{
-		if (p_actor != nullptr)
+		if (!p_entity.isNull())
 		{
 			GetSelection.clearPreselect();
 		}
@@ -263,7 +263,7 @@ namespace
 		}
 
 		m_traceNextFrame = true;
-		view->UnselectActor();
+		view->UnselectEntity();
 		// A file that was just read arrives without scene query structures and with the
 		// camera still on the previous one, so it has to be built and framed. The view waits
 		// for geometry to frame itself (see SceneView::RequestFitWhenReady), and the clip

@@ -1,5 +1,8 @@
 #include <tracy/Tracy.hpp>
-#include <Core/ECS/Components/CPostProcessStack.h>
+#include <Ecs/PostProcessManager.h>
+#include <Core/Rendering/PostProcess/BloomEffect.h>
+#include <Core/Rendering/PostProcess/TonemappingEffect.h>
+#include <Core/Rendering/PostProcess/FXAAEffect.h>
 #include <Core/Rendering/PostProcessRenderPass.h>
 #include <Core/Global/ServiceLocator.h>
 #include <Core/Rendering/FramebufferUtil.h>
@@ -35,14 +38,18 @@ Core::Rendering::PostProcessRenderPass::PostProcessRenderPass(::Rendering::Core:
 
 Tools::Utils::OptRef<const Core::Rendering::PostProcess::PostProcessStack> FindPostProcessStack(Core::SceneSystem::Scene& p_scene)
 {
-	auto& postProcessStacks = p_scene.GetFastAccessComponents().postProcessStacks;
-
-	for (auto postProcessStack : postProcessStacks)
+	// entity-first: the stack is a row of the world's PostProcessManager
+	auto const& stacks = p_scene.GetPostProcessManager();
+	auto const& infos = p_scene.GetEntityInfoManager();
+	for (Core::ECS::Entity entity : p_scene.GetEntities())
 	{
-		if (postProcessStack && postProcessStack->owner.IsActive())
+		auto const instance = stacks.GetInstance(entity);
+		if (!instance || !infos.IsActive(entity))
 		{
-			return postProcessStack->GetStack();
+			continue;
 		}
+
+		return stacks.GetStack(instance);
 	}
 
 	return std::nullopt;

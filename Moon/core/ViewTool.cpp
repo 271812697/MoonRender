@@ -6,6 +6,7 @@
 #include "core/component/TopoShapeActor.h"
 #include "renderer/SceneView.h"
 #include "feature/Feature.h"
+#include "feature/FeatureOps.h"
 namespace MOON {
 	Core::ECS::Actor* ViewTool::getLastestActorSelected()
 	{
@@ -13,7 +14,7 @@ namespace MOON {
 		if (!selectIds.empty()) {
 			auto& view = GetService(Editor::Panels::SceneView);
 			auto scene = view.GetScene();
-			auto actor = scene->FindActorByID(selectIds.back());
+			auto actor = scene->GetActor(selectIds.back().entity);
 			return actor;
 		}
 		return nullptr;
@@ -70,8 +71,9 @@ namespace MOON {
 		if (!actor) {
 			return nullptr;
 		}
-		Feature* f = dynamic_cast<Feature*>(actor);
-		return f;
+		// Through the row, not a cast: a feature is its entity, and the actor is only how it is
+		// drawn (see docs/FeatureRebuild.md §4b).
+		return FeatureOps::FeatureOfEntity(actor->GetEntity());
 	}
 	bool ViewTool::getSelectedBasedFeature(Feature*&f,std::vector<std::string>&subValues)
 	{
@@ -90,7 +92,7 @@ namespace MOON {
 		auto& view = GetService(Editor::Panels::SceneView);
 		auto scene = view.GetScene();
 		for (int i = 0;i < selectIds.size();i++) {
-			auto tempActor = scene->FindActorByID(selectIds[i]);
+			auto tempActor = scene->GetActor(selectIds[i].entity);
 			if (tempActor) {
 				subValues.emplace_back(tempActor->GetName());
 			}
@@ -110,7 +112,7 @@ namespace MOON {
 		// of assuming the Feature is the grandparent.
 		for (Core::ECS::Actor* cur = actor->HasParent() ? actor->GetParent() : nullptr;
 			cur; cur = cur->HasParent() ? cur->GetParent() : nullptr) {
-			Feature* feature = dynamic_cast<Feature*>(cur);
+			Feature* feature = FeatureOps::FeatureOfEntity(cur->GetEntity());
 			if (feature) {
 				f = feature;
 				subValue = actor->GetName();

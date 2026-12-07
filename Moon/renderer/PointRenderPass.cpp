@@ -23,18 +23,24 @@ void Editor::Rendering::PointRenderPass::Draw(::Rendering::Data::PipelineState p
 
 	auto& debugSceneDescriptor = m_renderer.GetDescriptor<Editor::Rendering::DebugSceneRenderer::DebugSceneDescriptor>();
 	//m_renderer.Clear(false, true, false);
-	if (debugSceneDescriptor.selectedActor)
+	// The selected entity is what to draw the points of: both the model and the pose come out of
+	// the scene's manager rows, so this pass never touches the editor object.
+	auto& scene = m_renderer.GetDescriptor<::Core::Rendering::SceneRenderer::SceneDescriptor>().scene;
+	auto const selectedEntity = debugSceneDescriptor.selectedEntity;
+	if (!selectedEntity.isNull())
 	{
-		auto& selectedActor = debugSceneDescriptor.selectedActor.value();
-		if (auto selectModel = selectedActor.GetComponent<::Core::ECS::Components::CModelRenderer>(); selectModel) {
+		auto const& renderables = scene.GetRenderableManager();
+		auto const& transforms = scene.GetTransformManager();
+		auto const renderable = renderables.GetInstance(selectedEntity);
+		auto* selectModel = renderable ? renderables.GetModel(renderable) : nullptr;
+		auto const transform = transforms.GetInstance(selectedEntity);
+		if (selectModel != nullptr && transform != 0) {
 			auto engineDrawableDescriptor = ::Core::Rendering::EngineDrawableDescriptor{
-			selectedActor.transform.GetWorldMatrix(),
+			transforms.GetWorldMatrix(transform),
 	        Maths::FMatrix4::Identity
 			};
-			//Maths::FMatrix4::Scale(selectedActor.transform.GetWorldMatrix(),{0.1,0.1,0.1});
-			//selectMode.
 			
-			auto selectMesh=selectModel->GetModel()->GetMeshes()[0];
+			auto selectMesh=selectModel->GetMeshes()[0];
 			// The mesh holds handles now (see docs/RenderThreadPlan.md §8.45): the GL names the
 			// fixed-function calls below need are resolved from them.
 			const uint32_t sphereVao = ::Rendering::Backend::Records::VertexArrayName(

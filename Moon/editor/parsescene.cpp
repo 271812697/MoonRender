@@ -4,10 +4,7 @@
 #include "renderer/SceneView.h"
 #include "Core/Global/ServiceLocator.h"
 #include "Core/ECS/Components/CMaterialRenderer.h"
-#include "Core/ECS/Components/CPointLight.h"
-#include "Core/ECS/Components/CDirectionalLight.h"
-#include "Core/ECS/Components/CAmbientSphereLight.h"
-#include "Core/ECS/Components/CPostProcessStack.h"
+#include <Ecs/LightManager.h>
 #include "Settings/DebugSetting.h"
 #include "io/io_occ_step.h"
 #include "core/log.h"
@@ -40,6 +37,22 @@ namespace MOON {
 		if (scene->FindActorByName("HeadLight") != nullptr) {
 			return;
 		}
+		/** A light on an actor, as a row of the scene's LightManager (stage S6 of
+		 * docs/FeatureRebuild.md): the kind of light and its falloff are fields of that row, so
+		 * there is no component class to make and nothing to remember about which class it was. */
+		const auto makeLight = [scene](Core::ECS::Actor& p_actor,
+			Rendering::Settings::ELightType p_type, float p_intensity) -> Rendering::Entities::Light&
+		{
+			Ecs::LightManager& lights = scene->GetLightManager();
+			lights.Create(p_actor.GetEntity(), scene->GetTransformManager());
+			Rendering::Entities::Light& light =
+				lights.GetLight(lights.GetInstance(p_actor.GetEntity()));
+			light.type = p_type;
+			light.intensity = p_intensity;
+			light.constant = 1.0f;
+			light.quadratic = 0.0f;
+			return light;
+		};
 		DebugSettings::instance().addCallBack("showLight", "default", [scene](NodeBase* self) {
 			bool value = self->getData<bool>();
 			scene->FindActorByName("PointLight1")->SetActive(value);
@@ -50,7 +63,6 @@ namespace MOON {
 		
 		auto& ac1 = scene->CreateActor("PointLight1");
 		ac1.SetTag("PointLight");
-		auto& pointLight1 = ac1.AddComponent<Core::ECS::Components::CPointLight>();
 		// The camera carries these lights with it (see SceneView::Update), so they are
 		// what keeps what is on screen lit from whatever direction it is looked at. They
 		// have to out-weigh the sky the material reflects, or the shading stays pinned to
@@ -59,65 +71,40 @@ namespace MOON {
 		float kB = kI / 1.5;
 		float kC = kI / 3.5;
 
-		pointLight1.SetIntensity(kI);
-		pointLight1.SetConstant(1.0);
-		//pointLight.SetLinear(0.0);
-
-		pointLight1.SetQuadratic(0.0);
+		makeLight(ac1, Rendering::Settings::ELightType::POINT, kI);
 
 		//ac1.SetParent(*ambient);
 		//ac1.transform.SetLocalPosition(GetSpherePosition(50, 10, 999));
 
 		auto& ac2 = scene->CreateActor("PointLight2");
 		ac2.SetTag("PointLight");
-		auto& pointLight2 = ac2.AddComponent<Core::ECS::Components::CPointLight>();
-		pointLight2.SetIntensity(kB);
-		pointLight2.SetConstant(1.0);
-		//pointLight.SetLinear(0.0);
-
-		pointLight2.SetQuadratic(0.0);
+		makeLight(ac2, Rendering::Settings::ELightType::POINT, kB);
 
 		//ac2.SetParent(*ambient);
 		//ac2.transform.SetLocalPosition(GetSpherePosition(-75, 10, 999));
 
 		auto& ac3 = scene->CreateActor("PointLight3");
 		ac3.SetTag("PointLight");
-		auto& pointLight3 = ac3.AddComponent<Core::ECS::Components::CPointLight>();
-		pointLight3.SetIntensity(kC);
-		pointLight3.SetConstant(1.0);
-		//pointLight.SetLinear(0.0);
-
-		pointLight3.SetQuadratic(0.0);
+		makeLight(ac3, Rendering::Settings::ELightType::POINT, kC);
 
 		//ac3.SetParent(*ambient);
 		//ac3.transform.SetLocalPosition(GetSpherePosition(0, 110, 999));
 
 		auto& ac4 = scene->CreateActor("PointLight4");
 		ac4.SetTag("PointLight");
-		auto& pointLight4 = ac4.AddComponent<Core::ECS::Components::CPointLight>();
-
-		pointLight4.SetIntensity(kC);
-		pointLight4.SetConstant(1.0);
-		//pointLight.SetLinear(0.0);
-
-		pointLight4.SetQuadratic(0.0);
+		makeLight(ac4, Rendering::Settings::ELightType::POINT, kC);
 
 		//ac4.SetParent(*ambient);
 		//ac4.transform.SetLocalPosition(GetSpherePosition(0, -110, 999));
 
 		auto& ac5 = scene->CreateActor("HeadLight");
 		ac5.SetTag("PointLight");
-		auto& pointLight5 = ac5.AddComponent<Core::ECS::Components::CPointLight>();
-		pointLight5.SetIntensity(kB*5);
-		pointLight5.SetConstant(1.0);
-		//pointLight.SetLinear(0.0);
-
-		pointLight5.SetQuadratic(0.0);
-		GetTreeViewSync.Add(&ac1);
-		GetTreeViewSync.Add(&ac2);
-		GetTreeViewSync.Add(&ac3);
-		GetTreeViewSync.Add(&ac4);
-		GetTreeViewSync.Add(&ac5);
+		makeLight(ac5, Rendering::Settings::ELightType::POINT, kB * 5);
+		GetTreeViewSync.Add(ac1.GetEntity());
+		GetTreeViewSync.Add(ac2.GetEntity());
+		GetTreeViewSync.Add(ac3.GetEntity());
+		GetTreeViewSync.Add(ac4.GetEntity());
+		GetTreeViewSync.Add(ac5.GetEntity());
 	}
 
 
@@ -140,10 +127,20 @@ namespace MOON {
 			// pointer that no longer points at an actor.
 			GetTreeViewSync.Refresh();
 			scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
-			scene->FindActorByName("Directional Light")->GetComponent<Core::ECS::Components::CDirectionalLight>()->SetIntensity(1.0f);
-		    scene->FindActorByName("Directional Light")->GetComponent<Core::ECS::Components::CDirectionalLight>()->GetData().castShadows = true;
+			// The sun is a row of the scene's LightManager (stage S6): no component to ask.
+			if (auto* sunActor = scene->FindActorByName("Directional Light")) {
+				Ecs::LightManager& lights = scene->GetLightManager();
+				if (lights.HasComponent(sunActor->GetEntity())) {
+					Rendering::Entities::Light& sun =
+						lights.GetLight(lights.GetInstance(sunActor->GetEntity()));
+					sun.intensity = 1.0f;
+					sun.castShadows = true;
+				}
+			}
 			EnsureViewportLights(scene);
-			GetTreeViewSync.Add(scene->FindActorByName("Post Process Stack"));
+			if (auto* postProcessStack = scene->FindActorByName("Post Process Stack")) {
+				GetTreeViewSync.Add(postProcessStack->GetEntity());
+			}
 		}
 
 		std::string sceneName = path;
@@ -195,7 +192,7 @@ namespace MOON {
 			
 		
 				auto& actor = scene->CreateActor(sceneName);
-				GetTreeViewSync.Add(&actor);
+				GetTreeViewSync.Add(actor.GetEntity());
 				actor.AddComponent<Core::ECS::Components::CModelRenderer>().SetModel(model);
 				//actor.GetComponent<Core::ECS::Components::CTransform>()->SetMatrix(xform.data);
 				auto& materilaRener = actor.AddComponent<Core::ECS::Components::CMaterialRenderer>();
@@ -818,7 +815,7 @@ namespace MOON {
 			for (int rootIdx = 0; rootIdx < gltfScene.nodes.size(); rootIdx++)
 			{
 				auto& rootActor = scene->CreateActor();
-				GetTreeViewSync.Add(&rootActor);
+				GetTreeViewSync.Add(rootActor.GetEntity());
 				rootActor.SetName("Root " + std::to_string(rootIdx));
 				std::vector<int>indexStack;
 				//std::vector<Mat4>transformStack;
@@ -900,7 +897,7 @@ namespace MOON {
 							if (strcmp(name.c_str(), "") == 0)
 								name = "Mesh " + std::to_string(gltfNode.mesh) + " Prim" + prims[i].path;
 							auto& actor = scene->CreateActor();
-							GetTreeViewSync.Add(&actor);
+							GetTreeViewSync.Add(actor.GetEntity());
 							actor.SetParent(*scene->FindActorByID(parentActorIdx));
 							actor.SetName(name);
 
@@ -925,7 +922,7 @@ namespace MOON {
 						if (strcmp(name.c_str(), "") == 0)
 							name = "Mesh #";
 						auto& actor = scene->CreateActor();
-						GetTreeViewSync.Add(&actor);
+						GetTreeViewSync.Add(actor.GetEntity());
 						actor.SetParent(*scene->FindActorByID(parentActorIdx));
 						actor.SetName(name);
 						actor.GetComponent<Core::ECS::Components::CTransform>()->SetMatrix(localMat.data);

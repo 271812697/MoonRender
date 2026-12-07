@@ -2,7 +2,10 @@
 #include "Sketcher/SketcherObjManager.h"
 #include "Sketcher/SketcherObj.h"
 #include "core/component/TopoShapeActor.h"
+#include "feature/Feature.h"
 #include "feature/FeatureBody.h"
+#include "feature/FeatureLinks.h"
+#include "feature/FeatureOps.h"
 #include "TopoShape.h"
 #include "core/ViewTool.h"
 #include "core/log.h"
@@ -18,12 +21,12 @@ namespace MOON {
         Internal(MirrorTask* pad, TransformMode type) :self(pad), mirrorType(type) {
             auto f = self->getFeature();
             if (f) {
-                feature = dynamic_cast<MirrorFeature*>(f);
+                feature = FeatureOps::IsType(*f, "MirrorFeature") ? f : nullptr;
                 return;
             }
 
-            feature = new MirrorFeature("Mirror");
-            feature->mode = static_cast<int>(mirrorType);
+            feature = FeatureOps::Create("MirrorFeature", "Mirror", "Mirror", 0);
+            FeatureOps::SetMirrorMode(*feature, static_cast<int>(mirrorType));
             self->setFeature(feature);
             isCreateFeature = true;
 
@@ -43,8 +46,12 @@ namespace MOON {
 
             // Mirroring across the plane of the sketch the body was built from is
             // the common case - it reflects the body to the other side of it.
-            feature->applySketchPlane(feature->planeType);
-            AddBaseFeatureAsDefaultOriginal(*feature, feature->mode, feature->originals);
+            FeatureOps::MirrorApplySketchPlane(*feature, FeatureOps::MirrorPlaneType(*feature));
+            // The default original is the shape below, when the panel opened in the
+            // "feature" mode with nothing picked yet.
+            std::vector<Feature*> originals = GetOriginals(*feature);
+            AddBaseFeatureAsDefaultOriginal(*feature, FeatureOps::MirrorMode(*feature), originals);
+            SetOriginals(*feature, originals);
         }
         ~Internal() {
         }
@@ -55,11 +62,11 @@ namespace MOON {
         bool isSubtractivePattern() const
         {
             if (feature == nullptr
-                || feature->mode != static_cast<int>(TransformMode::Feature)) {
+                || FeatureOps::MirrorMode(*feature) != static_cast<int>(TransformMode::Feature)) {
                 return false;
             }
-            for (Feature* original : feature->originals) {
-                if (original != nullptr && original->isToolSubtractive()) {
+            for (Feature* original : GetOriginals(*feature)) {
+                if (original != nullptr && FeatureOps::IsToolSubtractive(*original)) {
                     return true;
                 }
             }
@@ -70,7 +77,7 @@ namespace MOON {
         TransformMode mirrorType;
         friend MirrorTask;
         bool isCreateFeature = false;
-        MirrorFeature* feature = nullptr;
+        Feature* feature = nullptr;
         EnumProperty* modeProp = nullptr;
         EnumProperty* planeProp = nullptr;
     };
@@ -85,16 +92,17 @@ namespace MOON {
         mPreviewOption.g = 0.0f;
         mPreviewOption.b = 0.0f;
 
-        MirrorFeature* mirror = mInternal->feature;
+        Feature* mirror = mInternal->feature;
         PropertyComponent* p = addGroupParam("Mirror");
 
         mInternal->modeProp = new EnumProperty("Mirror Type", p);
-        mInternal->modeProp->setInitIndex(mirror ? mirror->mode : 0);
+        mInternal->modeProp->setInitIndex(mirror ? FeatureOps::MirrorMode(*mirror) : 0);
         addParam(mInternal->modeProp);
 
         mInternal->planeProp = new EnumProperty("Mirror Plane", p);
         mInternal->planeProp->setInitIndex(
-            mirror ? mirror->planeType : MirrorFeature::PlaneSketchNormal);
+            mirror ? FeatureOps::MirrorPlaneType(*mirror)
+                : FeatureOps::MirrorPlaneSketchNormal);
         addParam(mInternal->planeProp);
 
         // The features the mirror works on when it runs in its "feature" mode.
@@ -108,7 +116,12 @@ namespace MOON {
                 group->setCollapsed(false);
                 group->addSubWidget(new OriginalsList(
                     *mirror,
-                    mirror->originals,
+                    // The list is a link in a row (RepeatData): the widget reads and
+                    // writes it through the feature, which keeps that row in step.
+                    [mirror]() { return MOON::GetOriginals(*mirror); },
+                    [mirror](const std::vector<Feature*>& p_originals) {
+                        MOON::SetOriginals(*mirror, p_originals);
+                    },
                     [this]() { refreshPreview(); },
                     this));
             }
@@ -145,21 +158,21 @@ namespace MOON {
 
     void MirrorTask::setParamValue(const QString& propertyName, const QVariant& value)
     {
-        MirrorFeature* feature = mInternal->feature;
+        Feature* feature = mInternal->feature;
         if (feature == nullptr) {
             return;
         }
 
         bool updatePreView = false;
         if (propertyName == "Mirror:Mirror Type") {
-            feature->mode = value.value<int>();
+            FeatureOps::SetMirrorMode(*feature, value.value<int>());
             updatePreView = true;
         }
         else if (propertyName == "Mirror:Mirror Plane") {
             const int planeType = value.value<int>();
-            feature->planeType = planeType;
-            if (planeType != MirrorFeature::PlanePickedFace
-                && !feature->applySketchPlane(planeType)) {
+            FeatureOps::SetMirrorPlaneType(*feature, planeType);
+            if (planeType != FeatureOps::MirrorPlanePickedFace
+                && !FeatureOps::MirrorApplySketchPlane(*feature, planeType)) {
                 CORE_WARN(
                     "[Mirror] {0}: there is no sketch below it to take the plane from, "
                     "pick a face instead",
@@ -194,8 +207,9 @@ namespace MOON {
     }
     void MirrorTask::onSelectFace(const std::vector<Part::TopoShape>& face)
     {
-        MirrorFeature* feature = mInternal->feature;
-        if (feature == nullptr || feature->planeType != MirrorFeature::PlanePickedFace) {
+        Feature* feature = mInternal->feature;
+        if (feature == nullptr
+            || FeatureOps::MirrorPlaneType(*feature) != FeatureOps::MirrorPlanePickedFace) {
             return;
         }
         if (face.size() < 2 || face[1].isNull()) {
@@ -203,7 +217,7 @@ namespace MOON {
         }
 
         try {
-            if (!feature->applyPlaneFromFace(face[1])) {
+            if (!FeatureOps::MirrorApplyPlaneFromFace(*feature, face[1])) {
                 return;
             }
             refreshPreview();

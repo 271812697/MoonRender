@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <memory>
 
+#include <Ecs/Entity.h>
+
 class QEvent;
 class QWidget;
 
@@ -94,11 +96,12 @@ namespace MOON
 		 * resize events to have reached it. */
 		void SyncViewSize();
 		/** The scene tree is what selects into the view: an item picked on the left is what
-		 * the gizmo acts on, and hovering one is what the view highlights. */
+		 * the gizmo acts on, and hovering one is what the view highlights. What an item
+		 * stands for is an entity - the tree, the selection and the view all speak that. */
 		void ConnectTreeSelection(QWidget& p_owner);
-		void OnActorSelected(Core::ECS::Actor* p_actor);
-		void OnActorHovered(Core::ECS::Actor* p_actor);
-		void OnActorHoverLeaved(Core::ECS::Actor* p_actor);
+		void OnEntitySelected(::Ecs::Entity p_entity);
+		void OnEntityHovered(::Ecs::Entity p_entity);
+		void OnEntityHoverLeaved(::Ecs::Entity p_entity);
 
 		Editor::Panels::SceneView* m_view = nullptr;
 		std::unique_ptr<ViewportOverlay> m_overlay;

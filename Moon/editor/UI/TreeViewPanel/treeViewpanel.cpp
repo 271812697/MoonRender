@@ -10,9 +10,10 @@
 #include "Sketcher/SketcherObjManager.h"
 #include "renderer/Context.h"
 #include "feature/Feature.h"
+#include "feature/FeatureOps.h"
 #include "feature/FeatureBody.h"
 #include "feature/MoonDocument.h"
-#include "feature/SketcherFeature.h"
+#include "core/component/TopoShapeActor.h"
 #include "editor/UI/TaskPanel/TaskViewWidget.h"
 #include "editor/UI/TreeViewPanel/treesync.h"
 #include "core/SelectionManager.h"
@@ -20,10 +21,6 @@
 #include "core/log.h"
 #include "renderer/SceneView.h"
 #include <Core/SceneSystem/Scene.h>
-#include <Core/ECS/Components/CLight.h>
-#include <Core/ECS/Components/CCamera.h>
-#include <Core/ECS/Components/CPostProcessStack.h>
-#include <Core/ECS/Components/CReflectionProbe.h>
 #include <QFileSystemModel>
 #include <QAbstractItemModel>
 #include <QHeaderView>
@@ -48,6 +45,33 @@ namespace MOON {
 			return false;
 		}
 		return true;
+	}
+	namespace
+	{
+		/** The editor object an entity stands for. The CAD features are the only thing the
+		 * tree still asks for: their chain, their names and their bodies live outside the
+		 * ECS, and the menu is where they are edited.
+		 *
+		 * Read off the context's scene manager rather than the scene view: this is called
+		 * from the mouse handlers of a panel that exists before any viewport does. */
+		Core::ECS::Actor* ActorOf(::Ecs::Entity p_entity)
+		{
+			if (p_entity.isNull()) {
+				return nullptr;
+			}
+			auto* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
+			return scene != nullptr ? scene->GetActor(p_entity) : nullptr;
+		}
+
+		/** What the row under the cursor stands for: the entity the tree stamped on it. */
+		::Ecs::Entity EntityOf(const QModelIndex& p_index)
+		{
+			if (!p_index.isValid()) {
+				return ::Ecs::Entity{};
+			}
+			return ::Ecs::Entity::import(
+				static_cast<int32_t>(p_index.data(Qt::UserRole).toUInt()));
+		}
 	}
 	class HighlightDelegate : public QStyledItemDelegate
 	{
@@ -154,13 +178,11 @@ namespace MOON {
 		connect(this, &QTreeView::doubleClicked, this, [this](const QModelIndex& index)
 			{
 				if (!index.isValid()) return;
-				::Core::ECS::Actor* actor = static_cast<::Core::ECS::Actor*>(index.data(Qt::UserRole).value<void*>());
-				
-				if (actor) {
-					Feature* feature=dynamic_cast<Feature*>(actor);
-					if (feature) {
-						emit selectFeature(feature);
-					}
+				// Only a feature has something to open: the row's entity is resolved back to
+				// the feature by entity (feature/FeatureOps.h), and the task panel takes it
+				// from there.
+				if (Feature* feature = FeatureOps::FeatureOfEntity(EntityOf(index))) {
+					emit selectFeature(feature);
 				}
 			});
 	}
@@ -176,39 +198,39 @@ namespace MOON {
 			//});
 	}
 
-	void TreeViewPanel::addActorToTree(const std::vector<Core::ECS::Actor*>& actor)
+	void TreeViewPanel::addEntitiesToTree(const std::vector<::Ecs::Entity>& p_entities)
 	{
 		//System::JobSystem::DelayExecute([this,actor](JobDispatchArgs) {
 			mInternal->mModel->beginBatchOperation();
-			mInternal->mModel->notifyActorsCreated(actor);
+			mInternal->mModel->notifyEntitiesCreated(p_entities);
 			mInternal->mModel->endBatchOperation();			
 		//});
 	}
 
-	void TreeViewPanel::removeActorFromTree(const std::vector<Core::ECS::Actor*>& actor)
+	void TreeViewPanel::removeEntitiesFromTree(const std::vector<::Ecs::Entity>& p_entities)
 	{
 		//System::JobSystem::DelayExecute([this, actor](JobDispatchArgs) {
 			mInternal->mModel->beginBatchOperation();
-			mInternal->mModel->notifyActorsRemoved(actor);
+			mInternal->mModel->notifyEntitiesRemoved(p_entities);
 			mInternal->mModel->endBatchOperation();
 			//});
 	}
 
-	void TreeViewPanel::updateActorInTree(const std::vector<Operation>& operations)
+	void TreeViewPanel::updateEntitiesInTree(const std::vector<Operation>& operations)
 	{
 		//System::JobSystem::DelayExecute([this, operations](JobDispatchArgs) {
 
 			mInternal->mModel->beginBatchOperation();
 			for (int i = 0;i < operations.size();i++) {
-				if (operations[i].actors.size() > 0) {
+				if (operations[i].entities.size() > 0) {
 					if (operations[i].type == OperationType::Add) {
-						mInternal->mModel->notifyActorsCreated(operations[i].actors);
+						mInternal->mModel->notifyEntitiesCreated(operations[i].entities);
 					}
 					else if (operations[i].type == OperationType::Remove) {
-						mInternal->mModel->notifyActorsRemoved(operations[i].actors);
+						mInternal->mModel->notifyEntitiesRemoved(operations[i].entities);
 					}
 					else if (operations[i].type== OperationType::Update) {
-						mInternal->mModel->notifyActorsModified(operations[i].actors);
+						mInternal->mModel->notifyEntitiesModified(operations[i].entities);
 					}
 				}
 			}
@@ -223,16 +245,16 @@ namespace MOON {
 		//});
 	}
 
-	void TreeViewPanel::highlightByActor(Core::ECS::Actor* actor)
+	void TreeViewPanel::highlightByEntity(::Ecs::Entity p_entity)
 	{
-		if (!actor) {
+		if (p_entity.isNull()) {
 			clearHighlight();
 			return;
 		}
 
 		auto model = qobject_cast<MOON::EntityTreeModel*>(this->model());
 		if (!model) return;
-		auto item=model->actorItem(actor);
+		auto item=model->entityItem(p_entity);
 		if (item) {
 			QModelIndex idx = item->index();
 			if (idx != m_highlightIndex) {
@@ -279,11 +301,11 @@ namespace MOON {
 		QRect textRect = style()->subElementRect(QStyle::SE_ItemViewItemText, &option, this);
 		QPoint posInItem = mousePos;
 		if (textRect.contains(posInItem)) {
-			::Core::ECS::Actor* actor = static_cast<::Core::ECS::Actor*>(index.data(Qt::UserRole).value<void*>());
-			if (actor) {
+			const ::Ecs::Entity entity = EntityOf(index);
+			if (auto* actor = ActorOf(entity)) {
 				if (isEntityCheckAble(actor->GetName())) {
-				   GetService(PropertyWidget).setSelectedActor(actor);
-                   emit setSelectActor(actor);
+				   GetService(PropertyWidget).setSelectedEntity(entity);
+                   emit setSelectEntity(entity);
 				}
 			}
 			else
@@ -300,13 +322,11 @@ namespace MOON {
 		if (index != mInternal->m_lastIndex) {	
 			// 如果离开上一项 → 发送离开信号
 			if (mInternal->m_lastIndex.isValid()) {
-				::Core::ECS::Actor* lastActor = static_cast<::Core::ECS::Actor*>(mInternal->m_lastIndex.data(Qt::UserRole).value<void*>());
-				emit itemLeave(lastActor);
+				emit itemLeave(EntityOf(mInternal->m_lastIndex));
 			}
 			// 如果进入新项 → 发送悬浮信号
 			if (index.isValid()) {
-				::Core::ECS::Actor* actor = static_cast<::Core::ECS::Actor*>(index.data(Qt::UserRole).value<void*>());
-				emit itemHovered(actor);
+				emit itemHovered(EntityOf(index));
 			}
 			mInternal->m_lastIndex = index;
 		}
@@ -318,17 +338,19 @@ namespace MOON {
 		if (!index.isValid()) {
 			return;
 		}
-		Core::ECS::Actor* actor = static_cast<Core::ECS::Actor*>(
-			index.data(Qt::UserRole).value<void*>());
+		// The row names an entity; the menu edits what the editor object behind it holds,
+		// so it is resolved here - the one place that needs it.
+		Core::ECS::Actor* actor = ActorOf(EntityOf(index));
 
 		// The feature the clicked row belongs to: a feature's own row carries it, and a
 		// row below it (a face, an edge, a render anchor) reaches it through its parents.
 		// Renaming from any of them renames that feature, which is what is meant by it.
-		Feature* named = dynamic_cast<Feature*>(actor);
+		// All of it by entity (feature/FeatureOps.h), not by "is this actor a feature".
+		Feature* named = FeatureOps::FeatureOfEntity(EntityOf(index));
 		for (Core::ECS::Actor* parent = actor != nullptr ? actor->GetParent() : nullptr;
 			parent != nullptr && named == nullptr;
 			parent = parent->GetParent()) {
-			named = dynamic_cast<Feature*>(parent);
+			named = FeatureOps::FeatureOfEntity(parent->GetEntity());
 		}
 		FeatureBody* clickedBody = FeatureBody::Of(actor);
 		QMenu menu(this);
@@ -360,7 +382,7 @@ namespace MOON {
 		// appended after something it should have come before is moved up or down here
 		// (see FeatureBody::moveFeature - a move that would put a feature above what it
 		// is built from is refused, and says why).
-		Feature* feature = dynamic_cast<Feature*>(actor);
+		Feature* feature = FeatureOps::FeatureOfEntity(EntityOf(index));
 		// The chain a feature is moved in is the one of its own body, not of whatever
 		// body happens to be active.
 		FeatureBody* body = feature != nullptr && feature->getBody() != nullptr
@@ -404,10 +426,17 @@ namespace MOON {
 			// into an editor and what is written there is applied by the model (see
 			// EntityTreeModel::startRename and setData). A row below a feature renames
 			// that feature, a body row renames the body.
-			Core::ECS::Actor* renameTarget = named != nullptr
-				? static_cast<Core::ECS::Actor*>(named)
-				: (clickedBody != nullptr ? clickedBody->GetAnchor() : nullptr);
-			if (renameTarget != nullptr && mInternal->mModel != nullptr) {
+			//
+			// The row is named by its entity - a feature is an entity and its rows, not the
+			// actor a row might be drawn through (see EntityTreeModel::setData).
+			::Ecs::Entity renameTarget;
+			if (named != nullptr) {
+				renameTarget = named->GetEntity();
+			}
+			else if (clickedBody != nullptr && clickedBody->GetAnchor() != nullptr) {
+				renameTarget = clickedBody->GetAnchor()->GetEntity();
+			}
+			if (!renameTarget.isNull() && mInternal->mModel != nullptr) {
 				mInternal->mModel->startRename(renameTarget);
 			}
 			return;
@@ -457,18 +486,23 @@ namespace MOON {
 			// removes (its features can be deleted one by one instead).
 			return false;
 		}
-		if (dynamic_cast<Feature*>(p_actor) != nullptr) {
+		if (FeatureOps::FeatureOfEntity(p_actor->GetEntity()) != nullptr) {
 			return true;
 		}
 		// A light, a camera, a post process stack or a reflection probe is part of how
 		// the scene is set up rather than part of the model the tree edits, so those
-		// actors are not something this menu deletes. The check is by component and not
-		// by name: every kind of light carries a CLight.
-		if (p_actor->GetComponent<Core::ECS::Components::CLight>() != nullptr
-			|| p_actor->GetComponent<Core::ECS::Components::CCamera>() != nullptr
-			|| p_actor->GetComponent<Core::ECS::Components::CPostProcessStack>() != nullptr
-			|| p_actor->GetComponent<Core::ECS::Components::CReflectionProbe>() != nullptr) {
-			return false;
+		// actors are not something this menu deletes. Asked by entity, through the managers
+		// that hold the data (stage S6 of docs/FeatureRebuild.md): a camera and a reflection
+		// probe are rows there now, and the light/post process rows are what the components
+		// will become.
+		if (Core::SceneSystem::Scene* scene = GetService(Editor::Panels::SceneView).GetScene()) {
+			const ::Ecs::Entity entity = p_actor->GetEntity();
+			if (scene->GetLightManager().HasComponent(entity)
+				|| scene->GetCameraManager().HasComponent(entity)
+				|| scene->GetPostProcessManager().HasComponent(entity)
+				|| scene->GetReflectionProbeManager().HasComponent(entity)) {
+				return false;
+			}
 		}
 		// Anything that hangs under a feature is part of it: the render anchors, the
 		// solid/shell groups and the face/edge leaves are how the feature is drawn and
@@ -477,7 +511,7 @@ namespace MOON {
 		for (Core::ECS::Actor* parent = p_actor->GetParent();
 			parent != nullptr;
 			parent = parent->GetParent()) {
-			if (dynamic_cast<Feature*>(parent) != nullptr) {
+			if (FeatureOps::FeatureOfEntity(parent->GetEntity()) != nullptr) {
 				return false;
 			}
 		}
@@ -485,7 +519,7 @@ namespace MOON {
 	}
 	void TreeViewPanel::deleteActor(Core::ECS::Actor* p_actor)
 	{
-		if (Feature* feature = dynamic_cast<Feature*>(p_actor)) {
+		if (Feature* feature = FeatureOps::FeatureOfEntity(p_actor->GetEntity())) {
 			deleteFeatureChain(feature);
 			return;
 		}
@@ -493,7 +527,7 @@ namespace MOON {
 		// it goes on its own. What hangs under it goes with it: the scene removes the
 		// actors below a removed one.
 		auto scene = GetService(Editor::Panels::SceneView).GetScene();
-		GetTreeViewSync.Remove(p_actor);
+		GetTreeViewSync.Remove(p_actor->GetEntity());
 		if (auto* topo = dynamic_cast<TopoActor*>(p_actor)) {
 			topo->RemoveFromScene();
 		}
@@ -547,13 +581,13 @@ namespace MOON {
 		for (Feature* feature : victims) {
 			// The drawing tools and the sketch panel reach a sketch through the
 			// manager, which would be left with a pointer to something that is gone.
-			if (auto* sketch = dynamic_cast<SketcherFeature*>(feature)) {
-				SketcherObjManager::instance().removeSketcherFeature(sketch);
+			if (MOON::FeatureOps::IsType(*feature, "SketcherFeature")) {
+				SketcherObjManager::instance().removeSketcherFeature(feature);
 			}
 		}
 		for (Feature* feature : victims) {
 			feature->RemoveFromScene();
-			GetTreeViewSync.Remove(feature);
+			GetTreeViewSync.Remove(feature->GetEntity());
 		}
 		// From the top of the chain down, so a feature never outlives the one it was
 		// built on.
@@ -570,7 +604,7 @@ namespace MOON {
 				const bool visible = feature == tip;
 				if (feature->IsActive() != visible) {
 					feature->SetActive(visible);
-					GetTreeViewSync.Update(feature);
+					GetTreeViewSync.Update(feature->GetEntity());
 				}
 			}
 		}
@@ -587,14 +621,14 @@ namespace MOON {
 		// actors that were deleted.
 		bool lostSomething = false;
 		for (const SelectID& id : SelectionManager::instance().getSelect()) {
-			if (scene->FindActorByID(id.actorId) == nullptr) {
+			if (scene->GetActor(id.entity) == nullptr) {
 				lostSomething = true;
 				break;
 			}
 		}
 		if (lostSomething) {
 			SelectionManager::instance().clearSelect();
-			GetService(PropertyWidget).setSelectedActor(nullptr);
+			GetService(PropertyWidget).setSelectedEntity(::Ecs::Entity{});
 			clearHighlight();
 		}
 	}

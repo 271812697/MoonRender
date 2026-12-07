@@ -1,30 +1,36 @@
 ﻿#pragma once
 #include <Core/API/ISerializable.h>
+#include <memory>
+#include <string_view>
+#include <typeindex>
+#include <unordered_map>
 #include <Core/ECS/Actor.h>
-#include <Core/ECS/Components/CCamera.h>
-#include <Core/ECS/Components/CLight.h>
+#include <Ecs/ManagerSet.h>
+#include <Ecs/Scene.h>
+#include <Core/ECS/ComponentRegistry.h>
+#include <Core/ECS/Managers/TransformManager.h>
+#include <Core/ECS/Managers/RenderableManager.h>
+#include <Core/ECS/Managers/CameraManager.h>
+#include <Core/ECS/Managers/LightManager.h>
+#include <Core/ECS/Managers/MaterialRendererManager.h>
+#include <Core/ECS/Managers/ReflectionProbeManager.h>
 #include <Core/ECS/Components/CModelRenderer.h>
-#include <Core/ECS/Components/CPostProcessStack.h>
-#include <Core/ECS/Components/CReflectionProbe.h>
 #include <Core/SceneSystem/BvhService.h>
+#include <Core/SceneSystem/Intersection.h>
 #include <Rendering/Geometry/bbox.h>
 #include <Rendering/Geometry/bvh.h>
 #include <Rendering/Geometry/ray.h>
 
 namespace Core::SceneSystem
 {
-	class Scene : public API::ISerializable
+	class Scene : public API::ISerializable, public ECS::ComponentRegistry
 	{
 	public:
-		struct FastAccessComponents
-		{
-			std::vector<ECS::Components::CModelRenderer*> modelRenderers;
-			std::vector<ECS::Components::CCamera*> cameras;
-			std::vector<ECS::Components::CLight*> lights;
-			std::vector<ECS::Components::CPostProcessStack*> postProcessStacks;
-			std::vector<ECS::Components::CReflectionProbe*> reflectionProbes;
-		};
-		Scene();
+
+		/// p_managers is where the components of this scene's entities live. It is owned by
+		/// the engine (Core::Context), not by the scene: a scene is a set of entities, and the
+		/// same entity can be in several of them (see Ecs/ManagerSet.h).
+		explicit Scene(Ecs::ManagerSet& p_managers);
 		~Scene();
 		void AddDefaultCamera();
 		void AddDefaultLights();
@@ -47,15 +53,65 @@ namespace Core::SceneSystem
 		void CollectGarbages();
 		ECS::Actor* FindActorByName(const std::string& p_name) const;
 		ECS::Actor* FindActorByTag(const std::string& p_tag) const;
+		/// The entity whose editor name is p_name, or a null entity. The name lives in the
+		/// ManagerSet's info manager, which is what everything entity-first reads.
+		ECS::Entity FindEntityByName(std::string_view p_name) const;
 		ECS::Actor* FindActorByID(int64_t p_id) const;
 		int64_t GetAvailableID();
 		std::vector<std::reference_wrapper<ECS::Actor>> FindActorsByName(const std::string& p_name) const;
 		std::vector<std::reference_wrapper<ECS::Actor>> FindActorsByTag(const std::string& p_tag) const;
-		Core::ECS::Components::CCamera* FindMainCamera() const;
+		/// The active camera payload (a CameraManager row), or null. Not a component handle: the
+		/// camera data is the manager's.
+		::Rendering::Entities::Camera* FindMainCamera() const;
 		void OnComponentAdded(ECS::Components::AComponent& p_compononent);
 		void OnComponentRemoved(ECS::Components::AComponent& p_compononent);
 		std::vector<Core::ECS::Actor*>& GetActors();
-		const FastAccessComponents& GetFastAccessComponents() const;
+		/// The actor that owns an entity, or null. This is the bridge the editor and the
+		/// renderer use while they still speak Actor*: the ECS side only knows entities.
+		Core::ECS::Actor* GetActor(ECS::Entity p_entity) const;
+		/// The actor whose entity index is p_index. The picking target carries the entity index
+		/// (17 bits, see Ecs::GetEntityIndex) in its id pixel, so this is how a decoded pick goes
+		/// back to the editor object; it is only meaningful together with the liveness of the
+		/// entity, which the caller checks by using the actor it gets.
+		Core::ECS::Actor* GetActorByEntityIndex(uint32_t p_index) const;
+		/// The members, from the ECS scene's own table (Ecs/Scene.h). In creation order until
+		/// something is removed: removal there is swap-with-last, so the order is not a
+		/// contract.
+		std::vector<ECS::Entity> const& GetEntities() const;
+
+		// Component stores (GetComponentStore / GetComponentStores / AttachComponents / ...)
+		// come from ECS::ComponentRegistry.
+		/// The ECS storage: the managers live in the ManagerSet, not in the scene (an entity can
+		/// be in several scenes and they must all see the same rows). It is owned by the engine.
+		Ecs::ManagerSet& GetManagers() { return m_managers; }
+		Ecs::ManagerSet const& GetManagers() const { return m_managers; }
+		/// The transform storage (SoA columns). Actors are attached to it when they join the
+		/// scene, detached when they leave it.
+		ECS::TransformManager& GetTransformManager() { return m_managers.GetTransformManager(); }
+		ECS::TransformManager const& GetTransformManager() const { return m_managers.GetTransformManager(); }
+		/// SoA storage of the model renderer components (model pointer, bounds, frustum mode).
+		ECS::RenderableManager& GetRenderableManager() { return m_managers.GetRenderableManager(); }
+		ECS::RenderableManager const& GetRenderableManager() const { return m_managers.GetRenderableManager(); }
+		/// Storage of the camera components (one Rendering::Entities::Camera per row).
+		ECS::CameraManager& GetCameraManager() { return m_managers.GetCameraManager(); }
+		ECS::CameraManager const& GetCameraManager() const { return m_managers.GetCameraManager(); }
+		/// Storage of the light components (one Rendering::Entities::Light per row).
+		ECS::LightManager& GetLightManager() { return m_managers.GetLightManager(); }
+		ECS::LightManager const& GetLightManager() const { return m_managers.GetLightManager(); }
+		/// Storage of the material renderer components (one MaterialRendererData per row).
+		ECS::MaterialRendererManager& GetMaterialRendererManager() { return m_managers.GetMaterialManager(); }
+		ECS::MaterialRendererManager const& GetMaterialRendererManager() const { return m_managers.GetMaterialManager(); }
+		/// Storage of the reflection probe components (one ReflectionProbeData per row).
+		ECS::ReflectionProbeManager& GetReflectionProbeManager() { return m_managers.GetReflectionProbeManager(); }
+		ECS::ReflectionProbeManager const& GetReflectionProbeManager() const { return m_managers.GetReflectionProbeManager(); }
+		/// Storage of the post-process stacks (one PostProcessStack per row). The passes read the
+		/// rows, not a component handle.
+		Ecs::PostProcessManager& GetPostProcessManager() { return m_managers.GetPostProcessManager(); }
+		Ecs::PostProcessManager const& GetPostProcessManager() const { return m_managers.GetPostProcessManager(); }
+		/// The editor-facing data of the entities: name, tag, active (one EntityInfo per row).
+		/// This is what Actor's name/tag/active forward to; the render loops read it directly.
+		Ecs::EntityInfoManager& GetEntityInfoManager() { return m_managers.GetEntityInfoManager(); }
+		Ecs::EntityInfoManager const& GetEntityInfoManager() const { return m_managers.GetEntityInfoManager(); }
 		virtual void OnSerialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_root) override;
 		virtual void OnDeserialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_root) override;
 		void BuildSceneBvh();
@@ -72,13 +128,26 @@ namespace Core::SceneSystem
 		}
 	private:
 		void computeBoundingBox();
+		void ForgetEntity(ECS::Entity p_entity);
 	private:
 		int64_t m_availableID = 1;
 		bool m_isPlaying = false;
 		std::vector<ECS::Actor*> m_actors;
+		/// Owns the component managers (Transform/Renderable/Light/Camera/Material). The scene
+		/// itself only lists entities; the same entity can belong to several scenes.
+		Ecs::ManagerSet& m_managers;
+		/// The membership table: which entities belong to this scene. The component rows of
+		/// those entities live in the managers (see Ecs/Scene.h), not here.
+		Ecs::Scene m_ecsScene;
+		/// entity -> actor, maintained with m_ecsScene (replaces hunting through m_actors)
+		std::unordered_map<ECS::Entity, ECS::Actor*, ECS::Entity::Hasher> m_actorByEntity;
+		/// entity index -> actor, maintained with m_actorByEntity: the picking target stores the
+		/// index (it has 24 bits, an entity id has 32), so decoding a pick resolves through this.
+		std::unordered_map<uint32_t, ECS::Actor*> m_actorByEntityIndex;
+		/// reused scratch for the per-frame update loops (they must tolerate modification)
+		std::vector<ECS::Actor*> m_updateScratch;
 		std::vector<ECS::Actor*> m_delayActors;
 		std::unordered_map<int64_t, ECS::Actor*> m_actorIdMap;
-		FastAccessComponents m_fastAccessComponents;
 		BvhService*bvhService=nullptr;
 		::Rendering::Geometry::bbox m_sceneBoundingBox;
 	};

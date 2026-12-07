@@ -1,8 +1,13 @@
 ﻿
 
 #include "GizmoBehaviour.h"
+
+#include <Ecs/TransformManager.h>
 //#include "Editor/Core/EditorActions.h"
 //#include "Editor/Settings/EditorSettings.h"
+
+#include <algorithm>
+#include <cmath>
 
 float SnapValue(float p_value, float p_step)
 {
@@ -24,20 +29,44 @@ bool Editor::Core::GizmoBehaviour::IsSnappedBehaviourEnabled() const
 	return false;
 }
 
-void Editor::Core::GizmoBehaviour::StartPicking(::Core::ECS::Actor& p_target, const Maths::FVector3& p_cameraPosition, EGizmoOperation p_operation, EDirection p_direction)
+::Ecs::TransformManager::Instance Editor::Core::GizmoBehaviour::TargetInstance() const
 {
-	m_target = &p_target;
+	if (m_transforms == nullptr || m_target.isNull())
+	{
+		return 0;
+	}
+	return m_transforms->GetInstance(m_target);
+}
+
+void Editor::Core::GizmoBehaviour::StartPicking(::Ecs::TransformManager& p_transforms, ::Ecs::Entity p_target, const Maths::FVector3& p_cameraPosition, EGizmoOperation p_operation, EDirection p_direction)
+{
+	m_transforms = &p_transforms;
+	m_target = p_target;
+	const ::Ecs::TransformManager::Instance i = TargetInstance();
+	if (i == 0)
+	{
+		// Nothing to drag (no transform row, or the entity is gone): do not pretend to pick.
+		StopPicking();
+		return;
+	}
 	m_firstMouse = true;
 	m_firstPick = true;
-	m_originalTransform = p_target.transform.GetFTransform();
-	m_distanceToActor = Maths::FVector3::Distance(p_cameraPosition, m_target->transform.GetWorldPosition());
+	m_originalTransform = TransformPose{
+			p_transforms.GetWorldPosition(i),
+			p_transforms.GetWorldRotation(i),
+			p_transforms.GetWorldScale(i),
+			p_transforms.GetLocalPosition(i),
+			p_transforms.GetLocalRotation(i),
+			p_transforms.GetLocalScale(i) };
+	m_distanceToActor = Maths::FVector3::Distance(p_cameraPosition, m_originalTransform.worldPosition);
 	m_currentOperation = p_operation;
 	m_direction = p_direction;
 }
 
 void Editor::Core::GizmoBehaviour::StopPicking()
 {
-	m_target = nullptr;
+	m_target = ::Ecs::Entity{};
+	m_transforms = nullptr;
 }
 
 Maths::FVector3 Editor::Core::GizmoBehaviour::GetFakeDirection() const
@@ -116,7 +145,13 @@ void Editor::Core::GizmoBehaviour::ApplyTranslation(const Maths::FMatrix4& p_vie
 {
 	auto ray = GetMouseRay(m_currentMouse, p_viewMatrix, p_projectionMatrix, p_viewSize);
 
-	const Maths::FVector3 planeTangent = Maths::FVector3::Cross(GetRealDirection(true), m_target->transform.GetWorldPosition() - p_cameraPosition);
+	const ::Ecs::TransformManager::Instance target = TargetInstance();
+	if (target == 0)
+	{
+		return;
+	}
+
+	const Maths::FVector3 planeTangent = Maths::FVector3::Cross(GetRealDirection(true), m_transforms->GetWorldPosition(target) - p_cameraPosition);
 	const Maths::FVector3 planeNormal = Maths::FVector3::Cross(GetRealDirection(true), planeTangent);
 
 	Maths::FVector3 direction = GetRealDirection(true);
@@ -150,7 +185,7 @@ void Editor::Core::GizmoBehaviour::ApplyTranslation(const Maths::FMatrix4& p_vie
 
 	Maths::FVector3 projectedPoint = planePoint + direction * Maths::FVector3::Dot(translationVector, direction);
 
-	m_target->transform.SetWorldPosition(projectedPoint);
+	m_transforms->SetWorldPosition(target, projectedPoint);
 }
 
 void Editor::Core::GizmoBehaviour::ApplyRotation(const Maths::FMatrix4& p_viewMatrix, const Maths::FMatrix4& p_projectionMatrix, const Maths::FVector2& p_viewSize) const
@@ -170,19 +205,26 @@ void Editor::Core::GizmoBehaviour::ApplyRotation(const Maths::FMatrix4& p_viewMa
 	}
 
 	auto rotationToApply = Maths::FQuaternion(Maths::FVector3(GetFakeDirection() * rotationCoefficient));
-	m_target->transform.SetWorldRotation(originRotation * rotationToApply);
+	const ::Ecs::TransformManager::Instance target = TargetInstance();
+	if (target != 0)
+	{
+		m_transforms->SetWorldRotation(target, originRotation * rotationToApply);
+	}
 }
 
 void Editor::Core::GizmoBehaviour::ApplyScale(const Maths::FMatrix4& p_viewMatrix, const Maths::FMatrix4& p_projectionMatrix, const Maths::FVector3& p_cameraPosition, const Maths::FVector2& p_viewSize)
 {
-	if (!m_target)
+	const ::Ecs::TransformManager::Instance target = TargetInstance();
+	if (target == 0)
+	{
 		return;
+	}
 
 	const auto ray = GetMouseRay(m_currentMouse, p_viewMatrix, p_projectionMatrix, p_viewSize);
 
 	const Maths::FVector3 gizmoAxisDirection = GetRealDirection(true);
 
-	Maths::FVector3 vectorToCamera = m_target->transform.GetWorldPosition() - p_cameraPosition;
+	Maths::FVector3 vectorToCamera = m_transforms->GetWorldPosition(target) - p_cameraPosition;
 	if (Maths::FVector3::Dot(vectorToCamera, vectorToCamera) < 0.0001f)
 	{
 		vectorToCamera = m_originalTransform.GetWorldUp();
@@ -249,7 +291,7 @@ void Editor::Core::GizmoBehaviour::ApplyScale(const Maths::FMatrix4& p_viewMatri
 	newScale.y = std::max(newScale.y, 0.0001f);
 	newScale.z = std::max(newScale.z, 0.0001f);
 
-	m_target->transform.SetWorldScale(newScale);
+	m_transforms->SetWorldScale(target, newScale);
 }
 
 void Editor::Core::GizmoBehaviour::ApplyOperation(const Maths::FMatrix4& p_viewMatrix, const Maths::FMatrix4& p_projectionMatrix, const Maths::FVector3& p_cameraPosition, const Maths::FVector2& p_viewSize)
@@ -285,7 +327,7 @@ void Editor::Core::GizmoBehaviour::SetCurrentMouse(const Maths::FVector2& p_mous
 
 bool Editor::Core::GizmoBehaviour::IsPicking() const
 {
-	return m_target;
+	return TargetInstance() != 0;
 }
 
 Editor::Core::GizmoBehaviour::EDirection Editor::Core::GizmoBehaviour::GetDirection() const

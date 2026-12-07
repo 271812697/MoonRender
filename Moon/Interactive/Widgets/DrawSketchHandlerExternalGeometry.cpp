@@ -6,7 +6,6 @@
 #include "Sketcher/SketcherObjManager.h"
 #include "Sketcher/SketchePlane2D.h"
 #include "feature/Feature.h"
-#include "feature/SketcherFeature.h"
 #include "feature/SubShapeRef.h"
 #include "core/ViewTool.h"
 #include "core/log.h"
@@ -894,11 +893,11 @@ namespace MOON {
             return false;
         }
         const auto picked
-            = std::get_if<Tools::Utils::OptRef<::Core::ECS::Actor>>(&pickingResult.value());
-        if (picked == nullptr || !picked->has_value()) {
+            = std::get_if<::Ecs::Entity>(&pickingResult.value());
+        if (picked == nullptr || picked->isNull()) {
             return false;
         }
-        ::Core::ECS::Actor* actor = &picked->value();
+        ::Core::SceneSystem::Scene* scene = m_sceneView->GetScene(); ::Core::ECS::Actor* actor = scene != nullptr ? scene->GetActor(*picked) : nullptr; if (actor == nullptr) { return false; }
 
         Feature* source = nullptr;
         std::string reference;

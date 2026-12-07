@@ -111,7 +111,7 @@ virtual std::string GetName() = 0;
 | `CMaterialRenderer` | 材质列表（最多 `kMaxMaterialCount`），`FillWithMaterial`、`SetMaterialAtIndex` |
 | `CPostProcessStack` | 后处理栈（Bloom/FXAA/Tonemapping/AutoExposure） |
 | `CReflectionProbe` | 反射探针 |
-| `CBatchMeshLine` / `CBatchMeshTriangle` | 批量线/三角形网格（用于几何离散化显示） |
+| `CTopoRenderAnchor` | 拓扑形状的渲染锚点：`AllFaces`/`AllEdges`/`AllVertices` 三个子 Actor 上的标记，记着自己画的是哪一层，拾取 pass 靠它选 fallback 材质状态（原 `CBatchMesh*` 已删除） |
 
 ### 2.2 场景系统
 
@@ -631,8 +631,8 @@ Actor* GetSelectedActor(); void SelectActor(Actor&); void UnselectActor();
 
 ### 5.6 几何相关组件
 
-- `MOON::TopoActor`（`core/component/TopoShapeActor.h`）：带 `Part::TopoShape` 的 Actor，自动建立面/边子 Actor（`CBatchMeshTriangle` / `CBatchMeshLine`）；
-- `Core::ECS::Components::CTopoShape`：拓扑形状组件，支持面/边拾取高亮（`hoverChild`、`selectChildFaces`）、`HighLightOption`（颜色/透明模式）、`discretizationShape()` 离散化；
+- `MOON::TopoActor`（`core/component/TopoShapeActor.h`）：带 `Part::TopoShape` 的 Actor，自动建立面/边/点三个渲染子 Actor（`AllFaces`/`AllEdges`/`AllVertices`，各带一个 `CTopoRenderAnchor`）；
+- `Core::ECS::Components::CTopoShape`：拓扑形状组件，支持面/边拾取高亮（`hoverChild`、`selectChildFaces`）、`HighLightOption`（颜色/透明模式）、`discretizationShape()` 离散化；子 domain 的颜色表也在这里（`SetDomainColors`/`SetDomainCandidates`/`SetDomainHoverColor`，写进面材质的 `domainColorTex`）；
 - `CGeometryLine`：几何线组件。
 
 ### 5.7 特征建模系统（`Moon/feature/`）

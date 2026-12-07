@@ -11,7 +11,7 @@
 
 namespace MOON
 {
-	class ExtrudeFeature;
+	class Feature;
 	class PadHandleSet;
 	class ExecuteCommand;
 
@@ -30,13 +30,13 @@ namespace MOON
 	 * Two ways in:
 	 *   PadInteraction(ExtrudeType)              offered on a picked face (Attach) or opened from
 	 *                                            the task bar (Begin straight away).
-	 *   PadInteraction(ExtrudeFeature*)          editing a pad that already exists.
+	 *   PadInteraction(Feature*)                 editing a pad that already exists.
 	 */
 	class PadInteraction : public ShapeHelper, public FeatureInteraction
 	{
 	public:
 		explicit PadInteraction(ExtrudeType p_type);
-		explicit PadInteraction(ExtrudeFeature* p_feature);
+		explicit PadInteraction(Feature* p_feature);
 		~PadInteraction() override;
 
 		PadInteraction(const PadInteraction&) = delete;
@@ -50,7 +50,7 @@ namespace MOON
 		Feature* GetFeature() override;
 		void SetVisible(bool p_visible) override;
 
-		ExtrudeFeature* GetPad() const { return m_feature; }
+		Feature* GetPad() const { return m_feature; }
 
 		/** The parameters the panel edits. Numbers and choices are kept apart only because the
 		 * panel's widgets are: there is no QVariant here, so the interaction stays free of Qt. */
@@ -81,7 +81,7 @@ namespace MOON
 		/** Shows the handles of a pad that already exists, without building one. */
 		void startOnExisting();
 
-		ExtrudeFeature* m_feature = nullptr;
+		Feature* m_feature = nullptr;
 		/** Whether Commit/Abort own the feature (one built here) or it is somebody else's (one
 		 * that already existed and is only being edited). */
 		bool m_createdFeature = false;

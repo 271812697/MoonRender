@@ -7,7 +7,8 @@
 #include "Widgets/EnumProperty.h"
 #include "TopoShape.h"
 #include "core/ViewTool.h"
-#include "feature/ChamferFeature.h"
+#include "feature/Feature.h"
+#include "feature/FeatureOps.h"
 #include "core/log.h"
 
 #include <QStringList>
@@ -54,7 +55,8 @@ namespace MOON {
 		EnumProperty* type = new EnumProperty("Type", p);
 		// The combo starts on the type the chamfer holds: without this it always showed the first
 		// entry, whatever a chamfer opened from the tree was built with.
-		type->setInitIndex(feature() != nullptr ? feature()->chamferType : 0);
+		type->setInitIndex(
+			feature() != nullptr ? FeatureOps::ChamferType(*feature()) : 0);
 		addParam(type);
 		mInternal->sizeProp = new SliderFloatProperty("Size", p);
 		// The size a drag starts from can be much smaller than the tenth the old panel began at:
@@ -146,7 +148,7 @@ namespace MOON {
 		delete mInternal;
 	}
 
-	ChamferFeature* ChamferTask::feature() const
+	Feature* ChamferTask::feature() const
 	{
 		return m_chamfer != nullptr ? m_chamfer->GetChamfer() : nullptr;
 	}
@@ -154,7 +156,7 @@ namespace MOON {
 	void ChamferTask::refreshSize()
 	{
 		if (mInternal->sizeProp != nullptr && m_chamfer != nullptr) {
-			mInternal->sizeProp->updateWidgetValue(m_chamfer->GetSize());
+			mInternal->sizeProp->updateWidgetValue(FeatureOps::ChamferSize(*feature()));
 		}
 	}
 
@@ -167,19 +169,19 @@ namespace MOON {
 			return QVariant();
 		}
 		if (propertyName == "Chamfer:Size") {
-			return QVariant::fromValue(feature()->size);
+			return QVariant::fromValue(FeatureOps::ChamferSize(*feature()));
 		}
 		else if (propertyName == "Chamfer:Size2") {
-			return QVariant::fromValue(feature()->size2);
+			return QVariant::fromValue(FeatureOps::ChamferSize2(*feature()));
 		}
 		else if (propertyName == "Chamfer:Angle") {
-			return QVariant::fromValue(feature()->angle);
+			return QVariant::fromValue(FeatureOps::ChamferAngle(*feature()));
 		}
 		else if (propertyName == "Chamfer:Flip Direction") {
-			return QVariant::fromValue(feature()->flipDirection);
+			return QVariant::fromValue(FeatureOps::ChamferFlipDirection(*feature()));
 		}
 		else if (propertyName == "Chamfer:Use ALL Edges") {
-			return QVariant::fromValue(feature()->useAllEdges);
+			return QVariant::fromValue(FeatureOps::ChamferUseAllEdges(*feature()));
 		}
 		return QVariant();
 	}
@@ -190,7 +192,7 @@ namespace MOON {
 		}
 		bool updatePreView = false;
 		if (propertyName == "Chamfer:Type") {
-			feature()->chamferType = value.value<int>();
+			FeatureOps::SetChamferType(*feature(), value.value<int>());
 			updatePreView = true;
 		}
 		else if (propertyName == "Chamfer:Size") {
@@ -199,19 +201,19 @@ namespace MOON {
 			updatePreView = true;
 		}
 		else if (propertyName == "Chamfer:Size2") {
-			feature()->size2 = value.toFloat();
+			FeatureOps::SetChamferSize2(*feature(), value.toFloat());
 			updatePreView = true;
 		}
 		else if (propertyName == "Chamfer:Angle") {
-			feature()->angle = value.toFloat();
+			FeatureOps::SetChamferAngle(*feature(), value.toFloat());
 			updatePreView = true;
 		}
 		else if (propertyName == "Chamfer:Flip Direction") {
-			feature()->flipDirection = value.value<bool>();
+			FeatureOps::SetChamferFlipDirection(*feature(), value.value<bool>());
 			updatePreView = true;
 		}
 		else if (propertyName == "Chamfer:Use ALL Edges") {
-			feature()->useAllEdges = value.value<bool>();
+			FeatureOps::SetChamferUseAllEdges(*feature(), value.value<bool>());
 			// The list is not what the chamfer works from while every edge is used: the label and
 			// the rows follow the flag instead of waiting for the next rebuild.
 			refreshReferenceRows();
@@ -240,7 +242,7 @@ namespace MOON {
 		}
 		const std::vector<std::string>& references = feature()->getSubValues();
 		if (mInternal->edgeLabel != nullptr) {
-			if (feature()->useAllEdges) {
+			if (FeatureOps::ChamferUseAllEdges(*feature())) {
 				mInternal->edgeLabel->setText(tr("Edges: every edge of the shape below"));
 			}
 			else {
@@ -256,8 +258,8 @@ namespace MOON {
 			}
 			// With "Use ALL Edges" the list is not what the chamfer works from, so it
 			// is shown but not something to add to or take from.
-			mInternal->edgeList->setEnabled(!feature()->useAllEdges
-				&& !references.empty());
+			mInternal->edgeList->setEnabled(
+				!FeatureOps::ChamferUseAllEdges(*feature()) && !references.empty());
 		}
 	}
 
@@ -266,7 +268,7 @@ namespace MOON {
 		if (feature() == nullptr) {
 			return;
 		}
-		ChamferFeature& chamferFeature = *feature();
+		Feature& chamferFeature = *feature();
 		Feature* base = nullptr;
 		std::vector<std::string> picked;
 		if (!ViewTool::getSelectedBasedFeature(base, picked) || base == nullptr) {

@@ -1,6 +1,5 @@
 #include <tracy/Tracy.hpp>
 #include <editor/UI/SettingPanel/RenderSettingWidget.h>
-#include <Core/ECS/Components/CPostProcessStack.h>
 #include "renderer/PathTraceRenderPass.h"
 #include <Core/Global/ServiceLocator.h>
 #include <Core/Rendering/FramebufferUtil.h>
