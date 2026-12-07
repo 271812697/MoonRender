@@ -568,8 +568,8 @@ namespace MOON {
 				// is no longer enough.
 				for (Core::ECS::Actor* cur = ActorOf(entity);
 					cur; cur = cur->HasParent() ? cur->GetParent() : nullptr) {
-					if (cur->HasComponent("CTopoShape")) {
-						cur->GetComponent<::Core::ECS::Components::CTopoShape>()->updateChildBuffer();
+					if (MOON::TopoShapeHandleOf(cur) != nullptr) {
+						MOON::TopoShapeHandleOf(cur)->updateChildBuffer();
 						break;
 					}
 				}
@@ -1034,8 +1034,8 @@ namespace MOON {
 	{
 		if (!actor) return;
 
-		if (actor->HasComponent("CTopoShape")) {
-			auto topoComp = actor->GetComponent<::Core::ECS::Components::CTopoShape>();
+		if (MOON::TopoShapeHandleOf(actor) != nullptr) {
+			auto topoComp = MOON::TopoShapeHandleOf(actor);
 			if (topoComp) {
 				topoComp->updateChildBuffer();
 			}

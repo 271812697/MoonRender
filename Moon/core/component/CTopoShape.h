@@ -1,7 +1,6 @@
 ﻿#pragma once
 #include <vector>
 #include <memory>
-#include <Core/ECS/Components/AComponent.h>
 #include "core/component/TopoShapeData.h"
 
 namespace Part {
@@ -19,12 +18,15 @@ namespace Core::ECS::Components
 	 * one row per entity, and while the actor is not in a scene it lives in the staging member
 	 * below. Exactly the shape CCamera and the other ECS-backed components have (see
 	 * docs/ECS-Handoff.md §5): the component keeps the behaviour, the manager keeps the data. */
-	class CTopoShape : public AComponent
+	class CTopoShape
 	{
 	public:
 		CTopoShape(ECS::Actor& p_owner);
-		virtual ~CTopoShape()override;
-		std::string GetName() override;
+		~CTopoShape();
+		/** Who the shape belongs to: the actor whose render anchors it draws through. Stage S6 of
+		 * docs/FeatureRebuild.md: the handle is no longer a component, so it keeps the actor itself
+		 * instead of the AComponent::owner it used to inherit. */
+		ECS::Actor& owner;
 		HighLightOption& getHightLightOption();
 		void switchHighLightMode(HighLightOption::Mode mode);
 		/** The colour the faces of this shape are drawn with.
@@ -60,12 +62,12 @@ namespace Core::ECS::Components
 		void SetDomainSelectColor(const Maths::FVector4& p_color);
 		void SetDomainHoverColor(int p_faceIndex, const Maths::FVector4& p_color);
 		void ClearDomainHoverColor();
-		virtual void OnUpdate(float p_deltaTime) override;
-		virtual void OnStart() override;
+		void OnUpdate(float p_deltaTime);
+		void OnStart();
 		/** Takes the row in the Moon-side manager and copies the staged state into it. */
-		void OnAttachToScene(Core::SceneSystem::Scene& p_scene) override;
+		void OnAttachToScene(Core::SceneSystem::Scene& p_scene);
 		/** Copies the row back into the staging member and releases it. */
-		void OnDetachFromScene() override;
+		void OnDetachFromScene();
 		void updateChildBuffer();
 		std::vector<std::pair<int, int>>GetChildMeshInfo();
 		void setChildsMeshTransParent(const std::vector<int>& childs,bool updateBuffer=true);
@@ -88,8 +90,6 @@ namespace Core::ECS::Components
 		void discretizationEdgeShape();
 		void discretizationVertexShape();
 		void discretizationShape();
-		virtual void OnSerialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_node) override;
-		virtual void OnDeserialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_node)override;
 	private:
 		/** The state of this shape: the manager's row while attached, the staging copy while
 		 * not. A row can be released and taken again (an actor can leave a scene and come
@@ -115,4 +115,13 @@ namespace Core::ECS::Components
 		/// answer with before the first attach and after a detach.
 		std::unique_ptr<Part::TopoShapeData> m_staging;
 	};
+}
+namespace MOON
+{
+	/** The topology-shape handle of an actor, or nullptr when it has none.
+	 *
+	 * Stage S6 of docs/FeatureRebuild.md: the handle belongs to MOON::TopoActor (a member), not to
+	 * a component store, so the actor is asked for it. Declared here because every caller of the
+	 * shape already includes this header. */
+	Core::ECS::Components::CTopoShape* TopoShapeHandleOf(::Core::ECS::Actor* p_actor);
 }

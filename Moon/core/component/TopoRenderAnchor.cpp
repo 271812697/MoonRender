@@ -114,7 +114,7 @@ namespace MOON
 			// The colour the shape carries goes on the material now that there is one: the
 			// component is made before these render anchors are, so a colour that arrived earlier
 			// (a feature read out of a document) had nowhere to go until here.
-			if (auto* topoShape = p_owner.GetComponent<Core::ECS::Components::CTopoShape>())
+			if (auto* topoShape = MOON::TopoShapeHandleOf(&p_owner))
 			{
 				topoShape->ApplyColor();
 			}

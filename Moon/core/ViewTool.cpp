@@ -47,8 +47,7 @@ namespace MOON {
 		//in fact indexName is not right to use to get the ref shape!
 		for (Core::ECS::Actor* cur = actor->HasParent() ? actor->GetParent() : nullptr;
 			cur; cur = cur->HasParent() ? cur->GetParent() : nullptr) {
-			if (cur->HasComponent("CTopoShape")) {
-				auto topoComp = cur->GetComponent<::Core::ECS::Components::CTopoShape>();
+			if (auto* topoComp = MOON::TopoShapeHandleOf(cur)) {
 				topo.push_back(topoComp->GetTopoShape());
 				if (isFace) {
 					topo.push_back(topoComp->GetTopoFace(childId));
@@ -125,7 +124,7 @@ namespace MOON {
 	{
 
 		auto topoActor = new TopoActor( std::string(name), "TopoShape", false);
-		const auto& topoComp = topoActor->GetComponent<Core::ECS::Components::CTopoShape>();
+		auto* topoComp = MOON::TopoShapeHandleOf(topoActor);
 		Part::TopoShape& topo = topoComp->GetTopoShape();
 		topo = topoShape;
 		topoComp->discretizationShape();

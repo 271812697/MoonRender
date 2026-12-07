@@ -147,7 +147,7 @@ namespace MOON {
 					}
 					mInternal->m_previewActor = new TopoActor("TopoShapePreview", "TopoShape", true);
 				}
-				const auto& topoComp = mInternal->m_previewActor->GetComponent<Core::ECS::Components::CTopoShape>();
+				auto* topoComp = MOON::TopoShapeHandleOf(mInternal->m_previewActor);
 				Part::TopoShape& topo = topoComp->GetTopoShape();
 				topo.setShape(mInternal->m_previewShape);
 				topoComp->discretizationShape();

@@ -47,22 +47,6 @@ Core::ECS::Actor::~Actor()
 
 	std::for_each(m_children.begin(), m_children.end(), [](Actor* p_element) { delete p_element; });
 
-	// components: notify the listeners while they are still alive, then delete the objects
-	// (their destructors release the manager rows), and only then release the entity id
-	if (m_componentRegistry)
-	{
-		for (Core::ECS::IComponentStore* store : m_componentRegistry->GetComponentStores())
-		{
-			if (auto* component = store->Get(m_entity))
-			{
-				ComponentRemovedEvent.Invoke(*component);
-			}
-		}
-
-		m_componentRegistry->DestroyComponents(m_entity);
-		m_componentRegistry = nullptr;
-		m_scene = nullptr;
-	}
 
 	// the editor data row lives in the world's info manager, not in a component store
 	if (m_entityInfo != nullptr)
@@ -82,7 +66,6 @@ Core::ECS::Entity Core::ECS::Actor::GetEntity() const
 void Core::ECS::Actor::SetScene(Core::SceneSystem::Scene& p_scene)
 {
 	m_scene = &p_scene;
-	m_componentRegistry = &p_scene;
 
 	// name/tag/active live in the world's info manager while the actor is attached
 	::Ecs::EntityInfoManager& infos = p_scene.GetEntityInfoManager();
@@ -103,7 +86,6 @@ void Core::ECS::Actor::SetScene(Core::SceneSystem::Scene& p_scene)
 
 	// the transform is a member of the actor, not a store entry: attach it explicitly
 	transform.Attach(p_scene.GetTransformManager(), m_entity);
-	m_componentRegistry->AttachComponents(m_entity, p_scene);
 }
 
 void Core::ECS::Actor::DetachFromScene()
@@ -121,7 +103,6 @@ void Core::ECS::Actor::DetachFromScene()
 		}
 
 		transform.Detach();
-		m_componentRegistry->DetachComponents(m_entity);
 		m_scene = nullptr;
 	}
 }
@@ -327,32 +308,27 @@ void Core::ECS::Actor::SetSleeping(bool p_sleeping)
 void Core::ECS::Actor::OnAwake()
 {
 	m_awaked = true;
-	ForEachComponent([](Components::AComponent& component) { component.OnAwake(); });
 
 }
 
 void Core::ECS::Actor::OnStart()
 {
 	m_started = true;
-	ForEachComponent([](Components::AComponent& component) { component.OnStart(); });
 
 }
 
 void Core::ECS::Actor::OnEnable()
 {
-	ForEachComponent([](Components::AComponent& component) { component.OnEnable(); });
 
 }
 
 void Core::ECS::Actor::OnDisable()
 {
-	ForEachComponent([](Components::AComponent& component) { component.OnDisable(); });
 
 }
 
 void Core::ECS::Actor::OnDestroy()
 {
-	ForEachComponent([](Components::AComponent& component) { component.OnDestroy(); });
 
 }
 
@@ -360,7 +336,6 @@ void Core::ECS::Actor::OnUpdate(float p_deltaTime)
 {
 	if (IsActive())
 	{
-		ForEachComponent([&](Components::AComponent& component) { component.OnUpdate(p_deltaTime); });
 	}
 }
 
@@ -368,7 +343,6 @@ void Core::ECS::Actor::OnFixedUpdate(float p_deltaTime)
 {
 	if (IsActive())
 	{
-		ForEachComponent([&](Components::AComponent& component) { component.OnFixedUpdate(p_deltaTime); });
 
 	}
 }
@@ -377,69 +351,8 @@ void Core::ECS::Actor::OnLateUpdate(float p_deltaTime)
 {
 	if (IsActive())
 	{
-		ForEachComponent([&](Components::AComponent& component) { component.OnLateUpdate(p_deltaTime); });
 
 	}
-}
-
-void Core::ECS::Actor::ForEachComponent(std::function<void(Components::AComponent&)> const& p_fn) const
-{
-	if (!m_componentRegistry)
-	{
-		return;
-	}
-
-	for (Core::ECS::IComponentStore* store : m_componentRegistry->GetComponentStores())
-	{
-		if (auto* component = store->Get(m_entity))
-		{
-			p_fn(*component);
-		}
-	}
-}
-
-bool Core::ECS::Actor::RemoveComponent(Core::ECS::Components::AComponent& p_component)
-{
-	if (!m_componentRegistry)
-	{
-		return false;
-	}
-
-	for (Core::ECS::IComponentStore* store : m_componentRegistry->GetComponentStores())
-	{
-		if (store->Get(m_entity) == &p_component)
-		{
-			ComponentRemovedEvent.Invoke(p_component);
-			p_component.OnDetachFromScene();
-			store->Destroy(m_entity);
-			return true;
-		}
-	}
-
-	return false;
-}
-
-bool Core::ECS::Actor::HasComponent(const std::string& compName)const
-{
-	bool found = false;
-	ForEachComponent([&](Components::AComponent& component)
-	{
-		if (!found && component.GetName() == compName)
-		{
-			found = true;
-		}
-	});
-	return found;
-}
-
-std::vector<Core::ECS::Components::AComponent*> Core::ECS::Actor::GetComponents()
-{
-	std::vector<Components::AComponent*> result;
-	ForEachComponent([&result](Components::AComponent& component)
-	{
-		result.push_back(&component);
-	});
-	return result;
 }
 
 void Core::ECS::Actor::OnSerialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_actorsRoot)
@@ -468,23 +381,6 @@ void Core::ECS::Actor::OnSerialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNo
 		Core::Helpers::Serializer::SerializeQuat(p_doc, data, "rotation", transform.GetLocalRotation());
 		Core::Helpers::Serializer::SerializeVec3(p_doc, data, "scale", transform.GetLocalScale());
 	}
-
-	ForEachComponent([&](Components::AComponent& component)
-	{
-		/* Current component root */
-		tinyxml2::XMLNode* componentNode = p_doc.NewElement("component");
-		componentsNode->InsertEndChild(componentNode);
-
-		/* Component type */
-		Core::Helpers::Serializer::SerializeString(p_doc, componentNode, "type", typeid(component).name());
-
-		/* Data node (Will be passed to the component) */
-		tinyxml2::XMLElement* data = p_doc.NewElement("data");
-		componentNode->InsertEndChild(data);
-
-		/* Data serialization of the component */
-		component.OnSerialize(p_doc, data);
-	});
 
 	tinyxml2::XMLNode* behavioursNode = p_doc.NewElement("behaviours");
 	actorNode->InsertEndChild(behavioursNode);

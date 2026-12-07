@@ -63,7 +63,7 @@ namespace
 
 namespace Core::ECS::Components
 {
-	CTopoShape::CTopoShape(ECS::Actor& p_owner) : AComponent(p_owner), m_staging(std::make_unique<Part::TopoShapeData>())
+	CTopoShape::CTopoShape(ECS::Actor& p_owner) : owner(p_owner), m_staging(std::make_unique<Part::TopoShapeData>())
 	{
         //switchHighLightMode(HighLightOption::Mode mode)
 	}
@@ -123,11 +123,6 @@ namespace Core::ECS::Components
 		m_manager->Destroy(owner.GetEntity());
 		m_manager = nullptr;
 		m_instance = 0;
-	}
-
-	std::string CTopoShape::GetName()
-	{
-		return "CTopoShape";
 	}
 
     HighLightOption& CTopoShape::getHightLightOption()
@@ -1153,13 +1148,6 @@ namespace Core::ECS::Components
         discretizationVertexShape();
 	}
 
-	void CTopoShape::OnSerialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_node)
-	{
-	}
-
-	void CTopoShape::OnDeserialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_node)
-	{
-	}
     void CTopoShape::updateChildMesh()
     {
 		D().curOpaqueChildMesh.clear();

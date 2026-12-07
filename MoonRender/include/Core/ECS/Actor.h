@@ -5,7 +5,6 @@
 #include <Tools/Eventing/Event.h>
 
 #include "Core/ECS/Entity.h"
-#include "Core/ECS/Components/AComponent.h"
 #include "Core/ECS/Components/CTransform.h"
 
 #include <Ecs/EntityInfoManager.h>
@@ -13,8 +12,6 @@
 #include "Core/API/ISerializable.h"
 
 namespace Core::SceneSystem { class Scene; }
-
-namespace Core::ECS { class ComponentRegistry; }
 
 namespace Core::ECS
 {
@@ -30,7 +27,7 @@ namespace Core::ECS
 		void SetScene(Core::SceneSystem::Scene& p_scene);
 		/// Detaches every ECS-backed component (the transform row is destroyed and its data
 		/// stays with the actor), used when the actor leaves a scene but survives.
-		void DetachFromScene();
+		virtual void DetachFromScene();
 		Core::SceneSystem::Scene* GetScene() const;
 
 		const std::string& GetName() const;
@@ -56,25 +53,14 @@ namespace Core::ECS
 		bool IsAlive() const;
 		void SetSleeping(bool p_sleeping);
 		void OnAwake();
-		void OnStart();
+		virtual void OnStart();
 		void OnEnable();
 		void OnDisable();
 		void OnDestroy();
-		void OnUpdate(float p_deltaTime);
+		virtual void OnUpdate(float p_deltaTime);
 		void OnFixedUpdate(float p_deltaTime);
 		void OnLateUpdate(float p_deltaTime);
-		template<typename T, typename ... Args>
-		T& AddComponent(Args&&... p_args);
-		template<typename T>
-		bool RemoveComponent();
-		bool RemoveComponent(Core::ECS::Components::AComponent& p_component);
-		bool HasComponent(const std::string& compName)const;
-		template<typename T>
-		T* GetComponent() const;
-		/// Components are owned by the scene's per-type stores; this is a snapshot for the editor.
-		std::vector<Components::AComponent*> GetComponents();
-		/// Visits every component of this actor (used by the lifecycle callbacks and serialization).
-		void ForEachComponent(std::function<void(Components::AComponent&)> const& p_fn) const;
+
 		virtual void OnSerialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_actorsRoot) override;
 		virtual void OnDeserialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_actorsRoot) override;
 
@@ -88,10 +74,6 @@ namespace Core::ECS
 		void SetActiveSelf(bool p_active);
 
 	public:
-		/* Some events that are triggered when an action occur on the actor instance */
-		Tools::Eventing::Event<Components::AComponent&>	ComponentAddedEvent;
-		Tools::Eventing::Event<Components::AComponent&>	ComponentRemovedEvent;
-
 
 		/* Some events that are triggered when an action occur on any actor */
 		static Tools::Eventing::Event<Actor&>				DestroyedEvent;
@@ -117,9 +99,7 @@ namespace Core::ECS
 		 * destructor; m_scene is set by Scene when the actor is added to it. */
 		ECS::Entity					m_entity;
 		Core::SceneSystem::Scene*	m_scene = nullptr;
-		/* The scene's component stores. Kept separately so that Actor.inl does not need the
-		 * Scene definition (Scene includes Actor: including it back crashes MSVC's frontend). */
-		ECS::ComponentRegistry*	m_componentRegistry = nullptr;
+
 		bool	m_destroyed = false;
 		bool	m_sleeping = true;
 		bool	m_awaked = false;
@@ -132,12 +112,9 @@ namespace Core::ECS
 		std::vector<Actor*>		m_children;
 		std::unordered_map<Actor*, int>m_childrenId;
 
-		/* Components live in the scene's ComponentStore<T> instances, keyed by m_entity. */
-
 
 	public:
 		Components::CTransform transform;
 	};
 }
 
-#include "Core/ECS/Actor.inl"

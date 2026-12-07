@@ -7,7 +7,6 @@
 #include <Core/ECS/Actor.h>
 #include <Ecs/ManagerSet.h>
 #include <Ecs/Scene.h>
-#include <Core/ECS/ComponentRegistry.h>
 #include <Core/ECS/Managers/TransformManager.h>
 #include <Core/ECS/Managers/RenderableManager.h>
 #include <Core/ECS/Managers/CameraManager.h>
@@ -23,7 +22,7 @@
 
 namespace Core::SceneSystem
 {
-	class Scene : public API::ISerializable, public ECS::ComponentRegistry
+	class Scene : public API::ISerializable
 	{
 	public:
 
@@ -63,8 +62,7 @@ namespace Core::SceneSystem
 		/// The active camera payload (a CameraManager row), or null. Not a component handle: the
 		/// camera data is the manager's.
 		::Rendering::Entities::Camera* FindMainCamera() const;
-		void OnComponentAdded(ECS::Components::AComponent& p_compononent);
-		void OnComponentRemoved(ECS::Components::AComponent& p_compononent);
+
 		std::vector<Core::ECS::Actor*>& GetActors();
 		/// The actor that owns an entity, or null. This is the bridge the editor and the
 		/// renderer use while they still speak Actor*: the ECS side only knows entities.
@@ -79,8 +77,7 @@ namespace Core::SceneSystem
 		/// contract.
 		std::vector<ECS::Entity> const& GetEntities() const;
 
-		// Component stores (GetComponentStore / GetComponentStores / AttachComponents / ...)
-		// come from ECS::ComponentRegistry.
+
 		/// The ECS storage: the managers live in the ManagerSet, not in the scene (an entity can
 		/// be in several scenes and they must all see the same rows). It is owned by the engine.
 		Ecs::ManagerSet& GetManagers() { return m_managers; }

@@ -193,7 +193,7 @@ namespace MOON
 		if (!preActor) {
 			preActor = new TopoActor("DatumLinePreview", "TopoShape", true);
 		}
-		auto topoComp = preActor->GetComponent<Core::ECS::Components::CTopoShape>();
+		auto* topoComp = MOON::TopoShapeHandleOf(preActor);
 		Part::TopoShape& topo = topoComp->GetTopoShape();
 		// The preview actor is a plain TopoActor, so its shape stays a component read; the
 		// datum line's own shape is read by entity.

@@ -185,7 +185,9 @@ namespace MOON {
 	class TopoShapePropertyComponent :public ActorPropertyComponent
 	{
 	public:
-		TopoShapePropertyComponent(Core::ECS::Components::CTopoShape* comp) :ActorPropertyComponent(comp) {
+		TopoShapePropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+			: ActorPropertyComponent(p_entity, QStringLiteral("TopoShape"))
+			, m_shape(MOON::TopoShapeHandleOf(p_scene.GetActor(p_entity))) {
 			// The colour of the shape itself - the u_Albedo of the AllFaces material of
 			// this actor (see CTopoShape::SetColor) - which is what a feature is told
 			// apart by. The material panel below an anchor edits the same uniform.
@@ -198,7 +200,10 @@ namespace MOON {
 
 		}
 		virtual QVariant getPropertyValue(const QString& propertyName)override {
-			auto comp = dynamic_cast<Core::ECS::Components::CTopoShape*>(component);
+			Core::ECS::Components::CTopoShape* comp = m_shape;
+			if (comp == nullptr) {
+				return QVariant();
+			}
 			auto& highLightOption = comp->getHightLightOption();
 			if (propertyName == "Color") {
 				const Maths::FVector4 color = comp->GetColor();
@@ -219,7 +224,10 @@ namespace MOON {
 			return QVariant();
 		}
 		virtual void setPropertyValue(const QString& propertyName, const QVariant& value)override {
-			auto comp = dynamic_cast<Core::ECS::Components::CTopoShape*>(component);
+			Core::ECS::Components::CTopoShape* comp = m_shape;
+			if (comp == nullptr) {
+				return;
+			}
 			auto& highLightOption = comp->getHightLightOption();
 			if (propertyName == "Color") {
 				const auto color = value.value<QColor>();
@@ -242,6 +250,8 @@ namespace MOON {
 
          	}
 		}
+	private:
+		Core::ECS::Components::CTopoShape* m_shape = nullptr;
 	};
 	/** The post process stack section of the actor inspector.
 	 *
@@ -1343,14 +1353,6 @@ namespace MOON {
 		Core::SceneSystem::Scene* m_scene = nullptr;
 	};
 
-	ActorPropertyComponent* transferActorPropertyComponent(Core::ECS::Components::AComponent* comp) {
-		// The transform is not here: it is the actor's own handle, and the panel adds its
-		// section for every actor (stage S6 of docs/FeatureRebuild.md).
-		if (auto trans = dynamic_cast<Core::ECS::Components::CTopoShape*>(comp)) {
-			return new TopoShapePropertyComponent(trans);
-		}
-		return new ActorPropertyComponent(comp);
-	}
 	class PropertyWidget::PropertyWidgetInternal {
 	public:
 		PropertyWidgetInternal(PropertyWidget* tree) :mSelf(tree) {
@@ -1460,13 +1462,16 @@ namespace MOON {
 						}
 						m_comps.push_back({ collpase ,p});
 					};
-					// The transform first, as it always was: it is the actor's handle, not a store
-					// row, so nothing enumerates it (stage S6 of docs/FeatureRebuild.md).
-					if (scene != nullptr && scene->GetActor(m_selectedEntity) != nullptr) {
+					// The transform and the topology shape are the actor's own handles, not store
+					// rows (stage S6 of docs/FeatureRebuild.md), so they are added here, in that
+					// order, instead of being enumerated; the rest of the sections below are rows
+					// of a manager, asked for by entity.
+					auto* selectedActor = scene != nullptr ? scene->GetActor(m_selectedEntity) : nullptr;
+					if (selectedActor != nullptr) {
 						addSection(new TransFormPropertyComponent(*scene, m_selectedEntity));
-					}
-					for (auto* ptr : ComponentsOf(m_selectedEntity)) {
-						addSection(transferActorPropertyComponent(ptr));
+						if (MOON::TopoShapeHandleOf(selectedActor) != nullptr) {
+							addSection(new TopoShapePropertyComponent(*scene, m_selectedEntity));
+						}
 					}
 					// A light is a row of the scene's LightManager, not a component (stage S6):
 					// it has no store entry to enumerate, so it is asked for by entity here.
@@ -1495,26 +1500,6 @@ namespace MOON {
 			}
 		}
 	private:
-		/** The components an entity has, in the order the inspector shows them: the
-		 * transform first (it is a member of the editor object, not a store row), then one
-		 * from every store - which is the order Actor::GetComponents() used to hand them
-		 * over in. */
-		std::vector<Core::ECS::Components::AComponent*> ComponentsOf(::Ecs::Entity entity)
-		{
-			std::vector<Core::ECS::Components::AComponent*> components;
-			auto* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
-			if (scene == nullptr) {
-				return components;
-			}
-			// The transform is not enumerated here: the actor keeps it as a handle, and the
-			// panel adds its section for every actor (see TransFormPropertyComponent).
-			for (Core::ECS::IComponentStore* store : scene->GetComponentStores()) {
-				if (auto* component = store->Get(entity)) {
-					components.push_back(component);
-				}
-			}
-			return components;
-		}
 		friend class PropertyWidget;
 		PropertyWidget* mSelf = nullptr;
 		QVBoxLayout* layout_ = nullptr;

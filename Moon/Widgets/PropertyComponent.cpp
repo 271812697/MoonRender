@@ -1,7 +1,6 @@
 ﻿#pragma once
 #include "Widgets/PropertyComponent.h"
 #include "Widgets/Property.h"
-#include "core/ECS/Components/AComponent.h"
 namespace MOON {
 	PropertyComponent::PropertyComponent()
 	{
@@ -39,11 +38,8 @@ namespace MOON {
 	{
 		return QString::fromStdString("Empty");
 	}
-	ActorPropertyComponent::ActorPropertyComponent(Core::ECS::Components::AComponent* comp):component(comp)
-	{
-	}
 	ActorPropertyComponent::ActorPropertyComponent(::Ecs::Entity p_entity, const QString& p_name)
-		: component(nullptr), m_entity(p_entity), m_rowName(p_name)
+		: m_entity(p_entity), m_rowName(p_name)
 	{
 	}
 	ActorPropertyComponent::~ActorPropertyComponent()
@@ -51,7 +47,7 @@ namespace MOON {
 	}
 	QString ActorPropertyComponent::getComponentName()
 	{
-		// A row section names itself: there is no component object to ask (stage S6).
-		return component != nullptr ? QString::fromStdString(component->GetName()) : m_rowName;
+		// A section names itself: there is no component object to ask (stage S6).
+		return m_rowName;
 	}
 }

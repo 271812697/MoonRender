@@ -1488,6 +1488,59 @@ CAD 形状的面/边/点三层还在（`CTopoShape` 现在是按 entity 读模�
 4. 属性面板 topo shape 分节改成按 actor 加（和 transform 一样），`ComponentsOf()` 就空了——
    **那时它可以整个删掉**，`AComponent`/`ComponentStore`/`ComponentRegistry` 一起走。
 
+### 4c.12 第九刀：`CTopoShape` 摘掉 `AComponent`（2026-12-07，组件归零）
+
+按 §4c.11 的计划做完了，比预想的顺：**一步都没动 `SelectionManager` 的指针 key**。
+
+- `class CTopoShape`（去掉 `AComponent`）：加一个 `ECS::Actor& owner;` 成员——AComponent 原来提供的
+  `owner` 就这样保住了，1600 行实现里几十处 `owner.` 一行都不用改；
+- 句柄归 `MOON::TopoActor` 所有：`std::unique_ptr<CTopoShape> m_shape`，构造时建好并
+  `OnAttachToScene(*scene)`（替代 `AddComponent`）；
+- **`MOON::TopoShapeHandleOf(Actor*)`** 声明在 `CTopoShape.h`（实现用 `dynamic_cast<TopoActor*>`，
+  和 `treeViewpanel.cpp` 既有写法一致），10 个文件的 12 处 `GetComponent<CTopoShape>()` /
+  `GetComponentStore<CTopoShape>()` 改成它；`FeatureOps::FeatureShapeHandle` 也是；
+- `CTopoShape::OnStart/OnUpdate` 原来靠 `ForEachComponent` 驱动（`OnUpdate` 里做 domain colour
+  上传和 hover/selection 的 Im3D 覆盖层），组件没了就没人调它——于是 **`Actor::OnStart` /
+  `OnUpdate` / `DetachFromScene` 改成 `virtual`**，`TopoActor` 覆写后转给句柄。
+  这是这一刀唯一的接口变化（加 `virtual`，调用方不用改），理由如上；
+- **属性面板**：topo shape 分节改成 `(Scene&, entity)`、按 actor 加；`ComponentsOf()` 和
+  `transferActorPropertyComponent()` **整个删掉**——面板从此只加"行/句柄"分节。
+
+**结果：全仓库没有任何 `AComponent` 子类了。** 剩下的 `AComponent`/`ComponentStore`/
+`ComponentRegistry` 引用（48/30/26 处）全是它们自己 + `Actor` 的模板 API，已经没有任何东西在用。
+
+**验证**：构建 exit 0；三个无头测试都 `OK`。人工回归：CAD 形状的显示/悬停/选择颜色和覆盖层都还在
+（`OnUpdate` 转发那条），属性面板的 TopoShape 分节（Color / HighLight Mode / Hover / Selected）
+可读可改，导出 STEP 仍取到形状。
+
+### 4c.13 第十刀：组件基础设施删掉了（2026-12-07，S6 完成）
+
+组件归零之后这一刀是纯删除，删了 **6 个文件**：`AComponent.h/.cpp`、`ComponentStore.h`、
+`ComponentRegistry.h/.cpp`、`Actor.inl`。
+
+- `Actor`：去掉 `AddComponent` / `RemoveComponent` / `GetComponent` / `HasComponent` /
+  `GetComponents` / `ForEachComponent`、`ComponentAddedEvent` / `ComponentRemovedEvent`、
+  `m_componentRegistry`；`OnAwake/OnStart/OnUpdate/...` 现在只剩空壳（`OnStart`/`OnUpdate`/
+  `DetachFromScene` 保持 `virtual`，给 `TopoActor` 转发它的形状句柄用）；序列化只剩 transform 行那一段
+- `Scene`：不再继承 `ComponentRegistry`，删掉两个事件绑定和 `OnComponentAdded/Removed`
+- 属性面板：`ActorPropertyComponent` 只剩"行/句柄"形式（`(entity, name)`），
+  `getComponentName()` 直接返回自己起的名字
+- 4 处 `HasComponent("CTopoShape")` 改成 `MOON::TopoShapeHandleOf(...)`；其中
+  `BvhService` 在**引擎侧**、不能 include Moon，改成 `actor->GetChild("AllFaces") != nullptr`
+  ——意思一样（拓扑形状才有这个锚点），又不引入依赖
+
+**一个教训**：第一次改 `BvhService` 时我用"5 行连续 `}`"做模式去删一个多余的括号，结果这个模式在
+文件里**出现 4 次**，一次删掉 4 个右括号，把文件写坏了。靠 `git checkout` 回滚后改用**单行**改动
+（把 guard 换成 `actor != nullptr && actor->GetChild("AllFaces") != nullptr`）就完全不需要动括号。
+**删括号不要用会多次匹配的模式。**
+
+**结果：`MoonRender` 里没有"组件"这个概念了。** `Actor` 现在就是：entity + 身份行（name/tag/active）
++ transform 句柄 + 父子关系 + 事件。最后一次全仓库搜索 `AComponent` 只剩两条**注释**。
+
+**验证**：构建 exit 0；三个无头测试（重编译后）都 `OK`；BOM 审计 0 缺失。
+人工回归：整个编辑器的行为应当和上一刀完全一样（这一刀没改行为，只删代码）——开一个文档、
+导入、选中、改属性、工具栏开关、删除对象。
+
 ## 5. 文件角色（照着找代码）
 
 | 文件 | 职责 |
@@ -1607,17 +1660,20 @@ Build\SceneEcsTest\Release\moon_ecs_test.exe
 | 检查点 | 内容 | 状态 |
 |---|---|---|
 | **A. 数据层** | 每个 manager 按 entity 存数据，scene 负责 GC | ✅ 完成（11 个 manager：8 引擎侧 + 3 Moon 侧） |
-| **B. 组件层拆除**（S6） | 删 `AComponent`/`ComponentStore`/`ComponentRegistry`；属性面板枚举行 | 🟡 只剩 `CTopoShape`（见 §4c.11）；`MoonRender` 侧已无组件 |
+| **B. 组件层拆除**（S6） | 删 `AComponent`/`ComponentStore`/`ComponentRegistry`；属性面板枚举行 | ✅ 完成（§4c.13）：6 个文件删除，`MoonRender` 已无组件概念 |
 | **C. 对象层拆除**（最终目标） | 删 `Actor`，编辑器只剩 entity + 行 | 🔴 未开始 |
 | D.（可选） | 删 `Feature`/`FeatureBody` 句柄，call site 直接持 entity | 🔴 未开始 |
 
-**B 剩下的（2026-12-07 更新：只剩 `CTopoShape` 一个）**：`CTopoShape` ~30 处（12 处
-`GetComponent`、`SelectionManager` 的指针 key、`FeatureOps::FeatureShapeHandle`、面板 1 个分节），
-做法见 §4c.11。它摘掉之后：`ComponentsOf()` 清空、属性面板只剩"按行加的分节"，然后删基础设施
-（`AComponent`、`ComponentStore`、`ComponentRegistry`、`AddComponent`、`GetComponent`、按名
-`HasComponent`、`ForEachComponent`、`GetComponents`、`Actor::AddComponentByName`——它现在一条分支
-都没有了，是死代码）。`CGeometryLine` 已删（§4c.10，死代码）。
-→ 约 **2 次**本节这种规模的推进，I 量最大的是 `CTopoShape` 本身。
+**B 已完成（2026-12-07，§4c.13）**：`AComponent`/`ComponentStore`/`ComponentRegistry`/`Actor.inl`
+共 6 个文件删除，`Actor` 的组件 API 与两个组件事件一并删除，属性面板只剩"行/句柄"分节。
+**下一个检查点是 C：删 `Actor`**（`Moon` 侧 `TopoActor`、`Feature` 都以它为基类，`Feature` 已经
+不是 actor 了，`TopoActor` 还是）。
+
+**C 的量（2026-12-07 实测）**：`Core::ECS::Actor` **193 处 / 36 个文件**；场景对象 API：
+`CreateActor` 38、`Scene::GetActor` 30、`RemoveActor` 11、`GetActors` 3、`FindActorByName/Tag` 18；
+父子关系（`SetParent` 33 / `HasParent` 20 / `GetParent` 19 / `GetChildren` 7）与
+`TransformManager` **重复**，删 Actor 时收敛到行；生命周期（`OnAwake`/`OnStart`/`OnUpdate`）现在
+只剩 `TopoActor` 一个覆写者；序列化已确认无调用点。
 
 **C 的量**：`Core::ECS::Actor` **193 处 / 36 个文件**；场景对象 API：`CreateActor` 38、
 `Scene::GetActor` 30、`RemoveActor` 11、`GetActors` 3、`FindActorByName/Tag` 18；

@@ -44,7 +44,10 @@ namespace MOON {
 		m_scene = scene;
 		SetID(scene->GetAvailableID());
 		scene->AddActor(this);
-		AddComponent<Core::ECS::Components::CTopoShape>();
+		// The shape handle belongs to the actor (stage S6 of docs/FeatureRebuild.md): it is not a
+		// component any more, so the actor makes it and takes its row in the Moon-side manager.
+		m_shape = std::make_unique<Core::ECS::Components::CTopoShape>(*this);
+		m_shape->OnAttachToScene(*scene);
 		// Asked for by entity: the anchor belongs to the entity the scene shows, not to the class
 		// that happens to own it (stage S4 of docs/FeatureRebuild.md).
 		TopoRenderAnchor::EnsureForEntity(*scene, GetEntity(), p_name);
@@ -52,6 +55,37 @@ namespace MOON {
 			GetTreeViewSync.Add(GetEntity());
 		}
 	}
+	Core::ECS::Components::CTopoShape* TopoActor::GetShapeHandle() const
+	{
+		return m_shape.get();
+	}
+
+	Core::ECS::Components::CTopoShape* MOON::TopoShapeHandleOf(::Core::ECS::Actor* p_actor)
+	{
+		// The handle is not in a store any more: it is a member of the TopoActor, so the actor has
+		// to be asked (stage S6 of docs/FeatureRebuild.md).
+		auto* topoActor = dynamic_cast<TopoActor*>(p_actor);
+		return topoActor != nullptr ? topoActor->GetShapeHandle() : nullptr;
+	}
+
+	void TopoActor::OnStart()
+	{
+		if (m_shape) { m_shape->OnStart(); }
+		Actor::OnStart();
+	}
+
+	void TopoActor::OnUpdate(float p_deltaTime)
+	{
+		if (m_shape) { m_shape->OnUpdate(p_deltaTime); }
+		Actor::OnUpdate(p_deltaTime);
+	}
+
+	void TopoActor::DetachFromScene()
+	{
+		if (m_shape) { m_shape->OnDetachFromScene(); }
+		Actor::DetachFromScene();
+	}
+
 	void TopoActor::ClearModel()
 	{
 		TopoRenderAnchor::ClearModels(TopoRenderAnchor::Of(*this));
@@ -86,11 +120,11 @@ namespace MOON {
 	{
 		// Resolved every time: the data lives in the Moon-side manager's row while the actor is
 		// in a scene, and in the component's staging copy while it is not.
-		return GetComponent<Core::ECS::Components::CTopoShape>()->GetTopoShape();
+		return GetShapeHandle()->GetTopoShape();
 	}
 	void TopoActor::setTopoShape(Part::TopoShape shape)
 	{
-		GetComponent<Core::ECS::Components::CTopoShape>()->GetTopoShape().setShape(shape);
-		GetComponent<Core::ECS::Components::CTopoShape>()->discretizationShape();
+		GetShapeHandle()->GetTopoShape().setShape(shape);
+		GetShapeHandle()->discretizationShape();
 	}
 }

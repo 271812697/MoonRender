@@ -47,8 +47,8 @@ namespace MOON {
 			}
 			for (::Core::ECS::Actor* cur = actor->HasParent() ? actor->GetParent() : nullptr;
 				cur; cur = cur->HasParent() ? cur->GetParent() : nullptr) {
-				if (cur->HasComponent("CTopoShape")) {
-					info.topo = cur->GetComponent<::Core::ECS::Components::CTopoShape>();
+				if (MOON::TopoShapeHandleOf(cur) != nullptr) {
+					info.topo = MOON::TopoShapeHandleOf(cur);
 					break;
 				}
 			}

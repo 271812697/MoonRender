@@ -753,7 +753,7 @@ namespace Core::SceneSystem
 					auto instanceId = it.first;
 					auto mid = triMeshInstances[instanceId].meshID;
 					auto actor = scene->GetActor(triMeshInstances[instanceId].entity);
-					if (actor->HasComponent("CTopoShape")) {
+					if (actor != nullptr && actor->GetChild("AllFaces") != nullptr) {
 						auto* faces = actor->GetChild("AllFaces");
 						if (faces != nullptr) {
 							auto mat = Ecs::MaterialAtIndex(*faces, 0);

@@ -177,8 +177,7 @@ Core::ECS::Actor& Core::SceneSystem::Scene::CreateActor(const std::string& p_nam
 	m_ecsScene.AddEntity(instance.GetEntity());
 	m_actorByEntity[instance.GetEntity()] = actor;
 	m_actorByEntityIndex[::Ecs::GetEntityIndex(instance.GetEntity())] = actor;
-	instance.ComponentAddedEvent	+= std::bind(&Scene::OnComponentAdded, this, std::placeholders::_1);
-	instance.ComponentRemovedEvent	+= std::bind(&Scene::OnComponentRemoved, this, std::placeholders::_1);
+
 	if (m_isPlaying)
 	{
 		instance.SetSleeping(false);
@@ -225,8 +224,7 @@ void Core::SceneSystem::Scene::AddActor(ECS::Actor* p_target)
 		m_ecsScene.AddEntity(instance.GetEntity());
 		m_actorByEntity[instance.GetEntity()] = p_target;
 		m_actorByEntityIndex[::Ecs::GetEntityIndex(instance.GetEntity())] = p_target;
-		instance.ComponentAddedEvent += std::bind(&Scene::OnComponentAdded, this, std::placeholders::_1);
-		instance.ComponentRemovedEvent += std::bind(&Scene::OnComponentRemoved, this, std::placeholders::_1);
+
 		if (m_isPlaying)
 		{
 			instance.SetSleeping(false);
@@ -412,19 +410,6 @@ std::vector<std::reference_wrapper<Core::ECS::Actor>> Core::SceneSystem::Scene::
 	}
 
 	return nullptr;
-}
-
-void Core::SceneSystem::Scene::OnComponentAdded(ECS::Components::AComponent& p_compononent)
-{
-
-	// Component lookups are entity-first now (Scene::GetActor + Actor::GetComponent, which goes
-	// through the scene's ComponentStore<T>): there is no per-type component list to maintain.
-}
-
-void Core::SceneSystem::Scene::OnComponentRemoved(ECS::Components::AComponent& p_compononent)
-{
-
-	// see OnComponentAdded
 }
 
 std::vector<Core::ECS::Actor*>& Core::SceneSystem::Scene::GetActors()

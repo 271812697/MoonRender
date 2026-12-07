@@ -407,8 +407,7 @@ namespace MOON
 			if (scene == nullptr) {
 				return nullptr;
 			}
-			return scene->GetComponentStore<Core::ECS::Components::CTopoShape>()
-				.Get(p_feature.GetEntity());
+			return MOON::TopoShapeHandleOf(scene->GetActor(p_feature.GetEntity()));
 		}
 
 		void RefreshShapeDisplay(Feature const& p_feature)
