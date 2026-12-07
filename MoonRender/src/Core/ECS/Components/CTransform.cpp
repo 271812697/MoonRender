@@ -377,3 +377,27 @@ Maths::FVector3 Core::ECS::Components::CTransform::GetLocalRight() const
 
 	return m_transform.GetLocalRight();
 }
+
+utils::Entity Core::ECS::Components::CTransform::GetParentEntity() const
+{
+	if (m_manager == nullptr)
+	{
+		return {};
+	}
+	Core::ECS::TransformManager::Instance const parent = m_manager->GetParent(m_instance);
+	return parent != 0 ? m_manager->GetEntity(parent) : utils::Entity{};
+}
+
+std::vector<utils::Entity> Core::ECS::Components::CTransform::GetChildEntities() const
+{
+	if (m_manager == nullptr)
+	{
+		return {};
+	}
+	std::vector<utils::Entity> children(m_manager->GetChildCount(m_instance));
+	if (!children.empty())
+	{
+		children.resize(m_manager->GetChildren(m_instance, children.data(), children.size()));
+	}
+	return children;
+}

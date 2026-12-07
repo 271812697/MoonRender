@@ -46,9 +46,9 @@ namespace Core::ECS
 		Actor* GetParent() const;
 		Actor* GetChild(const std::string& p_name) const;
 		int64_t GetParentID() const;
-		int GetChildId( Actor*child)const;
-		std::vector<Actor*>& GetChildren();
-
+		/// The children, resolved from the TransformManager hierarchy (stage C of
+		/// docs/FeatureRebuild.md: the actor no longer keeps its own list).
+		std::vector<Actor*> GetChildren() const;
 		void MarkAsDestroy();
 		bool IsAlive() const;
 		void SetSleeping(bool p_sleeping);
@@ -106,12 +106,9 @@ namespace Core::ECS
 		bool	m_started = false;
 		bool	m_wasActive = false;
 
-		/* Parenting system stuff */
+		/* Parenting. The hierarchy itself is the TransformManager rows (stage C of
+		 * docs/FeatureRebuild.md); only the id stays here, because the scene files write it. */
 		int64_t					m_parentID = 0;
-		Actor* m_parent = nullptr;
-		std::vector<Actor*>		m_children;
-		std::unordered_map<Actor*, int>m_childrenId;
-
 
 	public:
 		Components::CTransform transform;

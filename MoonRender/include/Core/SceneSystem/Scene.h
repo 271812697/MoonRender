@@ -45,6 +45,11 @@ namespace Core::SceneSystem
 		ECS::Actor& CreateActor();
 		ECS::Actor& CreateActor(const std::string& p_name, const std::string& p_tag = "");
 		void RemoveActor(ECS::Actor* p_target);
+		/** Removes the entity from the scene and destroys the editor object behind it - what a
+		 * consumer that only has an entity (the tree, a pick, a document) needs. Stage C of
+		 * docs/FeatureRebuild.md: this is the door that has to work once there is no Actor.
+		 * @return false when the scene does not know the entity. */
+		bool RemoveEntity(ECS::Entity p_entity);
 		void AddActor(ECS::Actor* p_target);
 		bool DestroyActor(ECS::Actor& p_target);
 		bool DelayDestroyActor(ECS::Actor& p_target);
@@ -63,7 +68,9 @@ namespace Core::SceneSystem
 		/// camera data is the manager's.
 		::Rendering::Entities::Camera* FindMainCamera() const;
 
-		std::vector<Core::ECS::Actor*>& GetActors();
+		/// The actors that exist, built from the entity list. The entity list is the truth; the
+		/// editor objects are looked up per entity (stage C of docs/FeatureRebuild.md).
+		std::vector<Core::ECS::Actor*> GetActors() const;
 		/// The actor that owns an entity, or null. This is the bridge the editor and the
 		/// renderer use while they still speak Actor*: the ECS side only knows entities.
 		Core::ECS::Actor* GetActor(ECS::Entity p_entity) const;
@@ -129,14 +136,15 @@ namespace Core::SceneSystem
 	private:
 		int64_t m_availableID = 1;
 		bool m_isPlaying = false;
-		std::vector<ECS::Actor*> m_actors;
 		/// Owns the component managers (Transform/Renderable/Light/Camera/Material). The scene
 		/// itself only lists entities; the same entity can belong to several scenes.
 		Ecs::ManagerSet& m_managers;
 		/// The membership table: which entities belong to this scene. The component rows of
 		/// those entities live in the managers (see Ecs/Scene.h), not here.
 		Ecs::Scene m_ecsScene;
-		/// entity -> actor, maintained with m_ecsScene (replaces hunting through m_actors)
+		/// entity -> the editor object, and the owner of those objects. There is no second list:
+		/// GetActors() builds one from the entity list, and this table is what it looks the
+		/// objects up in (stage C of docs/FeatureRebuild.md).
 		std::unordered_map<ECS::Entity, ECS::Actor*, ECS::Entity::Hasher> m_actorByEntity;
 		/// entity index -> actor, maintained with m_actorByEntity: the picking target stores the
 		/// index (it has 24 bits, an entity id has 32), so decoding a pick resolves through this.

@@ -519,22 +519,26 @@ namespace MOON {
 	}
 	void TreeViewPanel::deleteActor(Core::ECS::Actor* p_actor)
 	{
-		if (Feature* feature = FeatureOps::FeatureOfEntity(p_actor->GetEntity())) {
+		if (p_actor == nullptr) {
+			return;
+		}
+		const ::Ecs::Entity entity = p_actor->GetEntity();
+		if (Feature* feature = FeatureOps::FeatureOfEntity(entity)) {
 			deleteFeatureChain(feature);
 			return;
 		}
-		// An ordinary actor - a light, an imported model - has nothing built on it, so
-		// it goes on its own. What hangs under it goes with it: the scene removes the
-		// actors below a removed one.
+		// An ordinary actor - a light, an imported model - has nothing built on it, so it goes on
+		// its own. What hangs under it goes with it. All of it by entity (stage C of
+		// docs/FeatureRebuild.md): the scene removes the entity and destroys the object behind it,
+		// so nothing here has to hold the editor object.
 		auto scene = GetService(Editor::Panels::SceneView).GetScene();
-		GetTreeViewSync.Remove(p_actor->GetEntity());
-		if (auto* topo = dynamic_cast<TopoActor*>(p_actor)) {
-			topo->RemoveFromScene();
+		GetTreeViewSync.Remove(entity);
+		if (scene != nullptr) {
+			scene->RemoveEntity(entity);
 		}
-		else if (scene) {
-			scene->RemoveActor(p_actor);
+		else {
+			delete p_actor;
 		}
-		delete p_actor;
 		refreshSelectionAfterRemoval();
 	}
 	void TreeViewPanel::deleteFeatureChain(Feature* p_feature)

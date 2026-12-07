@@ -36,7 +36,7 @@ Core::ECS::Actor::~Actor()
 
 	DestroyedEvent.Invoke(*this);
 
-	std::vector<Actor*> toDetach = m_children;
+	std::vector<Actor*> toDetach = GetChildren();
 
 	for (auto child : toDetach)
 		child->DetachFromParent();
@@ -44,8 +44,6 @@ Core::ECS::Actor::~Actor()
 	toDetach.clear();
 
 	DetachFromParent();
-
-	std::for_each(m_children.begin(), m_children.end(), [](Actor* p_element) { delete p_element; });
 
 
 	// the editor data row lives in the world's info manager, not in a component store
@@ -182,7 +180,7 @@ bool Core::ECS::Actor::IsActive() const
 		// this used to walk through Actor::m_parent).
 		return m_entityInfo->IsActive(m_entity);
 	}
-	return m_active && (m_parent ? m_parent->IsActive() : true);
+	return m_active && (GetParent() != nullptr ? GetParent()->IsActive() : true);
 }
 
 void Core::ECS::Actor::SetID(int64_t p_id)
@@ -198,41 +196,21 @@ int64_t Core::ECS::Actor::GetID() const
 void Core::ECS::Actor::SetParent(Actor& p_parent)
 {
 	DetachFromParent();
-	/* Define the given parent as the new parent */
-	m_parent = &p_parent;
-	m_parentID = p_parent.m_actorID;
+	// The hierarchy is the TransformManager's linked list (stage C of docs/FeatureRebuild.md);
+	// only the id is kept, because the scene files write it.
+	m_parentID = p_parent.GetID();
 	transform.SetParent(p_parent.transform);
-
-	/* Store the actor in the parent children list */
-	p_parent.m_childrenId[this] = p_parent.m_children.size();
-	p_parent.m_children.push_back(this);
-
-	AttachEvent.Invoke(*this, p_parent);
 }
 
 void Core::ECS::Actor::DetachFromParent()
 {
-	DettachEvent.Invoke(*this);
-
-	/* Reme the actor from the parent children list */
-	if (m_parent)
-	{
-		m_parent->m_children.erase(std::remove_if(m_parent->m_children.begin(), m_parent->m_children.end(), [this](Actor* p_element)
-			{
-				return p_element == this;
-			}));
-		m_parent->m_childrenId.erase(this);
-	}
-
-	m_parent = nullptr;
 	m_parentID = 0;
-
 	transform.RemoveParent();
 }
 
 bool Core::ECS::Actor::IsDescendantOf(const Actor* p_actor) const
 {
-	const Actor* currentParentActor = m_parent;
+	const Actor* currentParentActor = GetParent();
 
 	while (currentParentActor != nullptr)
 	{
@@ -248,17 +226,27 @@ bool Core::ECS::Actor::IsDescendantOf(const Actor* p_actor) const
 
 bool Core::ECS::Actor::HasParent() const
 {
-	return m_parent;
+	return transform.HasParent();
 }
 
 Core::ECS::Actor* Core::ECS::Actor::GetParent() const
 {
-	return m_parent;
+	// The parent row is the truth; the editor object behind its entity is what the callers want
+	// while they still speak Actor* (stage C of docs/FeatureRebuild.md).
+	if (m_scene == nullptr)
+	{
+		return nullptr;
+	}
+	return m_scene->GetActor(transform.GetParentEntity());
 }
-Core::ECS::Actor* Core::ECS::Actor::GetChild(const std::string& p_name) const {
-	for (int i = 0; i < m_children.size(); i++) {
-		if (m_children[i]->GetName() == p_name) {
-			return m_children[i];
+
+Core::ECS::Actor* Core::ECS::Actor::GetChild(const std::string& p_name) const
+{
+	for (Actor* child : GetChildren())
+	{
+		if (child->GetName() == p_name)
+		{
+			return child;
 		}
 	}
 	return nullptr;
@@ -268,30 +256,30 @@ int64_t Core::ECS::Actor::GetParentID() const
 	return m_parentID;
 }
 
-int Core::ECS::Actor::GetChildId( Actor* child) const
+std::vector<Core::ECS::Actor*> Core::ECS::Actor::GetChildren() const
 {
-	//this method is wrong because when we remove an actor from m_children
-	//if (m_childrenId.find(child) != m_childrenId.end()) {
-	//	return m_childrenId.at(child);
-	//}	
-	for (int i = 0; i < m_children.size(); i++) {
-		if (m_children[i] == child) {
-			return i;
+	// One hop through the row and one through the scene's entity->actor table: the hierarchy is
+	// not copied anywhere (stage C of docs/FeatureRebuild.md).
+	std::vector<Actor*> children;
+	if (m_scene == nullptr)
+	{
+		return children;
+	}
+	for (utils::Entity const entity : transform.GetChildEntities())
+	{
+		if (Actor* child = m_scene->GetActor(entity))
+		{
+			children.push_back(child);
 		}
 	}
-	return -1;
-}
-
-std::vector<Core::ECS::Actor*>& Core::ECS::Actor::GetChildren()
-{
-	return m_children;
+	return children;
 }
 
 void Core::ECS::Actor::MarkAsDestroy()
 {
 	m_destroyed = true;
 
-	for (auto child : m_children)
+	for (Actor* child : GetChildren())
 		child->MarkAsDestroy();
 }
 
@@ -364,7 +352,7 @@ void Core::ECS::Actor::OnSerialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNo
 	Core::Helpers::Serializer::SerializeString(p_doc, actorNode, "tag", GetTag());
 	Core::Helpers::Serializer::SerializeBoolean(p_doc, actorNode, "active", IsSelfActive());
 	Core::Helpers::Serializer::SerializeInt64(p_doc, actorNode, "id", m_actorID);
-	Core::Helpers::Serializer::SerializeInt64(p_doc, actorNode, "parent", m_parentID);
+	Core::Helpers::Serializer::SerializeInt64(p_doc, actorNode, "parent", GetParentID());
 
 	tinyxml2::XMLNode* componentsNode = p_doc.NewElement("components");
 	actorNode->InsertEndChild(componentsNode);
@@ -437,8 +425,9 @@ void Core::ECS::Actor::OnDeserialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XML
 void Core::ECS::Actor::RecursiveSetActive(bool flag)
 {
 	SetActiveSelf(flag);
-	for (int i = 0;i < m_children.size();i++) {
-		m_children[i]->RecursiveSetActive(flag);
+	for (Actor* child : GetChildren())
+	{
+		child->RecursiveSetActive(flag);
 	}
 }
 
@@ -463,13 +452,13 @@ void Core::ECS::Actor::RecursiveActiveUpdate()
 			OnDisable();
 	}
 
-	for (auto child : m_children)
+	for (Actor* child : GetChildren())
 		child->RecursiveActiveUpdate();
 }
 
 void Core::ECS::Actor::RecursiveWasActiveUpdate()
 {
 	m_wasActive = IsActive();
-	for (auto child : m_children)
+	for (Actor* child : GetChildren())
 		child->RecursiveWasActiveUpdate();
 }

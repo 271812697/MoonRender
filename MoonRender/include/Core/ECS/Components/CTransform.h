@@ -4,6 +4,7 @@
 #include <Maths/FTransform.h>
 #include <Maths/FVector3.h>
 #include <Maths/FQuaternion.h>
+#include <vector>
 namespace Core::ECS { class Actor; }
 namespace Core::ECS::Components
 {
@@ -31,6 +32,12 @@ namespace Core::ECS::Components
 		void SetParent(CTransform& p_parent);
 		bool RemoveParent();
 		bool HasParent() const;
+		/** The parent entity, or an entity that is not alive when the row has none. The hierarchy
+		 * is the TransformManager linked list (stage C of docs/FeatureRebuild.md: the actor does
+		 * not keep a second copy of it any more). */
+		utils::Entity GetParentEntity() const;
+		/// The children entities, in the order the manager keeps them.
+		std::vector<utils::Entity> GetChildEntities() const;
 		void SetMatrix(float data[4][4]);
 		void SetMatrix(float data[16]);
 		void SetLocalPosition(const Maths::FVector3& p_newPosition) override;

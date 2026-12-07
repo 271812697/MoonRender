@@ -18,11 +18,13 @@ Core::SceneSystem::Scene::Scene(Ecs::ManagerSet& p_managers) : m_managers(p_mana
 
 Core::SceneSystem::Scene::~Scene()
 {
-	std::for_each(m_actors.begin(), m_actors.end(), [](Core::ECS::Actor* element)
-	{ 
-		delete element;
-	});
-	m_actors.clear();
+	for (auto const& owned : m_actorByEntity)
+	{
+		delete owned.second;
+	}
+	m_actorByEntity.clear();
+	m_actorByEntityIndex.clear();
+	m_actorIdMap.clear();
 	delete bvhService;
 }
 
@@ -114,13 +116,14 @@ void Core::SceneSystem::Scene::AddDefaultAtmosphere()
 void Core::SceneSystem::Scene::Play()
 {
 	m_isPlaying = true;
+	std::vector<ECS::Actor*> const actors = GetActors();
 
 	/* Wake up actors to allow them to react to OnEnable, OnDisable and OnDestroy, */
-	std::for_each(m_actors.begin(), m_actors.end(), [](ECS::Actor * p_element) { p_element->SetSleeping(false); });
+	std::for_each(actors.begin(), actors.end(), [](ECS::Actor * p_element) { p_element->SetSleeping(false); });
 
-	std::for_each(m_actors.begin(), m_actors.end(), [](ECS::Actor * p_element) { if (p_element->IsActive()) p_element->OnAwake(); });
-	std::for_each(m_actors.begin(), m_actors.end(), [](ECS::Actor * p_element) { if (p_element->IsActive()) p_element->OnEnable(); });
-	std::for_each(m_actors.begin(), m_actors.end(), [](ECS::Actor * p_element) { if (p_element->IsActive()) p_element->OnStart(); });
+	std::for_each(actors.begin(), actors.end(), [](ECS::Actor * p_element) { if (p_element->IsActive()) p_element->OnAwake(); });
+	std::for_each(actors.begin(), actors.end(), [](ECS::Actor * p_element) { if (p_element->IsActive()) p_element->OnEnable(); });
+	std::for_each(actors.begin(), actors.end(), [](ECS::Actor * p_element) { if (p_element->IsActive()) p_element->OnStart(); });
 }
 
 bool Core::SceneSystem::Scene::IsPlaying() const
@@ -131,9 +134,10 @@ bool Core::SceneSystem::Scene::IsPlaying() const
 void Core::SceneSystem::Scene::Update(float p_deltaTime)
 {
 	ZoneScoped;
-	// Snapshot, not a copy: the actors callbacks may remove actors from m_actors, and reusing
-	// one member vector avoids three allocations per frame.
-	m_updateScratch.assign(m_actors.begin(), m_actors.end());
+	// Snapshot, not a copy: the callbacks may remove actors while this runs, and reusing one
+	// member vector avoids three allocations per frame. The snapshot comes from the entity list
+	// (stage C of docs/FeatureRebuild.md).
+	m_updateScratch = GetActors();
 	{
 		ZoneScopedN("Actor::OnUpdate");
 		std::for_each(m_updateScratch.begin(), m_updateScratch.end(), std::bind(std::mem_fn(&ECS::Actor::OnUpdate), std::placeholders::_1, p_deltaTime));
@@ -151,14 +155,14 @@ void Core::SceneSystem::Scene::Update(float p_deltaTime)
 void Core::SceneSystem::Scene::FixedUpdate(float p_deltaTime)
 {
 	ZoneScoped;
-	m_updateScratch.assign(m_actors.begin(), m_actors.end());
+	m_updateScratch = GetActors();
 	std::for_each(m_updateScratch.begin(), m_updateScratch.end(), std::bind(std::mem_fn(&ECS::Actor::OnFixedUpdate), std::placeholders::_1, p_deltaTime));
 }
 
 void Core::SceneSystem::Scene::LateUpdate(float p_deltaTime)
 {
 	ZoneScoped;
-	m_updateScratch.assign(m_actors.begin(), m_actors.end());
+	m_updateScratch = GetActors();
 	std::for_each(m_updateScratch.begin(), m_updateScratch.end(), std::bind(std::mem_fn(&ECS::Actor::OnLateUpdate), std::placeholders::_1, p_deltaTime));
 }
 
@@ -170,9 +174,8 @@ Core::ECS::Actor& Core::SceneSystem::Scene::CreateActor()
 Core::ECS::Actor& Core::SceneSystem::Scene::CreateActor(const std::string& p_name, const std::string& p_tag)
 {
 	Core::ECS::Actor* actor = new Core::ECS::Actor(m_availableID++, p_name != "" ? p_name : std::to_string(m_availableID), p_tag, m_isPlaying);
-	m_actors.push_back(actor);
 	m_actorIdMap[actor->GetID()] = actor;
-	ECS::Actor& instance = *m_actors.back();
+	ECS::Actor& instance = *actor;
 	instance.SetScene(*this);
 	m_ecsScene.AddEntity(instance.GetEntity());
 	m_actorByEntity[instance.GetEntity()] = actor;
@@ -192,34 +195,46 @@ Core::ECS::Actor& Core::SceneSystem::Scene::CreateActor(const std::string& p_nam
 }
 void Core::SceneSystem::Scene::RemoveActor(ECS::Actor* p_target)
 {
-	if (p_target) {
-		m_actorIdMap.erase(p_target->GetID());
-		auto found = std::find_if(m_actors.begin(), m_actors.end(), [&p_target](Core::ECS::Actor* element)
-			{
-				return element == p_target;
-			});
-		if (found != m_actors.end())
-		{
-			m_actors.erase(found);	
-			ForgetEntity(p_target->GetEntity());
-			p_target->DetachFromScene();
-			auto childs = p_target->GetChildren();
-			for (int i = 0;i < childs.size();i++) {
-				RemoveActor(childs[i]);
-			}
-			for (int i = 0;i < childs.size();i++) {
-				delete childs[i];
-			}
-			childs.clear();
-		}
+	if (p_target == nullptr || GetActor(p_target->GetEntity()) != p_target)
+	{
+		return;
+	}
+
+	m_actorIdMap.erase(p_target->GetID());
+	// The children come from the transform rows, so they have to be read before the detach
+	// destroys this actor row (stage C of docs/FeatureRebuild.md).
+	std::vector<Core::ECS::Actor*> const childs = p_target->GetChildren();
+	ForgetEntity(p_target->GetEntity());
+	p_target->DetachFromScene();
+	for (Core::ECS::Actor* child : childs)
+	{
+		RemoveActor(child);
+	}
+	for (Core::ECS::Actor* child : childs)
+	{
+		delete child;
 	}
 }
+
+bool Core::SceneSystem::Scene::RemoveEntity(ECS::Entity p_entity)
+{
+	// What a consumer that only has an entity needs (stage C of docs/FeatureRebuild.md): remove the
+	// entity from the scene, then destroy the editor object that stood for it.
+	Core::ECS::Actor* actor = GetActor(p_entity);
+	if (actor == nullptr)
+	{
+		return false;
+	}
+	RemoveActor(actor);
+	delete actor;
+	return true;
+}
+
 void Core::SceneSystem::Scene::AddActor(ECS::Actor* p_target)
 {
 	if (p_target != nullptr) {
-		m_actors.push_back(p_target);
 		m_actorIdMap[p_target->GetID()] = p_target;
-		ECS::Actor& instance = *m_actors.back();
+		ECS::Actor& instance = *p_target;
 		instance.SetScene(*this);
 		m_ecsScene.AddEntity(instance.GetEntity());
 		m_actorByEntity[instance.GetEntity()] = p_target;
@@ -240,24 +255,16 @@ void Core::SceneSystem::Scene::AddActor(ECS::Actor* p_target)
 
 bool Core::SceneSystem::Scene::DestroyActor(ECS::Actor& p_target)
 {
-	auto found = std::find_if(m_actors.begin(), m_actors.end(), [&p_target](Core::ECS::Actor* element)
-	{
-		return element == &p_target;
-	});
-
-	if (found != m_actors.end())
-	{		
-		m_actorIdMap.erase(p_target.GetID());
-		ECS::Entity const entity = p_target.GetEntity();
-		delete *found;
-		m_actors.erase(found);
-		ForgetEntity(entity);
-		return true;
-	}
-	else
+	if (GetActor(p_target.GetEntity()) != &p_target)
 	{
 		return false;
 	}
+
+	m_actorIdMap.erase(p_target.GetID());
+	ECS::Entity const entity = p_target.GetEntity();
+	delete &p_target;
+	ForgetEntity(entity);
+	return true;
 }
 
 bool Core::SceneSystem::Scene::DelayDestroyActor(ECS::Actor& p_target)
@@ -274,16 +281,14 @@ bool Core::SceneSystem::Scene::DelayDestroyActor(const std::vector<ECS::Actor*>&
 
 void Core::SceneSystem::Scene::CollectGarbages()
 {
-	m_actors.erase(std::remove_if(m_actors.begin(), m_actors.end(), [this](ECS::Actor* element)
-	{ 
-		bool isGarbage = !element->IsAlive();
-		if (isGarbage)
+	for (ECS::Actor* actor : GetActors())
+	{
+		if (!actor->IsAlive())
 		{
-			ForgetEntity(element->GetEntity());
-			delete element;
+			ForgetEntity(actor->GetEntity());
+			delete actor;
 		}
-		return isGarbage;
-	}), m_actors.end());
+	}
 
 	// Belt and braces: the membership table is the ECS scene's, and it drops members whose
 	// entity died without going through ForgetEntity (a delayed destroy, say).
@@ -316,15 +321,8 @@ std::vector<Core::ECS::Entity> const& Core::SceneSystem::Scene::GetEntities() co
 
 Core::ECS::Actor* Core::SceneSystem::Scene::FindActorByName(const std::string& p_name) const
 {
-	auto result = std::find_if(m_actors.begin(), m_actors.end(), [p_name](Core::ECS::Actor* element)
-	{ 
-		return element->GetName() == p_name;
-	});
-
-	if (result != m_actors.end())
-		return *result;
-	else
-		return nullptr;
+	// By the info manager row, not by walking editor objects (stage C).
+	return GetActor(FindEntityByName(p_name));
 }
 
 Core::ECS::Entity Core::SceneSystem::Scene::FindEntityByName(std::string_view p_name) const
@@ -343,15 +341,16 @@ Core::ECS::Entity Core::SceneSystem::Scene::FindEntityByName(std::string_view p_
 }
 
 Core::ECS::Actor* Core::SceneSystem::Scene::FindActorByTag(const std::string & p_tag) const{
-	auto result = std::find_if(m_actors.begin(), m_actors.end(), [p_tag](Core::ECS::Actor* element)
+	// By the info manager row, not by walking editor objects (stage C).
+	::Ecs::EntityInfoManager const& infos = m_managers.GetEntityInfoManager();
+	for (ECS::Entity const entity : m_ecsScene.GetEntities())
 	{
-		return element->GetTag() == p_tag;
-	});
-
-	if (result != m_actors.end())
-		return *result;
-	else
-		return nullptr;
+		if (infos.HasComponent(entity) && infos.GetTag(entity) == p_tag)
+		{
+			return GetActor(entity);
+		}
+	}
+	return nullptr;
 }
 
 Core::ECS::Actor* Core::SceneSystem::Scene::FindActorByID(int64_t p_id) const
@@ -371,7 +370,7 @@ std::vector<std::reference_wrapper<Core::ECS::Actor>> Core::SceneSystem::Scene::
 {
 	std::vector<std::reference_wrapper<Core::ECS::Actor>> actors;
 
-	for (auto actor : m_actors)
+	for (ECS::Actor* actor : GetActors())
 	{
 		if (actor->GetName() == p_name)
 			actors.push_back(std::ref(*actor));
@@ -384,7 +383,7 @@ std::vector<std::reference_wrapper<Core::ECS::Actor>> Core::SceneSystem::Scene::
 {
 	std::vector<std::reference_wrapper<Core::ECS::Actor>> actors;
 
-	for (auto actor : m_actors)
+	for (ECS::Actor* actor : GetActors())
 	{
 		if (actor->GetTag() == p_tag)
 			actors.push_back(std::ref(*actor));
@@ -412,9 +411,20 @@ std::vector<std::reference_wrapper<Core::ECS::Actor>> Core::SceneSystem::Scene::
 	return nullptr;
 }
 
-std::vector<Core::ECS::Actor*>& Core::SceneSystem::Scene::GetActors()
+std::vector<Core::ECS::Actor*> Core::SceneSystem::Scene::GetActors() const
 {
-	return m_actors;
+	// The entity list is the truth (stage C of docs/FeatureRebuild.md); the actor objects are a
+	// lookup per entity, not a second list to be kept in step.
+	std::vector<Core::ECS::Actor*> actors;
+	actors.reserve(m_ecsScene.GetEntities().size());
+	for (ECS::Entity const entity : m_ecsScene.GetEntities())
+	{
+		if (Core::ECS::Actor* actor = GetActor(entity))
+		{
+			actors.push_back(actor);
+		}
+	}
+	return actors;
 }
 
 
@@ -426,7 +436,7 @@ void Core::SceneSystem::Scene::OnSerialize(tinyxml2::XMLDocument & p_doc, tinyxm
 	tinyxml2::XMLNode* actorsNode = p_doc.NewElement("actors");
 	sceneNode->InsertEndChild(actorsNode);
 
-	for (auto& actor : m_actors)
+	for (ECS::Actor* actor : GetActors())
 	{
 		actor->OnSerialize(p_doc, actorsNode);
 	}
@@ -453,7 +463,7 @@ void Core::SceneSystem::Scene::OnDeserialize(tinyxml2::XMLDocument & p_doc, tiny
 		m_availableID = maxID;
 
 		/* We recreate the hierarchy of the scene by attaching children to their parents */
-		for (auto actor : m_actors)
+		for (ECS::Actor* actor : GetActors())
 		{
 			if (actor->GetParentID() > 0)
 			{

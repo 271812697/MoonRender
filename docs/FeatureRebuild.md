@@ -1541,6 +1541,91 @@ CAD 形状的面/边/点三层还在（`CTopoShape` 现在是按 entity 读模�
 人工回归：整个编辑器的行为应当和上一刀完全一样（这一刀没改行为，只删代码）——开一个文档、
 导入、选中、改属性、工具栏开关、删除对象。
 
+## 4d. C 阶段：删 `Actor`
+
+### 4d.1 第一刀：父子关系收敛到 `TransformManager`（2026-12-07）
+
+`Actor` 一直维护着**第二份**层级（`m_parent` / `m_children` / `m_childrenId` / `m_parentID`），
+而 `transform.SetParent` 早就在写 `TransformManager` 的侵入式链表了——两份数据必须同步，是删
+`Actor` 前必须先去掉的重复。
+
+- `CTransform` 加两个"按行"的查询：`GetParentEntity()` / `GetChildEntities()`；
+- `Actor` 的 `HasParent` / `GetParent` / `GetChildren` / `GetChild` / `IsDescendantOf` /
+  `MarkAsDestroy` / `RecursiveSetActive` / `RecursiveActiveUpdate` / `RecursiveWasActiveUpdate`
+  全部改成走行 + `Scene::GetActor`（`GetParent` 那一跳就是 entity → actor 的桥）；
+- **`GetChildren()` 返回值变了**：`std::vector<Actor*>&` → `std::vector<Actor*>`（按值）。7 个调用点
+  全是 range-for 或拷贝，不用改；
+- `GetChildId` 整个删掉（它的实现本来就是注释掉的，没人调用），`m_childrenId` 跟着删；
+- 析构里那句 `std::for_each(m_children … delete)` 删掉：它遍历的列表在上一行的 detach 循环里
+  已经被清空了，从来没有删到任何东西（行为不变，有据可查）；
+- `m_parentID` 保留——场景文件按 id 写父节点。
+
+**一个教训**：脚本里替换文本带英文撇号（`TransformManager's`）时被截断，`Actor.h` 和
+`CTransform.h` 各坏了一处（一个声明消失、一个注释没闭合）——编译器报 "在注释中遇到意外的文件
+结束" 才发现。**生成代码时不要在替换文本里用撇号**，写完立刻 `grep` 一下关键声明还在不在。
+
+**验证**：构建 exit 0；三个无头测试都 `OK`——其中 `scene_test` 的层级断言
+（`b.SetParent(a)` 后世界坐标 = 3.0、`a.GetChildren().size() == 1`）现在**走的就是 TransformManager
+的行**，等于给这次收敛做了回归。人工回归：树视图的父子层级、拖拽改父、删除链、特征继承位姿。
+
+### 4d.2 第二刀：`Scene` 的查询改走 entity 列表（2026-12-07）
+
+`Scene` 里一直有**两份**成员表：`m_ecsScene` 的 entity 列表（引擎侧的真数据）和 `m_actors`
+（`Actor*` 列表）。这一刀把**所有查询**切到 entity 列表上：
+
+- `GetActors()` 改成**按需构造**：遍历 `m_ecsScene.GetEntities()`，用 `m_actorByEntity` 查回对象；
+  签名从 `std::vector<Actor*>&` 变成**按值**（3 个调用点全是 range-for / `.size()`，不用改）；
+- `FindActorByName` → `FindEntityByName`（走 `EntityInfoManager` 的名字行）+ `GetActor`；
+- `FindActorByTag` → 遍历 entity 列表问 `EntityInfoManager::GetTag`；
+- `FindActorsByName/Tag`（多结果）遍历 `GetActors()`；
+- `Play` / `Update` / `FixedUpdate` / `LateUpdate` 的快照改成 `GetActors()`。
+
+`m_actors` 现在只剩**所有权和写入**：析构、`CreateActor`/`AddActor`/`RemoveActor`/`DestroyActor`、
+`CollectGarbages`、序列化。下一刀就是把成员也删掉（删除改走 entity 列表 + `GetActor`），那时
+`Scene` 才真正只持 entity。
+
+**验证**：构建 exit 0；三个无头测试都 `OK`（`scene_test` 的 `GetActors().size()` 比较现在走的是
+entity 列表）。**注意**：改 `Scene.h` 会让大半个工程重编（这次构建超过 10 分钟，被挪到后台任务跑完），
+这也是这类改动适合一次做一片的原因。人工回归：树视图/大纲的枚举、按名字找对象、播放时的更新循环。
+
+### 4d.3 第三刀：`Scene::m_actors` 删掉了（2026-12-07）
+
+`m_actors`（`std::vector<Actor*>`）是 `Scene` 里最后一份"第二本账"。删掉它之后：
+
+- **所有权**交给 `m_actorByEntity`（entity → 对象）：析构里遍历它 `delete`，再清三张表；
+- `CreateActor` / `AddActor` 只往 `m_actorByEntity` 登记，不再 `push_back`；
+- `RemoveActor` / `DestroyActor` 用 `GetActor(entity) == target` 判定"是不是我的"，删掉后
+  `ForgetEntity` 从三张表里摘掉；
+- `CollectGarbages` 变成遍历 `GetActors()` 的快照，`!IsAlive()` 的 `ForgetEntity` + `delete`；
+- 序列化遍历 `GetActors()`。
+
+**一个真 bug（这次收敛引出来的）**：`RemoveActor` 原来是先 `DetachFromScene()` 再取
+`GetChildren()`。以前 children 存在 Actor 自己的 `m_children` 里，detach 不影响它；现在 children 来自
+**transform 行**，而 `DetachFromScene` 正是销毁这一行的——所以必须在 detach **之前**把 children 读出来。
+已经改成先读再 detach，否则"删父对象"会漏掉子对象（泄漏 + 留下孤儿 entity）。
+
+**验证**：构建 exit 0；三个无头测试都 `OK`。人工回归：**删除一个带子对象的链**（这条最重要）、
+树视图枚举、播放/暂停、打开文档。
+
+### 4d.4 第四刀：`Scene::RemoveEntity(entity)`，树视图的删除改走它（2026-12-07）
+
+删 `Actor` 缺的不是"少写几行"，而是**只拿得到 entity 的调用方没有门可以进**。这一刀先开第一扇门：
+
+- `Scene::RemoveEntity(::Ecs::Entity)`：先 `RemoveActor`（摘 entity、递归处理子对象），再
+  `delete` 那个编辑器对象；返回 false 表示场景不认识这个 entity。注释里写明它就是"以后没有
+  `Actor` 时那扇门"；
+- `TreeViewPanel::deleteActor`：先取 entity，再**全部按 entity** 做——`FeatureOfEntity(entity)`、
+  `GetTreeViewSync().Remove(entity)`、`scene->RemoveEntity(entity)`；原来那句
+  `dynamic_cast<TopoActor*>(p_actor)->RemoveFromScene()` 不用了（`RemoveEntity` 对它同样成立）。
+  现在只有"拿到 entity"这一步还碰 `Actor*`。
+
+顺带记一下树视图的现状，方便下一刀：它的**读取**（名字/标签/可见性）**早就是优先读行的**
+（`EntityInfoManager` 有行就用行，没有行才回退到 `Actor`，见 `EntityName/EntityTag/EntityIsActive`），
+所以树真正还依赖 `Actor` 的只有三处：重命名、可见性切换、删除，加上 `FeatureBody::Of(Actor*)`。
+
+**验证**：构建 exit 0；三个无头测试 `OK`。人工回归：树里删除普通对象（灯、导入的模型）与
+删除一个带子对象的链；删除拓扑形状（`TopoActor`）后场景和树都不留残影。
+
 ## 5. 文件角色（照着找代码）
 
 | 文件 | 职责 |
@@ -1661,7 +1746,7 @@ Build\SceneEcsTest\Release\moon_ecs_test.exe
 |---|---|---|
 | **A. 数据层** | 每个 manager 按 entity 存数据，scene 负责 GC | ✅ 完成（11 个 manager：8 引擎侧 + 3 Moon 侧） |
 | **B. 组件层拆除**（S6） | 删 `AComponent`/`ComponentStore`/`ComponentRegistry`；属性面板枚举行 | ✅ 完成（§4c.13）：6 个文件删除，`MoonRender` 已无组件概念 |
-| **C. 对象层拆除**（最终目标） | 删 `Actor`，编辑器只剩 entity + 行 | 🔴 未开始 |
+| **C. 对象层拆除**（最终目标） | 删 `Actor`，编辑器只剩 entity + 行 | 🟡 进行中：父子关系已收敛到行（§4d.1） |
 | D.（可选） | 删 `Feature`/`FeatureBody` 句柄，call site 直接持 entity | 🔴 未开始 |
 
 **B 已完成（2026-12-07，§4c.13）**：`AComponent`/`ComponentStore`/`ComponentRegistry`/`Actor.inl`
@@ -1671,17 +1756,15 @@ Build\SceneEcsTest\Release\moon_ecs_test.exe
 
 **C 的量（2026-12-07 实测）**：`Core::ECS::Actor` **193 处 / 36 个文件**；场景对象 API：
 `CreateActor` 38、`Scene::GetActor` 30、`RemoveActor` 11、`GetActors` 3、`FindActorByName/Tag` 18；
-父子关系（`SetParent` 33 / `HasParent` 20 / `GetParent` 19 / `GetChildren` 7）与
-`TransformManager` **重复**，删 Actor 时收敛到行；生命周期（`OnAwake`/`OnStart`/`OnUpdate`）现在
-只剩 `TopoActor` 一个覆写者；序列化已确认无调用点。
+父子关系（`SetParent` 33 / `HasParent` 20 / `GetParent` 19 / `GetChildren` 7）——**已收敛到行**（§4d.1）；
+生命周期（`OnAwake`/`OnStart`/`OnUpdate`）只剩 `TopoActor` 一个覆写者；序列化**不是**死的
+（`SceneManager` 打开文档时会 `Scene::OnDeserialize`），所以 id/父节点那套要留着。
 
-**C 的量**：`Core::ECS::Actor` **193 处 / 36 个文件**；场景对象 API：`CreateActor` 38、
-`Scene::GetActor` 30、`RemoveActor` 11、`GetActors` 3、`FindActorByName/Tag` 18；
-父子关系（`SetParent` 33 / `HasParent` 20 / `GetParent` 19 / `GetChildren` 7）与
-`TransformManager` **重复**，删 Actor 时收敛到行；生命周期（`OnAwake`/`OnStart`/`OnUpdate`）要先
-确认是否空转；序列化已确认无调用点。
-→ 约 **2~3 次**更大的推进，且**必须真机验证渲染/拾取/树**。删之前先定"谁持有场景 entity 列表"
-（倾向：`Scene` 持 entity 列表，父子只留 `TransformManager`，生命周期在 `Scene::Update` 里遍历）。
+**C 的下一步**：① 名称/标签/可见性彻底走 `EntityInfoManager`（`Actor` 里的 staging 只在脱离场景时
+用）；② `Scene::m_actors` 换成 entity 列表，`GetActor(entity)` 保留为过渡桥；③ 逐个子系统把
+`Actor*` 换成 entity + 行（树视图 → 属性面板 → 拾取/视图 → 文档读写）；④ 最后删 `Actor`，
+`TopoActor` 变成"entity + 形状句柄"的辅助对象。
+→ 约 **3~4 次**更大的推进，且**必须真机验证渲染/拾取/树**。
 
 **D 的量**：`Feature*` 437 处、`Feature&` 345 处 → 约 **2~3 次**，只换纯度不改行为。
 
