@@ -1808,6 +1808,45 @@ CAD 形状的面/边/点是否照常显示；在树里关掉某一个 Solid/Shel
 （`git diff 885fff5d -- Moon/feature/FeatureOpsExtrude.cpp` 为空），所以它要么早就坏，要么是
 形状行/位姿一侧的数据引起的——**下一个独立任务**，不要在重构里顺手改。
 
+### 4d.14 真机回归第二轮：凸台首刀、草图的颜色与透明度、树的拓扑行（2026-12-07）
+
+`4d.13` 之后又跑了同一条"草图 → 凸台"，抓到四个问题，其中一个**不是**重构引入的：
+
+1. **凸台第一刀永远失败**（既有缺陷）：`ExecuteExtrude` 里
+   `if (getBaseFeature() != nullptr) baseShape = getBaseTopoShape();`——而新 Body 的第一刀，
+   base 被 `FeatureBody::setBaseFeatureFor` 设成链上最后一个特征，也就是**刚建的草图**，
+   于是 `baseShape` 是**草图的面**；接着 `baseShape.makeElementFuse(prism)` 让 OCC 融合
+   "面 ⨯ 实体"，返回空形状，抛 `Null shape`（`op=FUS`），面板报 `Generate Shape failed`。
+   棱柱本身每次都是对的（`[TopoName] prism:` 2 点 / 3 边 / 3 面），失败在融合。
+   修：base 只有**含实体**（至少一个 `TopAbs_SOLID`）时才参与融合；面/线/点构成的 base 当作
+   没有 base（草图不是材料，没有东西可以再添材料）。
+2. **草图颜色不对**（重构引入）：`CTopoShape::OnStart()` 里给 `Sketcher` tag 的 owner 设
+   `(0,1,1,0.5)` 并 `ApplyColor()`。旧代码里 `CTopoShape` 是组件，`AddComponent` 会调它的
+   `OnStart`；改成 actor 的 handle 之后，`TopoActor` 的构造是"先 `Actor(...)`（已 start）→
+   再 `make_unique<CTopoShape>` → `OnAttachToScene`"，**没有任何地方再调 `OnStart`**，
+   草图就一直是默认的不透明灰。修：句柄建好后补一次 `m_shape->OnStart()`。
+3. **草图不透明**（重构引入）：渲染端按 `material->IsTransparent()` 决定走哪个 pass
+   （`SceneRenderer.cpp` 的排序），而 `ApplyColor()` 只写了 `u_Albedo` 和 `SetBlendMode`，
+   实例的 `transparent` / `blendable` 标志仍是材质资产（`CADFace.mat`）的不透明默认值——
+   alpha 只是数据，画出来是实心的。修：alpha < 1 时同时 `SetTransparent(true)` /
+   `SetBlendable(true)`（和预览路径 `ShapeHelper` 的透明设置对齐）。
+4. **树里多出拓扑行**（重构引入）：`CTopoShape` 离散化时创建的 `Face_0` / `Edge_1` /
+   `Solid 0` / `Shell 0` / `Faces` 等实体是给渲染用的，`processBatchAdd` 改完之后它们也被加进
+   树，并且因为建出来时父节点还没落定而平铺在根层，一个面一行把造它的特征埋掉。
+   修：按 tag 过滤（`TopoFace/TopoEdge/TopoVertex/TopoGroup/Solid/Shell`），保留
+   `AllFaces/AllEdges/AllVertices` 三个锚点——那才是"在树里开关形状部件"的入口。
+
+**定位方法（值得留用）**：`Null shape` 在 Part 库有 26 处抛出点、消息文本完全相同，从日志上
+分不出是谁。给每处消息加上所属函数名后，一次运行就指到 `TopoShape::makeShapeWithElementMap`；
+再把这个函数的 `op` 参数写进消息，进一步指到 `op=FUS`。这比在调用点逐个下断点快得多，也比
+"猜"可靠——诊断用的临时改动在定位后已全部清除，只留下 `op` 这一个有长期价值的改进。
+
+**其它两个顺带的保护**（不是这一轮症状的原因，但都是真缺陷）：
+- `TopoShapeMapper.cpp` 里两处 `Geometry::fromShape(x)` 漏了 `silent=true`，而紧接着就是
+  `if (!g) continue;` / `if (g2 && ...)`——空形状本该走跳过分支，却抛了 `Null shape`。
+- `LogTopoElementNames` 是纯调试输出，却会把 `makeElement*` 里的异常带出去，把整个凸台拖垮；
+  现在整段包在 `try/catch` 里，打不出来就降级成一条 WARN。
+
 ## 5. 文件角色（照着找代码）
 
 | 文件 | 职责 |

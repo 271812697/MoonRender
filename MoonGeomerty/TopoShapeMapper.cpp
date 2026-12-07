@@ -184,13 +184,15 @@ void GenericShapeMapper::init(const TopoShape& src, const TopoDS_Shape& dst)
         }
 
         // if no face matches, try search by geometry surface
-        std::unique_ptr<Part::Geometry> g(Part::Geometry::fromShape(dstFace));
+        // silent=true: a null sub-shape is a normal outcome here (the two checks below are written
+        // for it), and the throwing overload turned it into "Null shape" in the middle of a pad.
+        std::unique_ptr<Part::Geometry> g(Part::Geometry::fromShape(dstFace, /*silent*/ true));
         if (!g) {
             continue;
         }
 
         for (auto& v : map) {
-            std::unique_ptr<Part::Geometry> g2(Part::Geometry::fromShape(v.first));
+            std::unique_ptr<Part::Geometry> g2(Part::Geometry::fromShape(v.first, /*silent*/ true));
             if (g2 && g2->isSame(*g, 1e-7, 1e-12)) {
                 this->insert(MappingStatus::Generated, v.first, dstFace);
                 break;

@@ -587,6 +587,18 @@ namespace MOON {
 				// whole panel is keyed by (the sketch showed up twice without this).
 				continue;
 			}
+			{
+				// The topology a shape is drawn through (Face_0, Edge_1, Solid, Shell, the
+				// Faces/Edges/Vertices groups) is the renderer's, not the document's: one row per
+				// face would bury the feature that made it. The three anchors a feature is drawn by
+				// (AllFaces/AllEdges/AllVertices) stay, because that is where a shape's parts are
+				// switched on and off from the tree.
+				const std::string tag = EntityTag(root);
+				if (tag == "TopoFace" || tag == "TopoEdge" || tag == "TopoVertex"
+					|| tag == "TopoGroup" || tag == "Solid" || tag == "Shell") {
+					continue;
+				}
+			}
 			QStandardItem* rootParent = mInternal->sceneRoot;
 			if (HasParent(root)) {
 				// A parented entity belongs under its parent's row - a feature hangs under the

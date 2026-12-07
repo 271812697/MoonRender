@@ -24,6 +24,7 @@
 
 #include <Precision.hxx>
 #include <TopAbs.hxx>
+#include <TopExp_Explorer.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Trsf.hxx>
 #include <gp_Vec.hxx>
@@ -260,6 +261,23 @@ namespace MOON
 				Part::TopoShape baseShape;
 				if (p_feature.getBaseFeature() != nullptr) {
 					baseShape = p_feature.getBaseTopoShape();
+					// Only a solid can be given more material. A pad that grows out of a sketch has
+					// that sketch as its base - it is the last feature in the chain, and it is the
+					// profile - and the sketch's shape is a face: fusing a face with the prism asked
+					// the kernel for an impossible boolean, which comes back empty and was reported
+					// as "Null shape" (op=FUS), failing every first pad on a sketch. A base with no
+					// solid in it is no base.
+					bool baseHasSolid = false;
+					if (!baseShape.isNull()) {
+						for (TopExp_Explorer it(baseShape.getShape(), TopAbs_SOLID);
+							it.More(); it.Next()) {
+							baseHasSolid = true;
+							break;
+						}
+					}
+					if (!baseHasSolid) {
+						baseShape = Part::TopoShape();
+					}
 				}
 
 				// The face the pad extrudes to, when it has one. The reference is resolved

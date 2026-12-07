@@ -48,6 +48,10 @@ namespace MOON {
 		// component any more, so the actor makes it and takes its row in the Moon-side manager.
 		m_shape = std::make_unique<Core::ECS::Components::CTopoShape>(*this);
 		m_shape->OnAttachToScene(*scene);
+		// The shape used to be a component, and adding it started it. It is a handle of the actor
+		// now and nothing else starts it, so a sketch kept the default opaque grey: its start is
+		// what gives it the translucent colour it is drawn with (see CTopoShape::OnStart).
+		m_shape->OnStart();
 		// Asked for by entity: the anchor belongs to the entity the scene shows, not to the class
 		// that happens to own it (stage S4 of docs/FeatureRebuild.md).
 		TopoRenderAnchor::EnsureForEntity(*scene, GetEntity(), p_name);

@@ -174,6 +174,11 @@ namespace Core::ECS::Components
 		material->SetProperty("u_Albedo", D().color);
         if (fabs(D().color.w - 1.0) > FLT_EPSILON) {
             material->SetBlendMode(::Rendering::Settings::EBlendMode::BLEND_TRANSPARENT);
+            // The draw pass is chosen by IsTransparent(), not by the alpha in u_Albedo, and the
+            // blend has to be allowed on the instance as well: with only the alpha set, a sketch
+            // was drawn in the opaque pass and came out solid (see SceneRenderer's sort).
+            material->SetTransparent(true);
+            material->SetBlendable(true);
         }
 	}
 
