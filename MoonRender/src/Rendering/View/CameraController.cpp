@@ -374,7 +374,14 @@ void ::Editor::Core::CameraController::UpdateDepthRange()
 	// decide, and it decides to have none - see below.
 	Maths::FVector3 sceneCenter = m_view.GetRoaterCenter();
 	float sceneRadius = 0.0f;
-	if (auto* bvh = m_view.GetScene()->GetBvh()) {
+	// A view can be asked to update while no scene is current (the start page, or right after a
+	// project is closed): there is no bounding box to size the planes from then, and the rest of
+	// this function works on the roater center alone.
+	::Core::SceneSystem::Scene* const scene = m_view.GetScene();
+	if (scene == nullptr) {
+		sceneRadius = 0.0f;
+	}
+	else if (auto* bvh = scene->GetBvh()) {
 		const auto& b = bvh->m_bounds;
 		// Only a box that is a box: an empty scene BVH keeps the default box, whose
 		// half diagonal overflows to inf, and a far plane taken from it would be inf as
@@ -704,7 +711,13 @@ void Editor::Core::CameraController::HandleMouseReleased()
 	{
 		m_rightMousePressed = false;
 		m_firstMouse = true;
-		auto box = m_view.GetScene()->GetSceneBoundingBox();
+		// No current scene (the start page, or a project that was just closed) means no box to put
+		// the mirror plane on: the plane keeps the value it has.
+		::Core::SceneSystem::Scene* const scene = m_view.GetScene();
+		if (scene == nullptr) {
+			return;
+		}
+		auto box = scene->GetSceneBoundingBox();
 		if (box.isValid() ) {
 			// The margin that keeps the plane off the model is the mirror plane's own business:
 			// it scales with the scene (see ComputeMirrorPlane).

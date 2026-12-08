@@ -121,15 +121,15 @@ Editor::Rendering::PickingRenderPass::PickingResult Editor::Rendering::PickingRe
 	if (p_pixel[3] == 255) {
 		gizmoInstance.resetSelectPolygon();
 		uint32_t const token = (p_pixel[2] << 16) | (p_pixel[1] << 8) | (p_pixel[0] << 0);
-		auto* actorUnderMouse = token != 0
-			? p_scene.GetActorByEntityIndex(PickTokenToIndex(token))
-			: nullptr;
+		// The token is the entity index: decoding gives the entity itself, so nothing of the pick
+		// path goes through an editor object (stage C of docs/FeatureRebuild.md).
+		::Core::ECS::Entity const entityUnderMouse = token != 0
+			? p_scene.EntityOfEntityIndex(PickTokenToIndex(token))
+			: ::Core::ECS::Entity{};
 
-		if (actorUnderMouse)
+		if (!entityUnderMouse.isNull())
 		{
-			// The token is the entity index; the scene's actor is what the identity is read back
-			// from, so the pick result names the entity itself.
-			return actorUnderMouse->GetEntity();
+			return entityUnderMouse;
 		}
 		else if (
 			p_pixel[0] == 255 &&

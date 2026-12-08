@@ -1,6 +1,6 @@
 #include <tinyxml2.h>
 #include <tracy/Tracy.hpp>
-#include <Core/ECS/Actor.h>
+#include <Core/SceneSystem/Scene.h>
 #include <map>
 #include <algorithm>
 #include <cmath>
@@ -420,12 +420,19 @@ namespace Core::ECS::Components
                         D().domainIndexToFaceChildIndex[i] = domainIndex;
                         DomainIndexToi[domainIndex] = i;
 						ZoneScopedN("CreateActor");
-                        auto& actor = scene->CreateActor("Face_" + std::to_string(i), "TopoFace");
+                        // A leaf is an entity: the shape gives it its own name and its picking id,
+                        // and the group it hangs under is a parent row (stage C of
+                        // docs/FeatureRebuild.md - no editor object takes part).
+                        ::Ecs::Entity const faceEntity =
+                            scene->CreateEntity("Face_" + std::to_string(i), "TopoFace");
                         const auto& ss = D().faceSolidShell[i];
-                        ::Ecs::SetParent(*scene, actor.GetEntity(),
+                        ::Ecs::SetParent(*scene, faceEntity,
                             getOrCreateTopoGroup(ss.second, "Faces"));
-                        D().faceActors.push_back(actor.GetEntity());
-                        domainId.push_back(actor.GetID());
+                        D().faceActors.push_back(faceEntity);
+                        // The sub-shape id is the entity index of the leaf plus one: the same 17-bit
+                        // number the picking target carries (Ecs::GetEntityIndex), so no id has to be
+                        // allocated outside the entity table.
+                        domainId.push_back(static_cast<int>(::Ecs::GetEntityIndex(faceEntity)) + 1);
                         // ss.first is the 0-based solid ordinal (matches the
                         // Solid_k actors in the topology tree); -1 = free face.
                         domainColor.push_back(DomainColorForSolid(ss.first));
@@ -624,13 +631,17 @@ namespace Core::ECS::Components
                     const int edgeIndexStart = static_cast<int>(lineIndex.size());
                     float subLineId = 0.0f;
                     for (size_t s = 0; s < shells.size(); s++) {
-                        auto& actor = scene->CreateActor("Edge_" + std::to_string(i), "TopoEdge");
-                        ::Ecs::SetParent(*scene, actor.GetEntity(),
+                        // The leaf is an entity; the picking id comes from the scene, which keeps it
+                        // small enough for the float the shader carries (stage C of
+                        // docs/FeatureRebuild.md).
+                        ::Ecs::Entity const edgeEntity =
+                            scene->CreateEntity("Edge_" + std::to_string(i), "TopoEdge");
+                        ::Ecs::SetParent(*scene, edgeEntity,
                             getOrCreateTopoGroup(shells[s], "Edges"));
-                        D().edgeActors.push_back(actor.GetEntity());
-                        D().edgeLeafActors[i].push_back(actor.GetEntity());
+                        D().edgeActors.push_back(edgeEntity);
+                        D().edgeLeafActors[i].push_back(edgeEntity);
                         if (s == 0) {
-                            subLineId = actor.GetID() * 1.0f;
+                            subLineId = static_cast<float>(::Ecs::GetEntityIndex(edgeEntity) + 1);
                         }
                     }
                     for (int k = l.I1; k <= l.I2 - 1; k++) {
@@ -722,14 +733,15 @@ namespace Core::ECS::Components
                     }
                     float subVertexId = 0.0f;
                     for (size_t s = 0; s < shells.size(); ++s) {
-                        auto& actor = scene.CreateActor(
+                        // Entity leaf, scene-allocated picking id - the same rule as faces and edges.
+                        ::Ecs::Entity const vertexEntity = scene.CreateEntity(
                             "Vertex_" + std::to_string(i - 1), "TopoVertex");
-                        ::Ecs::SetParent(scene, actor.GetEntity(),
+                        ::Ecs::SetParent(scene, vertexEntity,
                             getOrCreateTopoGroup(shells[s], "Vertices"));
-                        D().vertexActors.push_back(actor.GetEntity());
-                        D().vertexLeafActors[i - 1].push_back(actor.GetEntity());
+                        D().vertexActors.push_back(vertexEntity);
+                        D().vertexLeafActors[i - 1].push_back(vertexEntity);
                         if (s == 0) {
-                            subVertexId = actor.GetID() * 1.0f;
+                            subVertexId = static_cast<float>(::Ecs::GetEntityIndex(vertexEntity) + 1);
                         }
                     }
                     ::Rendering::Geometry::VertexBVH v;
@@ -824,45 +836,46 @@ namespace Core::ECS::Components
     {
         auto& scene = *GetService(::Editor::Panels::SceneView).GetScene();
 
-        // Destroy the previous topology leaves and group actors. The batched
-        // meshes on the "Face"/"Edge" render children are not touched here.
-        // Leaves are destroyed before their shell/solid parents so each actor
-        // detaches itself from the parent's children list before the parent is
-        // deleted (Actor::~Actor recursively deletes children otherwise).
-        std::vector<Core::ECS::Actor*> toDestroy;
-        // The row names entities now (stage C of docs/FeatureRebuild.md), so the leaves to
-        // destroy are resolved through the scene.
+        // Destroy the previous topology leaves and group entities. The batched
+        // meshes on the "AllFaces"/"AllEdges"/"AllVertices" render children are not touched here.
+        // Leaves go before their shell/solid parents, so a group never takes a leaf down with it
+        // through the parent row (the order the actor version had to spell out).
+        std::vector<::Ecs::Entity> toDestroy;
         const auto collectLeaves = [&scene, &toDestroy](const auto& p_entities) {
             for (const ::Ecs::Entity entity : p_entities) {
-                if (Core::ECS::Actor* leaf = scene.GetActor(entity)) {
-                    toDestroy.push_back(leaf);
+                if (!entity.isNull() && scene.GetActor(entity) != nullptr) {
+                    toDestroy.push_back(entity);
                 }
             }
         };
         collectLeaves(D().faceActors);
         collectLeaves(D().edgeActors);
         collectLeaves(D().vertexActors);
-        std::vector<Core::ECS::Actor*> shells;
-        std::vector<Core::ECS::Actor*> solids;
-        std::vector<Core::ECS::Actor*> fallbacks;
+        std::vector<::Ecs::Entity> shells;
+        std::vector<::Ecs::Entity> solids;
+        std::vector<::Ecs::Entity> fallbacks;
         for (const ::Ecs::Entity entity : D().topoGroupList) {
-            if (Core::ECS::Actor* group = scene.GetActor(entity)) {
+            if (!entity.isNull() && scene.GetActor(entity) != nullptr) {
                 const std::string& tag = scene.GetEntityInfoManager().GetTag(entity);
                 if (tag == "Shell") {
-                    shells.push_back(group);
+                    shells.push_back(entity);
                 }
                 else if (tag == "Solid") {
-                    solids.push_back(group);
+                    solids.push_back(entity);
                 }
                 else {
-                    fallbacks.push_back(group);
+                    fallbacks.push_back(entity);
                 }
             }
         }
         toDestroy.insert(toDestroy.end(), shells.begin(), shells.end());
         toDestroy.insert(toDestroy.end(), solids.begin(), solids.end());
         toDestroy.insert(toDestroy.end(), fallbacks.begin(), fallbacks.end());
-        scene.DelayDestroyActor(toDestroy);
+        // By entity: RemoveEntity takes the editor object and tells the Moon side, so the shape row
+        // of a leaf does not outlive it (stage C of docs/FeatureRebuild.md).
+        for (const ::Ecs::Entity entity : toDestroy) {
+            scene.RemoveEntity(entity);
+        }
         D().faceActors.clear();
         D().edgeActors.clear();
         D().vertexActors.clear();
@@ -1302,20 +1315,11 @@ namespace Core::ECS::Components
 
 namespace MOON
 {
-	Core::ECS::Components::CTopoShape* TopoShapeHandleOf(::Core::ECS::Actor* p_actor)
-	{
-		// The shape is the context's, keyed by entity (stage C of docs/FeatureRebuild.md): an editor
-		// object only names the entity. Kept while call sites still have one to hand.
-		if (p_actor == nullptr) {
-			return nullptr;
-		}
-		return MOON::EcsContext::Instance().FindTopoShape(p_actor->GetEntity());
-	}
-
 	Core::ECS::Components::CTopoShape* TopoShapeHandleOf(
 		Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
 	{
-		// Asked by entity alone: no editor object takes part in finding a shape any more.
+		// Asked by entity alone: no editor object takes part in finding a shape any more
+		// (stage C of docs/FeatureRebuild.md).
 		(void)p_scene;
 		return MOON::EcsContext::Instance().FindTopoShape(p_entity);
 	}

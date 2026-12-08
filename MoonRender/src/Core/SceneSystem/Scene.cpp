@@ -18,12 +18,24 @@ Core::SceneSystem::Scene::Scene(Ecs::ManagerSet& p_managers) : m_managers(p_mana
 
 Core::SceneSystem::Scene::~Scene()
 {
+	// Detach first, then delete: detaching takes each actor's transform column out of the manager and
+	// drops its info row, so the destructor's own "detach from parent" has nothing left to call.
+	// Deleting straight away left it calling into manager rows that were already gone, which tripped
+	// the node assertions in a debug build (stage C of docs/FeatureRebuild.md).
+	for (auto const& owned : m_actorByEntity)
+	{
+		if (owned.second != nullptr)
+		{
+			owned.second->DetachFromScene();
+		}
+	}
 	for (auto const& owned : m_actorByEntity)
 	{
 		delete owned.second;
 	}
 	m_actorByEntity.clear();
 	m_actorByEntityIndex.clear();
+	m_entityByIndex.clear();
 	m_actorIdMap.clear();
 	delete bvhService;
 }
@@ -134,36 +146,31 @@ bool Core::SceneSystem::Scene::IsPlaying() const
 void Core::SceneSystem::Scene::Update(float p_deltaTime)
 {
 	ZoneScoped;
-	// Snapshot, not a copy: the callbacks may remove actors while this runs, and reusing one
-	// member vector avoids three allocations per frame. The snapshot comes from the entity list
-	// (stage C of docs/FeatureRebuild.md).
-	m_updateScratch = GetActors();
+	// No per-object update loop any more: Actor's update callbacks are empty and nothing overrides
+	// them (every behaviour is a manager row), so the loop that used to walk the actors is gone -
+	// what is left of the frame is the delayed destroys (stage C of docs/FeatureRebuild.md).
+	(void)p_deltaTime;
 	{
-		ZoneScopedN("Actor::OnUpdate");
-		std::for_each(m_updateScratch.begin(), m_updateScratch.end(), std::bind(std::mem_fn(&ECS::Actor::OnUpdate), std::placeholders::_1, p_deltaTime));
-	}
-	{
-		ZoneScopedN("DestoryActors");
-		for (int i = 0; i < m_delayActors.size(); i++) {
-			DestroyActor(*m_delayActors[i]);
+		ZoneScopedN("DestoryEntities");
+		for (::Ecs::Entity const entity : m_delayEntities) {
+			RemoveEntity(entity);
 		}
-		m_delayActors.clear();
+		m_delayEntities.clear();
 	}
-
 }
 
 void Core::SceneSystem::Scene::FixedUpdate(float p_deltaTime)
 {
 	ZoneScoped;
-	m_updateScratch = GetActors();
-	std::for_each(m_updateScratch.begin(), m_updateScratch.end(), std::bind(std::mem_fn(&ECS::Actor::OnFixedUpdate), std::placeholders::_1, p_deltaTime));
+	// See Update: there is no per-object fixed update left.
+	(void)p_deltaTime;
 }
 
 void Core::SceneSystem::Scene::LateUpdate(float p_deltaTime)
 {
 	ZoneScoped;
-	m_updateScratch = GetActors();
-	std::for_each(m_updateScratch.begin(), m_updateScratch.end(), std::bind(std::mem_fn(&ECS::Actor::OnLateUpdate), std::placeholders::_1, p_deltaTime));
+	// See Update: there is no per-object late update left.
+	(void)p_deltaTime;
 }
 
 Core::ECS::Actor& Core::SceneSystem::Scene::CreateActor()
@@ -185,6 +192,7 @@ Core::ECS::Actor& Core::SceneSystem::Scene::CreateActor(const std::string& p_nam
 	m_ecsScene.AddEntity(instance.GetEntity());
 	m_actorByEntity[instance.GetEntity()] = actor;
 	m_actorByEntityIndex[::Ecs::GetEntityIndex(instance.GetEntity())] = actor;
+	m_entityByIndex[::Ecs::GetEntityIndex(instance.GetEntity())] = instance.GetEntity();
 
 	if (m_isPlaying)
 	{
@@ -257,6 +265,7 @@ void Core::SceneSystem::Scene::AddActor(ECS::Actor* p_target)
 		m_ecsScene.AddEntity(instance.GetEntity());
 		m_actorByEntity[instance.GetEntity()] = p_target;
 		m_actorByEntityIndex[::Ecs::GetEntityIndex(instance.GetEntity())] = p_target;
+		m_entityByIndex[::Ecs::GetEntityIndex(instance.GetEntity())] = instance.GetEntity();
 
 		if (m_isPlaying)
 		{
@@ -287,13 +296,32 @@ bool Core::SceneSystem::Scene::DestroyActor(ECS::Actor& p_target)
 
 bool Core::SceneSystem::Scene::DelayDestroyActor(ECS::Actor& p_target)
 {
-	m_delayActors.push_back(&p_target);
-	return true;
+	return DelayDestroyEntity(p_target.GetEntity());
 }
 
 bool Core::SceneSystem::Scene::DelayDestroyActor(const std::vector<ECS::Actor*>& p_target)
 {
-	m_delayActors.insert(m_delayActors.end(),p_target.begin(),p_target.end());
+	std::vector<::Ecs::Entity> entities;
+	entities.reserve(p_target.size());
+	for (ECS::Actor* actor : p_target) {
+		if (actor != nullptr) {
+			entities.push_back(actor->GetEntity());
+		}
+	}
+	return DelayDestroyEntities(entities);
+}
+
+bool Core::SceneSystem::Scene::DelayDestroyEntity(ECS::Entity p_entity)
+{
+	if (!p_entity.isNull()) {
+		m_delayEntities.push_back(p_entity);
+	}
+	return true;
+}
+
+bool Core::SceneSystem::Scene::DelayDestroyEntities(const std::vector<ECS::Entity>& p_entities)
+{
+	m_delayEntities.insert(m_delayEntities.end(), p_entities.begin(), p_entities.end());
 	return true;
 }
 
@@ -318,6 +346,7 @@ void Core::SceneSystem::Scene::ForgetEntity(ECS::Entity p_entity)
 	m_ecsScene.RemoveEntity(p_entity);
 	m_actorByEntity.erase(p_entity);
 	m_actorByEntityIndex.erase(::Ecs::GetEntityIndex(p_entity));
+	m_entityByIndex.erase(::Ecs::GetEntityIndex(p_entity));
 }
 
 Core::ECS::Actor* Core::SceneSystem::Scene::GetActor(ECS::Entity p_entity) const
@@ -330,6 +359,15 @@ Core::ECS::Actor* Core::SceneSystem::Scene::GetActorByEntityIndex(uint32_t p_ind
 {
 	auto const it = m_actorByEntityIndex.find(p_index);
 	return it != m_actorByEntityIndex.end() ? it->second : nullptr;
+}
+
+Core::ECS::Entity Core::SceneSystem::Scene::EntityOfEntityIndex(uint32_t p_index) const
+{
+	// The index is what travels through the picking target (17 bits, see Ecs::GetEntityIndex), and
+	// the table answers with the entity itself: decoding a pick no longer needs an editor object
+	// (stage C of docs/FeatureRebuild.md).
+	auto const it = m_entityByIndex.find(p_index);
+	return it != m_entityByIndex.end() ? it->second : Core::ECS::Entity{};
 }
 
 std::vector<Core::ECS::Entity> const& Core::SceneSystem::Scene::GetEntities() const
@@ -378,6 +416,7 @@ Core::ECS::Actor* Core::SceneSystem::Scene::FindActorByID(int64_t p_id) const
 	}
     return nullptr;
 }
+
 
 int64_t Core::SceneSystem::Scene::GetAvailableID() 
 {

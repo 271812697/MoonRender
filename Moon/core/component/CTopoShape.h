@@ -9,7 +9,6 @@ namespace Part {
 	class TopoShape;
 	class TopoShapeManager;
 }
-namespace Core::ECS { class Actor; }
 namespace Core::SceneSystem { class Scene; }
 namespace Core::ECS::Components
 {
@@ -133,15 +132,11 @@ namespace Core::ECS::Components
 }
 namespace MOON
 {
-	/** The topology-shape handle of an actor, or nullptr when it has none.
+	/** The topology-shape handle of an entity, or nullptr when it has none.
 	 *
-	 * Stage S6 of docs/FeatureRebuild.md: the handle belongs to MOON::TopoActor (a member), not to
-	 * a component store; stage C indexes it by entity, so the entity form below survives the actor.
+	 * The shape is MOON::EcsContext's, keyed by entity (stage C of docs/FeatureRebuild.md), so this
+	 * is the only form there is: a caller that still holds an editor object passes its entity.
 	 * Declared here because every caller of the shape already includes this header. */
-	Core::ECS::Components::CTopoShape* TopoShapeHandleOf(::Core::ECS::Actor* p_actor);
-
-	/** The topology-shape handle of an entity, or nullptr when it has none. The form that needs no
-	 * editor object - what the stage C call sites move to (docs/FeatureRebuild.md). */
 	Core::ECS::Components::CTopoShape* TopoShapeHandleOf(
 		Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity);
 }

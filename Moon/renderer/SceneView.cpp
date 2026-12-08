@@ -106,7 +106,14 @@ void Editor::Panels::SceneView::Update(float p_deltaTime)
 	// Ahead of the early returns below: a pending fit belongs to the scene, not to the light
 	// rig, and a scene that has no rig yet still has to be framed.
 	TickRequestedFit();
-	GetScene()->Update(p_deltaTime);
+	// A viewport is updated while no project is open too (the start page, right after a project is
+	// closed): there is no scene to tick then, and nothing below has one to work on either.
+	::Core::SceneSystem::Scene* const scene = GetScene();
+	if (scene == nullptr) {
+		::MOON::EcsContext::Instance().UpdateTopoShapes(p_deltaTime);
+		return;
+	}
+	scene->Update(p_deltaTime);
 	// The topology shapes are Moon-side handles, so the engine's per-actor update cannot reach
 	// them: they are ticked here, by entity, while the scene ticks its actors (stage C of
 	// docs/FeatureRebuild.md - this is what lets TopoActor go).
@@ -119,11 +126,6 @@ void Editor::Panels::SceneView::Update(float p_deltaTime)
 	// The rig is moved through the transform columns: the lights are entities of the scene,
 	// and where they stand is a row - the editor object that used to be asked for its
 	// transform is not part of moving a light.
-	::Core::SceneSystem::Scene* scene = GetScene();
-	if (scene == nullptr)
-	{
-		return;
-	}
 	::Ecs::Entity headLight = scene->FindEntityByName("HeadLight");
 	if (headLight.isNull()) {
 		return;

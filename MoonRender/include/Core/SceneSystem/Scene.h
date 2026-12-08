@@ -60,10 +60,15 @@ namespace Core::SceneSystem
 		 * shape, stage C of docs/FeatureRebuild.md), and this is how it hears about a removal now
 		 * that the editor object is no longer the owner of that state. */
 		void SetEntityRemovedHook(std::function<void(ECS::Entity)> p_hook);
+
 		void AddActor(ECS::Actor* p_target);
 		bool DestroyActor(ECS::Actor& p_target);
 		bool DelayDestroyActor(ECS::Actor& p_target);
 		bool DelayDestroyActor(const std::vector<ECS::Actor*>& p_target);
+		/** Defers the removal of an entity to the next frame: the caller may still be walking it
+		 * (stage C of docs/FeatureRebuild.md - removal is the scene's, not an object's). */
+		bool DelayDestroyEntity(ECS::Entity p_entity);
+		bool DelayDestroyEntities(const std::vector<ECS::Entity>& p_entities);
 		void CollectGarbages();
 		ECS::Actor* FindActorByName(const std::string& p_name) const;
 		ECS::Actor* FindActorByTag(const std::string& p_tag) const;
@@ -89,6 +94,9 @@ namespace Core::SceneSystem
 		/// back to the editor object; it is only meaningful together with the liveness of the
 		/// entity, which the caller checks by using the actor it gets.
 		Core::ECS::Actor* GetActorByEntityIndex(uint32_t p_index) const;
+		/** The entity whose index is p_index - what a decoded pick names, without the editor object
+		 * (stage C of docs/FeatureRebuild.md). A null entity when nothing live has that index. */
+		ECS::Entity EntityOfEntityIndex(uint32_t p_index) const;
 		/// The members, from the ECS scene's own table (Ecs/Scene.h). In creation order until
 		/// something is removed: removal there is swap-with-last, so the order is not a
 		/// contract.
@@ -159,9 +167,12 @@ namespace Core::SceneSystem
 		/// entity index -> actor, maintained with m_actorByEntity: the picking target stores the
 		/// index (it has 24 bits, an entity id has 32), so decoding a pick resolves through this.
 		std::unordered_map<uint32_t, ECS::Actor*> m_actorByEntityIndex;
-		/// reused scratch for the per-frame update loops (they must tolerate modification)
-		std::vector<ECS::Actor*> m_updateScratch;
-		std::vector<ECS::Actor*> m_delayActors;
+		/// entity index -> entity: what a decoded pick actually names. Kept next to the actor table
+		/// while the editor object is still around (stage C of docs/FeatureRebuild.md).
+		std::unordered_map<uint32_t, ECS::Entity> m_entityByIndex;
+		/// The entities whose removal was deferred to the next frame (the caller may still be walking
+		/// them). Entities, not objects: removal is the scene's, not an object's.
+		std::vector<ECS::Entity> m_delayEntities;
 		std::unordered_map<int64_t, ECS::Actor*> m_actorIdMap;
 		/** What the Moon side wants to hear about an entity leaving (see SetEntityRemovedHook). */
 		std::function<void(ECS::Entity)> m_entityRemovedHook;

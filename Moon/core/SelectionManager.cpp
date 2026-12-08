@@ -2,6 +2,7 @@
 #include "renderer/SceneView.h"
 #include "core/Global/ServiceLocator.h"
 #include "core/component/CTopoShape.h"
+#include <Ecs/EntityInfoOps.h>
 #include <unordered_set>
 
 namespace MOON {
@@ -25,7 +26,15 @@ namespace MOON {
 			if (!actor) {
 				return info;
 			}
-			const std::string& name = actor->GetName();
+			// Asked by entity: the name of a leaf, its ancestors and the shape it belongs to are all
+			// rows (stage C of docs/FeatureRebuild.md), so the pick resolution does not need the
+			// editor object beyond naming the entity.
+			Core::SceneSystem::Scene* scene = GetMainScene;
+			if (scene == nullptr) {
+				return info;
+			}
+			const ::Ecs::Entity leaf = actor->GetEntity();
+			const std::string name = Ecs::NameOf(*scene, leaf);
 			if (name.rfind("Face_", 0) == 0) {
 				info.isFace = true;
 			}
@@ -45,10 +54,10 @@ namespace MOON {
 			catch (...) {
 				return info;
 			}
-			for (::Core::ECS::Actor* cur = actor->HasParent() ? actor->GetParent() : nullptr;
-				cur; cur = cur->HasParent() ? cur->GetParent() : nullptr) {
-				if (MOON::TopoShapeHandleOf(cur) != nullptr) {
-					info.topo = MOON::TopoShapeHandleOf(cur);
+			for (::Ecs::Entity cur = ::Ecs::ParentOf(*scene, leaf);
+				!cur.isNull(); cur = ::Ecs::ParentOf(*scene, cur)) {
+				if (auto* handle = MOON::TopoShapeHandleOf(*scene, cur)) {
+					info.topo = handle;
 					break;
 				}
 			}

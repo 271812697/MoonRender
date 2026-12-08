@@ -182,6 +182,13 @@ namespace Ecs
 
 	void TransformManager::SetParent(Instance i, Instance newParent) noexcept
 	{
+		// An instance that is not in the manager any more (a row that was destroyed while the caller
+		// still held the handle, e.g. during a scene teardown) has no node to set: it is ignored
+		// rather than read out of range. ValidateNode only ever saw this in a debug build.
+		if (i == 0 || i > mManager.getComponentCount())
+		{
+			return;
+		}
 		ValidateNode(i);
 		if (!i)
 		{

@@ -1462,14 +1462,11 @@ namespace MOON {
 						}
 						m_comps.push_back({ collpase ,p});
 					};
-					// The transform and the topology shape are the actor's own handles, not store
-					// rows (stage S6 of docs/FeatureRebuild.md), so they are added here, in that
-					// order, instead of being enumerated; the rest of the sections below are rows
-					// of a manager, asked for by entity.
-					auto* selectedActor = scene != nullptr ? scene->GetActor(m_selectedEntity) : nullptr;
-					if (selectedActor != nullptr) {
+					// The transform and the topology shape are the entity's, asked for by entity: the
+					// editor object is no longer their owner (stage C of docs/FeatureRebuild.md).
+					if (scene != nullptr && scene->GetActor(m_selectedEntity) != nullptr) {
 						addSection(new TransFormPropertyComponent(*scene, m_selectedEntity));
-						if (MOON::TopoShapeHandleOf(selectedActor) != nullptr) {
+						if (MOON::TopoShapeHandleOf(*scene, m_selectedEntity) != nullptr) {
 							addSection(new TopoShapePropertyComponent(*scene, m_selectedEntity));
 						}
 					}
