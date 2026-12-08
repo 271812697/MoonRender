@@ -247,9 +247,8 @@ namespace MOON {
 		 * is keyed by. */
 		::Ecs::Entity m_entity;
 		Core::SceneSystem::Scene* m_scene = nullptr;
-		/** The actor that draws the entity: made with the feature, deleted with it, and never
-		 * part of what a feature is (see the top of this header). */
-		Core::ECS::Actor* m_anchor = nullptr;
+		// No editor object is kept: the feature is its entity and its rows, and the shape is the
+		// context's, keyed by that entity (stage C of docs/FeatureRebuild.md).
 	};
 	class Feature3D :public Feature {
 	public:

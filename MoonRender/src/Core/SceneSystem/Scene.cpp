@@ -209,8 +209,15 @@ void Core::SceneSystem::Scene::RemoveActor(ECS::Actor* p_target)
 	// The children come from the transform rows, so they have to be read before the detach
 	// destroys this actor row (stage C of docs/FeatureRebuild.md).
 	std::vector<Core::ECS::Actor*> const childs = p_target->GetChildren();
-	ForgetEntity(p_target->GetEntity());
+	::Ecs::Entity const removed = p_target->GetEntity();
+	ForgetEntity(removed);
 	p_target->DetachFromScene();
+	// The Moon side keeps state keyed by entity that the engine cannot know about (the topology
+	// shape): it hears about the removal here, once the rows are gone.
+	if (m_entityRemovedHook)
+	{
+		m_entityRemovedHook(removed);
+	}
 	for (Core::ECS::Actor* child : childs)
 	{
 		RemoveActor(child);
@@ -219,6 +226,11 @@ void Core::SceneSystem::Scene::RemoveActor(ECS::Actor* p_target)
 	{
 		delete child;
 	}
+}
+
+void Core::SceneSystem::Scene::SetEntityRemovedHook(std::function<void(ECS::Entity)> p_hook)
+{
+	m_entityRemovedHook = std::move(p_hook);
 }
 
 bool Core::SceneSystem::Scene::RemoveEntity(ECS::Entity p_entity)

@@ -149,8 +149,8 @@ namespace MOON
 		// The same pick arrives here again when the dispatcher restarts its list (building an
 		// interaction adds an observer to this very event), so the pick this has acted on is
 		// remembered: offering the same face twice would replace the offer with itself.
-		const ::Core::ECS::Actor* picked = ViewTool::getLastestActorSelected();
-		const size_t pickId = picked != nullptr ? picked->GetID() : 0;
+		const ::Ecs::Entity picked = ViewTool::GetLatestSelectedEntity();
+		const size_t pickId = picked.isNull() ? 0 : picked.getId();
 		if (pickId == m_handledPick)
 		{
 			return;

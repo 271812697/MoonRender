@@ -62,6 +62,13 @@ namespace Ecs
 	/// The instance drawn at p_index, or nullptr.
 	::Rendering::Data::MaterialInstance* MaterialAtIndex(Core::ECS::Actor& p_actor, uint8_t p_index);
 
+	/** The instance drawn at p_index of the entity's row, or nullptr. Read-only: it does not make
+	 * the row (the mutators do, see SetMaterialInstanceAtIndex). */
+	::Rendering::Data::MaterialInstance* MaterialAtIndex(
+		Core::SceneSystem::Scene& p_scene,
+		Entity p_entity,
+		uint8_t p_index);
+
 	void RemoveMaterialAtIndex(Core::ECS::Actor& p_actor, uint8_t p_index);
 	void RemoveMaterialByInstance(
 		Core::ECS::Actor& p_actor,

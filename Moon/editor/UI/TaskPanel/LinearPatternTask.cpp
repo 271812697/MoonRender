@@ -1,5 +1,4 @@
 #include "editor/UI/TaskPanel/LinearPatternTask.h"
-#include "core/component/TopoShapeActor.h"
 #include "feature/Feature.h"
 #include "feature/FeatureBody.h"
 #include "feature/FeatureLinks.h"

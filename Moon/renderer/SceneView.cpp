@@ -11,6 +11,7 @@
 #include "SceneView.h"
 #include "editor/parsescene.h"   // EnsureViewportLights
 #include "Settings/DebugSetting.h"
+#include "core/EcsContext.h"
 #include "renderer/GizmoRenderPass.h"
 #include "Interactive/Widgets/ClipPlane.h"
 #include "Interactive/Screen/ScreenOverlayRegistry.h"
@@ -106,6 +107,10 @@ void Editor::Panels::SceneView::Update(float p_deltaTime)
 	// rig, and a scene that has no rig yet still has to be framed.
 	TickRequestedFit();
 	GetScene()->Update(p_deltaTime);
+	// The topology shapes are Moon-side handles, so the engine's per-actor update cannot reach
+	// them: they are ticked here, by entity, while the scene ticks its actors (stage C of
+	// docs/FeatureRebuild.md - this is what lets TopoActor go).
+	::MOON::EcsContext::Instance().UpdateTopoShapes(p_deltaTime);
 	// The rig is part of what a viewport needs, not of how the scene was loaded: a .moon document
 	// is built by MoonDocument::open, which never went through the scene parser that used to be
 	// the only place creating it, so those documents were drawn with the directional light alone.

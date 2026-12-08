@@ -901,7 +901,7 @@ namespace MOON {
 
         Feature* source = nullptr;
         std::string reference;
-        if (!ViewTool::getActorBasedFeature(actor, source, reference)) {
+        if (!ViewTool::GetEntityBasedFeature(actor != nullptr ? actor->GetEntity() : ::Ecs::Entity{}, source, reference)) {
             CORE_WARN(
                 "[ExternalGeo] '{0}' does not belong to a feature, so it cannot be "
                 "referenced",

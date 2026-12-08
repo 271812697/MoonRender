@@ -186,7 +186,6 @@ namespace MOON
 
         // 辅助函数
         ::Ecs::Entity getEntityFromItem(QStandardItem* item) const;
-        void updateTopoShapeRecursive(Core::ECS::Actor* actor);
        
 
         //struct Internal;

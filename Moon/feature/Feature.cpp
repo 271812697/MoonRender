@@ -1,4 +1,5 @@
-﻿#include "core/component/TopoShapeActor.h"
+﻿#include <Ecs/EntityInfoOps.h>
+#include "renderer/Context.h"
 
 #include "editor/UI/TreeViewPanel/treesync.h"
 #include "core/component/CTopoShape.h"
@@ -27,10 +28,14 @@ namespace MOON {
 		// makes the entity, the CTopoShape and the three render anchors, and enters the scene.
 		// From here on the feature *is* that entity and its rows; the actor is only how the shape
 		// is drawn, and it is deleted with the feature.
-		auto* anchor = new TopoActor(p_name, tag, true, false);
-		m_anchor = anchor;
-		m_entity = anchor->GetEntity();
-		m_scene = anchor->GetScene();
+		m_scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
+		if (m_scene != nullptr) {
+			// The feature is an entity of the scene, drawn through a topology shape the context owns
+			// (stage C of docs/FeatureRebuild.md): what the TopoActor used to be is this pair - the
+			// entity and its shape.
+			m_entity = m_scene->CreateEntity(p_name, tag);
+			MOON::EcsContext::Instance().EnsureTopoShape(*m_scene, m_entity, p_name);
+		}
 
 		// A feature is made into the body that is active, and hangs under that body's
 		// node in the scene: that is what lets a scene hold several bodies without every
@@ -39,7 +44,7 @@ namespace MOON {
 		if (m_body != nullptr) {
 			m_body->addFeature(this);
 			if (Core::ECS::Actor* bodyAnchor = m_body->GetAnchor()) {
-				anchor->SetParent(*bodyAnchor);
+				::Ecs::SetParent(*m_scene, m_entity, bodyAnchor->GetEntity());
 			}
 		}
 		else {
@@ -56,16 +61,11 @@ namespace MOON {
 		// is already going, and the EcsContext singleton's destruction order is not
 		// specified, so reaching for it from a destructor is a crash at exit.
 		//
-		// The render object is this object's, though, so it goes - unless RemoveFromScene() already
-		// took it (the call sites remove and then delete, and that is where the actor is deleted).
-		// A pointer the scene no longer shows is not followed: a body node going away deletes the
-		// actors that hang under it, and that includes this anchor.
-		if (m_anchor != nullptr) {
-			if (m_scene != nullptr && m_scene->GetActor(m_entity) == m_anchor) {
-				m_scene->RemoveActor(m_anchor);
-				delete m_anchor;
-			}
-			m_anchor = nullptr;
+		// The render object goes with the entity - unless RemoveFromScene() already took it (the call
+		// sites remove and then delete). A pointer the scene no longer shows is not followed: a body
+		// node going away deletes the actors that hang under it, and that includes this one.
+		if (m_scene != nullptr && m_scene->GetActor(m_entity) != nullptr) {
+			m_scene->RemoveEntity(m_entity);
 		}
 		if (m_body != nullptr) {
 			m_body->removeFeature(this);
@@ -132,12 +132,13 @@ namespace MOON {
 
 	void Feature::SetActive(bool p_active)
 	{
-		// Through the anchor actor on purpose: its SetActive also switches the three render
-		// anchors below it, and those are entities of their own - the flag on this entity alone
-		// would leave the shape on screen (the same thing the feature-as-actor did for itself).
-		if (m_anchor != nullptr) {
-			m_anchor->SetActive(p_active);
+		if (m_scene == nullptr) {
+			return;
 		}
+		// Recursively: the three render anchors below this entity carry the flag that takes the shape
+		// off screen - what Actor::SetActive did for the feature's actor (stage C of
+		// docs/FeatureRebuild.md).
+		::Ecs::SetActiveRecursive(*m_scene, m_entity, p_active);
 	}
 
 	void Feature::RemoveFromScene()
@@ -147,12 +148,10 @@ namespace MOON {
 		// being closed), and the anchor's children - the three render anchors and the topology
 		// actors - are the scene's to delete ("Scene::RemoveActor" takes them along).
 		GetTreeViewSync.Remove(m_entity);
-		if (m_anchor != nullptr) {
-			if (m_scene != nullptr && m_scene->GetActor(m_entity) == m_anchor) {
-				m_scene->RemoveActor(m_anchor);
-				delete m_anchor;
-			}
-			m_anchor = nullptr;
+		if (m_scene != nullptr && m_scene->GetActor(m_entity) != nullptr) {
+			// The editor object and the shape go with the entity: the scene deletes the actor and
+			// tells the context, which releases the shape (stage C of docs/FeatureRebuild.md).
+			m_scene->RemoveEntity(m_entity);
 		}
 	}
 	void Feature::forgetBody()

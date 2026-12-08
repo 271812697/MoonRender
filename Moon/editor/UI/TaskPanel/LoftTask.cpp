@@ -73,7 +73,7 @@ namespace MOON
 		/** The feature an actor of the selection stands for, and the sub-shape reference
 		 * it was picked as. A feature picked in the tree (a sketch, say) *is* the feature
 		 * - there is no reference - while a face or an edge picked in the viewport is a
-		 * leaf below one, which is what ViewTool::getActorBasedFeature resolves. */
+		 * leaf below one, which is what ViewTool::GetEntityBasedFeature resolves. */
 		Feature* featureOfSelectedActor(Core::ECS::Actor& p_actor, std::string& p_reference)
 		{
 			p_reference.clear();
@@ -83,7 +83,7 @@ namespace MOON
 				return feature;
 			}
 			Feature* feature = nullptr;
-			if (ViewTool::getActorBasedFeature(&p_actor, feature, p_reference)) {
+			if (ViewTool::GetEntityBasedFeature(p_actor.GetEntity(), feature, p_reference)) {
 				return feature;
 			}
 			return nullptr;
@@ -241,7 +241,7 @@ namespace MOON
 			removeCurrentSection();
 		});
 
-		if (mInternal->isCreatedFeature && ViewTool::getLastestActorSelected() != nullptr) {
+		if (mInternal->isCreatedFeature && !ViewTool::GetLatestSelectedEntity().isNull()) {
 			// A selection made before the panel was opened is the first section, so
 			// opening Additive Loft right after picking the sketches needs no second
 			// click.

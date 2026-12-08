@@ -5,7 +5,7 @@
 #include "feature/FeatureData.h"
 #include "feature/FeatureOps.h"
 #include "feature/FeatureType.h"
-#include "core/component/TopoShapeActor.h"
+#include "core/EcsContext.h"
 #include "core/component/CTopoShape.h"
 #include "TopoShape.h"
 #include "core/ViewTool.h"
@@ -189,14 +189,19 @@ namespace MOON
 
 		auto& view = GetService(Editor::Panels::SceneView);
 		auto scene = view.GetScene();
-		auto preActor = scene->FindActorByName("DatumLinePreview");
-		if (!preActor) {
-			preActor = new TopoActor("DatumLinePreview", "TopoShape", true);
+		// The preview is an entity drawn through a topology shape: the shape is the context's,
+		// keyed by entity (stage C of docs/FeatureRebuild.md).
+		::Ecs::Entity preview = scene->FindEntityByName("DatumLinePreview");
+		if (preview.isNull()) {
+			preview = scene->CreateEntity("DatumLinePreview", "TopoShape");
 		}
-		auto* topoComp = MOON::TopoShapeHandleOf(preActor);
+		auto* topoComp = MOON::EcsContext::Instance().EnsureTopoShape(
+			*scene, preview, "DatumLinePreview");
+		if (topoComp == nullptr) {
+			CORE_ERROR("[DatumLine] the preview shape could not be made");
+			return;
+		}
 		Part::TopoShape& topo = topoComp->GetTopoShape();
-		// The preview actor is a plain TopoActor, so its shape stays a component read; the
-		// datum line's own shape is read by entity.
 		topo.setShape(FeatureOps::FeatureShape(*mInternal->line).getShape());
 		topoComp->discretizationShape();
 	}
@@ -205,11 +210,12 @@ namespace MOON
 	{
 		auto& view = GetService(Editor::Panels::SceneView);
 		auto scene = view.GetScene();
-		auto preActor = scene->FindActorByName("DatumLinePreview");
-		if (preActor) {
-			GetTreeViewSync.Remove(preActor->GetEntity());
-			scene->RemoveActor(preActor);
-			delete preActor;
+		// By entity: the preview is an entity, and RemoveEntity takes the editor object and the
+		// shape with it (the scene tells the context, see Scene::SetEntityRemovedHook).
+		::Ecs::Entity const preview = scene->FindEntityByName("DatumLinePreview");
+		if (!preview.isNull()) {
+			GetTreeViewSync.Remove(preview);
+			scene->RemoveEntity(preview);
 		}
 	}
 

@@ -3,33 +3,52 @@
 #include "TopoShape.h"
 #include "Core/Global/ServiceLocator.h"
 #include "core/component/CTopoShape.h"
-#include "core/component/TopoShapeActor.h"
+#include "core/EcsContext.h"
 #include "renderer/SceneView.h"
 #include "feature/Feature.h"
 #include "feature/FeatureOps.h"
+#include <Core/SceneSystem/Scene.h>
+#include <Ecs/EntityInfoManager.h>
+#include <Ecs/EntityInfoOps.h>
 namespace MOON {
-	Core::ECS::Actor* ViewTool::getLastestActorSelected()
+	namespace
 	{
-		std::vector<SelectID> selectIds = SelectionManager::instance().getSelect();
-		if (!selectIds.empty()) {
-			auto& view = GetService(Editor::Panels::SceneView);
-			auto scene = view.GetScene();
-			auto actor = scene->GetActor(selectIds.back().entity);
-			return actor;
+		Core::SceneSystem::Scene* CurrentScene()
+		{
+			return GetService(Editor::Panels::SceneView).GetScene();
 		}
-		return nullptr;
+	}
+
+	::Ecs::Entity ViewTool::GetLatestSelectedEntity()
+	{
+		std::vector<SelectID> const selectIds = SelectionManager::instance().getSelect();
+		if (selectIds.empty()) {
+			return {};
+		}
+		Core::SceneSystem::Scene* scene = CurrentScene();
+		if (scene == nullptr) {
+			return {};
+		}
+		// A selection can outlive what it named - a feature that was deleted, a shape that was
+		// rebuilt - so the entity is only answered while the scene still has its row.
+		::Ecs::Entity const entity = selectIds.back().entity;
+		return scene->GetEntityInfoManager().HasComponent(entity) ? entity : ::Ecs::Entity{};
 	}
 	bool ViewTool::getSelectedTopoShape(std::vector<Part::TopoShape>& topo)
 	{
-		Core::ECS::Actor* actor =getLastestActorSelected();
-		if (!actor) {
+		::Ecs::Entity const entity = GetLatestSelectedEntity();
+		if (entity.isNull()) {
 			return false;
 		}
-		// The leaf actors are named "Face_<index>" / "Edge_<index>" /
+		Core::SceneSystem::Scene* scene = CurrentScene();
+		if (scene == nullptr) {
+			return false;
+		}
+		// The leaf entities are named "Face_<index>" / "Edge_<index>" /
 		// "Vertex_<index>". Anything else (the topo actor itself, a Solid_/Shell_
 		// group, the AllFaces / AllEdges / AllVertices render anchors) has no single
 		// sub-shape to resolve.
-		const std::string& name = actor->GetName();
+		const std::string name = Ecs::NameOf(*scene, entity);
 		bool isFace = name.rfind("Face_", 0) == 0;
 		bool isEdge = name.rfind("Edge_", 0) == 0;
 		bool isVertex = name.rfind("Vertex_", 0) == 0;
@@ -44,10 +63,11 @@ namespace MOON {
 		catch (...) {
 			return false;
 		}
-		//in fact indexName is not right to use to get the ref shape!
-		for (Core::ECS::Actor* cur = actor->HasParent() ? actor->GetParent() : nullptr;
-			cur; cur = cur->HasParent() ? cur->GetParent() : nullptr) {
-			if (auto* topoComp = MOON::TopoShapeHandleOf(cur)) {
+		// The shape handle still sits on the actor the entity is drawn through: that is the one
+		// step of this walk that cannot be done on the rows (see TopoShapeHandleOf).
+		for (::Ecs::Entity cur = Ecs::ParentOf(*scene, entity);
+			!cur.isNull(); cur = Ecs::ParentOf(*scene, cur)) {
+			if (auto* topoComp = MOON::TopoShapeHandleOf(*scene, cur)) {
 				topo.push_back(topoComp->GetTopoShape());
 				if (isFace) {
 					topo.push_back(topoComp->GetTopoFace(childId));
@@ -66,68 +86,74 @@ namespace MOON {
 	}
 	Feature* ViewTool::getSelectedFeature()
 	{
-		Core::ECS::Actor* actor = getLastestActorSelected();
-		if (!actor) {
-			return nullptr;
-		}
-		// Through the row, not a cast: a feature is its entity, and the actor is only how it is
-		// drawn (see docs/FeatureRebuild.md §4b).
-		return FeatureOps::FeatureOfEntity(actor->GetEntity());
+		return FeatureOps::FeatureOfEntity(GetLatestSelectedEntity());
 	}
 	bool ViewTool::getSelectedBasedFeature(Feature*&f,std::vector<std::string>&subValues)
 	{
 		//if use the method,we pretend that the selectids is from a Feature.
-		Core::ECS::Actor* actor = getLastestActorSelected();
-		if (!actor) {
+		::Ecs::Entity const entity = GetLatestSelectedEntity();
+		if (entity.isNull()) {
 			return false;
 		}
 		std::string firstReference;
-		if (!getActorBasedFeature(actor, f, firstReference)) {
+		if (!GetEntityBasedFeature(entity, f, firstReference)) {
 			return false;
 		}
-		std::vector<SelectID> selectIds = SelectionManager::instance().getSelect();
+		std::vector<SelectID> const selectIds = SelectionManager::instance().getSelect();
 		subValues.clear();
 		subValues.reserve(selectIds.size());
-		auto& view = GetService(Editor::Panels::SceneView);
-		auto scene = view.GetScene();
+		Core::SceneSystem::Scene* scene = CurrentScene();
+		if (scene == nullptr) {
+			return false;
+		}
 		for (int i = 0;i < selectIds.size();i++) {
-			auto tempActor = scene->GetActor(selectIds[i].entity);
-			if (tempActor) {
-				subValues.emplace_back(tempActor->GetName());
+			std::string const name = Ecs::NameOf(*scene, selectIds[i].entity);
+			if (!name.empty()) {
+				subValues.emplace_back(name);
 			}
 		}
 		return true;
 	}
-	bool ViewTool::getActorBasedFeature(
-		Core::ECS::Actor* actor,
+	bool ViewTool::GetEntityBasedFeature(
+		::Ecs::Entity entity,
 		Feature*& f,
 		std::string& subValue)
 	{
-		if (!actor) {
+		if (entity.isNull()) {
+			return false;
+		}
+		Core::SceneSystem::Scene* scene = CurrentScene();
+		if (scene == nullptr) {
 			return false;
 		}
 		// The topology leaves (Face_*/Edge_*) can live at arbitrary depth below
 		// the Feature (Solid/Shell groups), so walk up the whole chain instead
 		// of assuming the Feature is the grandparent.
-		for (Core::ECS::Actor* cur = actor->HasParent() ? actor->GetParent() : nullptr;
-			cur; cur = cur->HasParent() ? cur->GetParent() : nullptr) {
-			Feature* feature = FeatureOps::FeatureOfEntity(cur->GetEntity());
+		for (::Ecs::Entity cur = Ecs::ParentOf(*scene, entity);
+			!cur.isNull(); cur = Ecs::ParentOf(*scene, cur)) {
+			Feature* feature = FeatureOps::FeatureOfEntity(cur);
 			if (feature) {
 				f = feature;
-				subValue = actor->GetName();
+				subValue = Ecs::NameOf(*scene, entity);
 				return true;
 			}
 		}
 		return false;
 	}
-	 Core::ECS::Actor* ViewTool::createTopoActor(const Part::TopoShape& topoShape, const char* name )
+	::Ecs::Entity ViewTool::CreateTopoEntity(const Part::TopoShape& topoShape, const char* name )
 	{
-
-		auto topoActor = new TopoActor( std::string(name), "TopoShape", false);
-		auto* topoComp = MOON::TopoShapeHandleOf(topoActor);
-		Part::TopoShape& topo = topoComp->GetTopoShape();
-		topo = topoShape;
-		topoComp->discretizationShape();
-		return topoActor;
+		Core::SceneSystem::Scene* scene = CurrentScene();
+		if (scene == nullptr) {
+			return {};
+		}
+		// An entity drawn through a topology shape: the shape is the context's, keyed by entity
+		// (stage C of docs/FeatureRebuild.md), so nothing here needs an editor object.
+		const std::string entityName = name != nullptr ? std::string(name) : std::string("TopoShape");
+		::Ecs::Entity const entity = scene->CreateEntity(entityName, "TopoShape");
+		if (auto* handle = MOON::EcsContext::Instance().EnsureTopoShape(*scene, entity, entityName)) {
+			handle->GetTopoShape() = topoShape;
+			handle->discretizationShape();
+		}
+		return entity;
 	}
 }

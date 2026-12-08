@@ -2,7 +2,6 @@
 #include "editor/Language.h"
 #include "Core/Global/ServiceLocator.h"
 #include "core/component/CTopoShape.h"
-#include "Core/ECS/Actor.h"
 #include "Core/SceneSystem/Scene.h"
 #include "renderer/Context.h"
 #include "treeViewpanel.h"
@@ -31,22 +30,9 @@ namespace MOON {
 			return GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
 		}
 
-		/** The editor object an entity stands for, or null when no scene knows it (an entity
-		 * of a scene that has been replaced, an actor that never joined one). Only the CAD
-		 * features need it: their chain, their names and their bodies live outside the ECS. */
-		Core::ECS::Actor* ActorOf(::Ecs::Entity p_entity)
-		{
-			if (p_entity.isNull())
-			{
-				return nullptr;
-			}
-			Core::SceneSystem::Scene* scene = CurrentScene();
-			return scene != nullptr ? scene->GetActor(p_entity) : nullptr;
-		}
-
-		/** What a row shows as its name. An actor that has joined a scene has a row in the
-		 * info manager; one that has not carries its name on the editor object until then
-		 * (see TreeViewSync: a feature tells the tree about itself right away). */
+		/** What a row shows as its name: the scene's row is the name (Ecs::NameOf). There is no
+		 * fallback to the editor object any more - an entity the tree is told about is in a scene,
+		 * and the row is the one place the name lives (stage C of docs/FeatureRebuild.md). */
 		std::string EntityName(::Ecs::Entity p_entity)
 		{
 			Core::SceneSystem::Scene* scene = CurrentScene();
@@ -54,13 +40,7 @@ namespace MOON {
 			{
 				return {};
 			}
-			::Ecs::EntityInfoManager& infos = scene->GetEntityInfoManager();
-			if (infos.HasComponent(p_entity))
-			{
-				return infos.GetName(p_entity);
-			}
-			Core::ECS::Actor* actor = scene->GetActor(p_entity);
-			return actor != nullptr ? actor->GetName() : std::string();
+			return Ecs::NameOf(*scene, p_entity);
 		}
 
 		std::string EntityTag(::Ecs::Entity p_entity)
@@ -70,13 +50,7 @@ namespace MOON {
 			{
 				return {};
 			}
-			::Ecs::EntityInfoManager& infos = scene->GetEntityInfoManager();
-			if (infos.HasComponent(p_entity))
-			{
-				return infos.GetTag(p_entity);
-			}
-			Core::ECS::Actor* actor = scene->GetActor(p_entity);
-			return actor != nullptr ? actor->GetTag() : std::string();
+			return Ecs::TagOf(*scene, p_entity);
 		}
 
 		bool EntityIsActive(::Ecs::Entity p_entity)
@@ -87,12 +61,7 @@ namespace MOON {
 				return false;
 			}
 			::Ecs::EntityInfoManager& infos = scene->GetEntityInfoManager();
-			if (infos.HasComponent(p_entity))
-			{
-				return infos.IsActive(p_entity);
-			}
-			Core::ECS::Actor* actor = scene->GetActor(p_entity);
-			return actor != nullptr ? actor->IsActive() : false;
+			return infos.HasComponent(p_entity) && infos.IsActive(p_entity);
 		}
 
 		/** The transform column: the tree's hierarchy is the one the transform manager holds. */
@@ -562,7 +531,9 @@ namespace MOON {
 					// live at arbitrary depth below the topo actor (Solid/Shell groups), so a
 					// plain parent lookup is no longer enough.
 					for (::Ecs::Entity cur = entity; !cur.isNull(); cur = ::Ecs::ParentOf(*scene, cur)) {
-						if (auto* handle = MOON::TopoShapeHandleOf(ActorOf(cur))) {
+						// The shape handle still sits on the actor an entity is drawn through;
+						// that is the one lookup of this walk that the rows cannot answer.
+						if (auto* handle = MOON::TopoShapeHandleOf(*scene, cur)) {
 							handle->updateChildBuffer();
 							break;
 						}
@@ -838,11 +809,8 @@ namespace MOON {
 		item->setCheckable(true);
 		item->setCheckState(EntityIsActive(entity) ? Qt::Checked : Qt::Unchecked);
 		item->setData(QVariant::fromValue(entity.getId()), Qt::UserRole);
-		// The editor object is only resolved here, while the actor is known to be alive,
-		// and only its two CAD facts are kept: no pointer to it is stored on the row.
 		// The feature is asked by entity (feature/FeatureOps.h), which is what a row can ask
 		// after the feature itself stops being an actor.
-		Core::ECS::Actor* actor = ActorOf(entity);
 		Feature* feature = FeatureOps::FeatureOfEntity(entity);
 		if (feature != nullptr) {
 			item->setData(QVariant::fromValue(static_cast<void*>(feature)), kFeatureRole);
@@ -1017,13 +985,16 @@ namespace MOON {
 	bool EntityTreeModel::setData(const QModelIndex& index, const QVariant& value, int role)
 	{
 		if (role == Qt::EditRole && index.isValid()) {
-			Core::ECS::Actor* actor = ActorOf(getEntityFromItem(itemFromIndex(index)));
-			if (actor != nullptr) {
+			// By entity, like the read side: the row is what the tree shows, and the editor object
+			// behind it is only how it is drawn (stage C of docs/FeatureRebuild.md).
+			const ::Ecs::Entity entity = getEntityFromItem(itemFromIndex(index));
+			Core::SceneSystem::Scene* scene = CurrentScene();
+			if (!entity.isNull() && scene != nullptr) {
 				const std::string wanted = value.toString().trimmed().toStdString();
-				if (wanted.empty() || wanted == actor->GetName()) {
+				if (wanted.empty() || wanted == Ecs::NameOf(*scene, entity)) {
 					return false;  // nothing to change: the row keeps its text
 				}
-				if (FeatureBody* body = FeatureBody::OfEntity(actor->GetEntity())) {
+				if (FeatureBody* body = FeatureBody::OfEntity(entity)) {
 					// A body's name is what the tree shows it as and what a document
 					// writes into its <Body> node, and it has to tell the bodies apart.
 					for (FeatureBody* other : FeatureBody::All()) {
@@ -1037,9 +1008,9 @@ namespace MOON {
 					}
 					body->SetName(wanted);
 				}
-				else if (Feature* feature = FeatureOps::FeatureOfEntity(actor->GetEntity())) {
+				else if (Feature* feature = FeatureOps::FeatureOfEntity(entity)) {
 					// The name has to stay unique inside the body: the tree shows it, and a
-					// document finds an actor by name when it puts back what the eye
+					// document finds a feature by name when it puts back what the eye
 					// switched off.
 					if (FeatureBody* body = feature->getBody()) {
 						for (Feature* other : body->getFeatures()) {
@@ -1063,20 +1034,5 @@ namespace MOON {
 			}
 		}
 		return QStandardItemModel::setData(index, value, role);
-	}
-	void EntityTreeModel::updateTopoShapeRecursive(Core::ECS::Actor* actor)
-	{
-		if (!actor) return;
-
-		if (MOON::TopoShapeHandleOf(actor) != nullptr) {
-			auto topoComp = MOON::TopoShapeHandleOf(actor);
-			if (topoComp) {
-				topoComp->updateChildBuffer();
-			}
-		}
-
-		for (auto* child : actor->GetChildren()) {
-			updateTopoShapeRecursive(child);
-		}
 	}
 }

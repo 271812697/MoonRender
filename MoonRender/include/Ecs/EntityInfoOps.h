@@ -8,12 +8,24 @@
 
 #include <Ecs/Entity.h>
 
+#include <string>
 #include <vector>
 
 namespace Core::SceneSystem { class Scene; }
 
 namespace Ecs
 {
+	/** The editor-facing name of the entity, read from the EntityInfoManager row (empty when the
+	 * entity has no row). What Actor::GetName answered, without the editor object. */
+	std::string NameOf(Core::SceneSystem::Scene& p_scene, Entity p_entity);
+
+	/** The tag of the entity, read from the same row (empty when it has none). */
+	std::string TagOf(Core::SceneSystem::Scene& p_scene, Entity p_entity);
+
+	/** The child of the entity that carries that name, or a null entity. The lookup the render
+	 * anchors are found with (AllFaces / AllEdges / AllVertices), without an editor object. */
+	Entity ChildEntityByName(Core::SceneSystem::Scene& p_scene, Entity p_entity, const char* p_name);
+
 	/** The parent entity, or a null entity when the entity has none / is not in the scene. */
 	Entity ParentOf(Core::SceneSystem::Scene& p_scene, Entity p_entity);
 

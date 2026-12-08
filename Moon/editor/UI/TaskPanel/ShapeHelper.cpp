@@ -1,7 +1,7 @@
 ﻿#include "editor/UI/TaskPanel/ShapeHelper.h"
 #include "editor/UI/TreeViewPanel/treesync.h"
 #include "TopoShape.h"
-#include "core/component/TopoShapeActor.h"
+#include "core/EcsContext.h"
 #include "core/component/CTopoShape.h"
 #include "Core/Global/ServiceLocator.h"
 #include "core/ViewTool.h"
@@ -95,10 +95,10 @@ namespace MOON {
 		ShapeHelper* self = nullptr;
 		
 		
-		// 预览用的Actor
+		// 预览用的实体（形状由 EcsContext 按 entity 持有，见 docs/FeatureRebuild.md 阶段 C）
 		Part::TopoShape m_previewShape;
 		Part::TopoShape m_generateShape;
-		TopoActor* m_previewActor = nullptr;
+		::Ecs::Entity m_previewEntity;
 		std::string name="GenerateShape";
 		ExecuteCommandPair selectObserver;
 		/** While a feature is edited its own shape is taken out of the scene and the
@@ -139,21 +139,34 @@ namespace MOON {
 			// chain: a preview is the same build, just not committed.
 			if (FeatureOps::Execute(*feature)) {
 				mInternal->m_previewShape = feature->getPreviewShape();
-				if (mInternal->m_previewActor == nullptr) {
-					auto& view = GetService(Editor::Panels::SceneView);
-					auto scene = view.GetScene();
-					auto preActor = scene->FindActorByName("TopoShapePreview");
-					if (preActor) {
-						scene->RemoveActor(preActor);
+				auto& view = GetService(Editor::Panels::SceneView);
+				auto scene = view.GetScene();
+				if (mInternal->m_previewEntity.isNull()) {
+					// One preview entity at a time: an old one from a previous panel goes.
+					::Ecs::Entity const stale = scene->FindEntityByName("TopoShapePreview");
+					if (!stale.isNull()) {
+						scene->RemoveEntity(stale);
 					}
-					mInternal->m_previewActor = new TopoActor("TopoShapePreview", "TopoShape", true);
+					mInternal->m_previewEntity =
+						scene->CreateEntity("TopoShapePreview", "TopoShape");
 				}
-				auto* topoComp = MOON::TopoShapeHandleOf(mInternal->m_previewActor);
+				auto* topoComp = MOON::EcsContext::Instance().EnsureTopoShape(
+					*scene, mInternal->m_previewEntity, "TopoShapePreview");
+				if (topoComp == nullptr) {
+					CORE_ERROR("[ShapeHelper] the preview shape could not be made");
+					return;
+				}
 				Part::TopoShape& topo = topoComp->GetTopoShape();
 				topo.setShape(mInternal->m_previewShape);
 				topoComp->discretizationShape();
-				auto* previewFaces = mInternal->m_previewActor->GetChild("AllFaces");
-				::Rendering::Data::MaterialInstance* tempMat = Ecs::MaterialAtIndex(*previewFaces, 0);
+				::Ecs::Entity const previewFaces =
+					::Ecs::ChildEntityByName(*scene, mInternal->m_previewEntity, "AllFaces");
+				::Rendering::Data::MaterialInstance* tempMat
+					= previewFaces.isNull() ? nullptr : Ecs::MaterialAtIndex(*scene, previewFaces, 0);
+				if (tempMat == nullptr) {
+					CORE_ERROR("[ShapeHelper] the preview has no face material");
+					return;
+				}
 				tempMat->SetProperty("u_Albedo", Maths::FVector4(mPreviewOption.r, mPreviewOption.g, mPreviewOption.b, mPreviewOption.a));
 				if (mPreviewOption.isTransparent) {
 					// Both styles are spelled out completely: a panel can switch

@@ -29,6 +29,15 @@
 #include "feature/FeatureGeomData.h"
 #include "feature/FeatureLinkData.h"
 
+#include <Ecs/Entity.h>
+
+#include <memory>
+#include <string>
+#include <unordered_map>
+
+namespace Core::ECS::Components { class CTopoShape; }
+namespace Core::SceneSystem { class Scene; }
+
 namespace MOON
 {
 	class EcsContext
@@ -63,8 +72,31 @@ namespace MOON
 		EcsManager<AxisData>& GetAxisManager() noexcept { return m_axisManager; }
 		EcsManager<PlaneData>& GetPlaneManager() noexcept { return m_planeManager; }
 
+		/** The topology shape of an entity, made (and drawn through its three render anchors) when it
+		 * is not there yet. The handle is the context's, keyed by entity: that is what lets the
+		 * shape outlive the editor object, and what makes MOON::TopoActor deletable (stage C of
+		 * docs/FeatureRebuild.md). */
+		Core::ECS::Components::CTopoShape* EnsureTopoShape(
+			Core::SceneSystem::Scene& p_scene,
+			::Ecs::Entity p_entity,
+			const std::string& p_name);
+		/** Drops the handle of an entity: detached first, so its row goes back to the manager. */
+		void ReleaseTopoShape(::Ecs::Entity p_entity);
+		Core::ECS::Components::CTopoShape* FindTopoShape(::Ecs::Entity p_entity) const;
+
+		/** Ticks every topology shape once. The shapes are Moon-side handles, so the engine's
+		 * per-actor update cannot reach them: this is the driver, called from the viewport's update
+		 * while the scene ticks its actors (stage C of docs/FeatureRebuild.md). */
+		void UpdateTopoShapes(float p_deltaTime);
+
 	private:
 		EcsContext() = default;
+
+		std::unordered_map<
+			::Ecs::Entity,
+			std::unique_ptr<Core::ECS::Components::CTopoShape>,
+			utils::Entity::Hasher>
+			m_topoShapes;
 
 		Part::TopoShapeManager m_topoShapeManager;
 		EcsManager<FeatureData> m_featureManager;

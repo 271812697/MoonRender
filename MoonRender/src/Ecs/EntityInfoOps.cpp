@@ -8,6 +8,51 @@
 
 namespace Ecs
 {
+	std::string NameOf(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+	{
+		if (p_entity.isNull())
+		{
+			return {};
+		}
+		EntityInfoManager const& infos = p_scene.GetEntityInfoManager();
+		if (!infos.HasComponent(p_entity))
+		{
+			return {};
+		}
+		return infos.Get(infos.GetInstance(p_entity)).name;
+	}
+
+	std::string TagOf(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+	{
+		if (p_entity.isNull())
+		{
+			return {};
+		}
+		EntityInfoManager const& infos = p_scene.GetEntityInfoManager();
+		if (!infos.HasComponent(p_entity))
+		{
+			return {};
+		}
+		return infos.Get(infos.GetInstance(p_entity)).tag;
+	}
+
+	Entity ChildEntityByName(Core::SceneSystem::Scene& p_scene, Entity p_entity, const char* p_name)
+	{
+		if (p_entity.isNull() || p_name == nullptr)
+		{
+			return {};
+		}
+		EntityInfoManager const& infos = p_scene.GetEntityInfoManager();
+		for (Entity const child : ChildrenOf(p_scene, p_entity))
+		{
+			if (infos.HasComponent(child) && infos.Get(infos.GetInstance(child)).name == p_name)
+			{
+				return child;
+			}
+		}
+		return {};
+	}
+
 	Entity ParentOf(Core::SceneSystem::Scene& p_scene, Entity p_entity)
 	{
 		if (p_entity.isNull())

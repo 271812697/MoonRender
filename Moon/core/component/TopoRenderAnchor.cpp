@@ -114,7 +114,7 @@ namespace MOON
 			// component is made before these render anchors are, so a colour that arrived earlier
 			// (a feature read out of a document) had nowhere to go until here.
 			// The colour lives on the shape handle, which the Moon-side actor owns for now.
-			if (auto* topoShape = MOON::TopoShapeHandleOf(p_scene.GetActor(p_owner)))
+			if (auto* topoShape = MOON::TopoShapeHandleOf(p_scene, p_owner))
 			{
 				topoShape->ApplyColor();
 			}

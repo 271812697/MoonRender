@@ -4,7 +4,6 @@
 #include "Interactive/MathUtil/MathUtil.h"
 
 #include "core/component/CTopoShape.h"
-#include "core/component/TopoShapeActor.h"
 #include "feature/Feature.h"
 #include "feature/FeatureOps.h"
 #include "TopoShape.h"

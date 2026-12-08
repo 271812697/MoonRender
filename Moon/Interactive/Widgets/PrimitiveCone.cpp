@@ -7,7 +7,6 @@
 #include <Ecs/RenderableOps.h>
 #include <Ecs/MaterialOps.h>
 #include "core/component/CTopoShape.h"
-#include "core/component/TopoShapeActor.h"
 #include "feature/Feature.h"
 #include "feature/FeatureOps.h"
 #include "TopoShape.h"

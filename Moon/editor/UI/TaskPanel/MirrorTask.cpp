@@ -1,7 +1,6 @@
 #include "editor/UI/TaskPanel/MirrorTask.h"
 #include "Sketcher/SketcherObjManager.h"
 #include "Sketcher/SketcherObj.h"
-#include "core/component/TopoShapeActor.h"
 #include "feature/Feature.h"
 #include "feature/FeatureBody.h"
 #include "feature/FeatureLinks.h"

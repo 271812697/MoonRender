@@ -10,7 +10,6 @@
 #include "Interactive/Interactive/RenderWindowInteractor.h"
 #include "core/component/CTopoShape.h"
 #include "TopoShape.h"
-#include "core/component/TopoShapeActor.h"
 #include "Interactive/GizmoBehaviour.h"
 #include <ThirdParty/imgui/imgui/imgui.h>
 #include "core/ViewTool.h"

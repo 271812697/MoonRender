@@ -187,7 +187,7 @@ namespace MOON {
 	public:
 		TopoShapePropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
 			: ActorPropertyComponent(p_entity, QStringLiteral("TopoShape"))
-			, m_shape(MOON::TopoShapeHandleOf(p_scene.GetActor(p_entity))) {
+			, m_shape(MOON::TopoShapeHandleOf(p_scene, p_entity)) {
 			// The colour of the shape itself - the u_Albedo of the AllFaces material of
 			// this actor (see CTopoShape::SetColor) - which is what a feature is told
 			// apart by. The material panel below an anchor edits the same uniform.

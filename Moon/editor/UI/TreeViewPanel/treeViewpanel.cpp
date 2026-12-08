@@ -13,7 +13,6 @@
 #include "feature/FeatureOps.h"
 #include "feature/FeatureBody.h"
 #include "feature/MoonDocument.h"
-#include "core/component/TopoShapeActor.h"
 #include "editor/UI/TaskPanel/TaskViewWidget.h"
 #include "editor/UI/TreeViewPanel/treesync.h"
 #include "core/SelectionManager.h"

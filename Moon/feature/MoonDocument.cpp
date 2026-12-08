@@ -14,7 +14,6 @@
 #include "Geometry.h"
 #include "Sketcher/SketcherObj.h"
 #include "Sketcher/SketcherObjManager.h"
-#include "core/component/TopoShapeActor.h"
 #include "core/component/CTopoShape.h"
 #include "core/log.h"
 #include "feature/DatumPlaneMode.h"

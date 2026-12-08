@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include <Core/API/ISerializable.h>
+#include <functional>
 #include <memory>
 #include <string_view>
 #include <typeindex>
@@ -54,6 +55,11 @@ namespace Core::SceneSystem
 		 * docs/FeatureRebuild.md: this is the door that has to work once there is no Actor.
 		 * @return false when the scene does not know the entity. */
 		bool RemoveEntity(ECS::Entity p_entity);
+		/** Called once for every entity that leaves the scene, right after its rows are gone. The
+		 * Moon side holds state keyed by entity that the engine cannot know about (the topology
+		 * shape, stage C of docs/FeatureRebuild.md), and this is how it hears about a removal now
+		 * that the editor object is no longer the owner of that state. */
+		void SetEntityRemovedHook(std::function<void(ECS::Entity)> p_hook);
 		void AddActor(ECS::Actor* p_target);
 		bool DestroyActor(ECS::Actor& p_target);
 		bool DelayDestroyActor(ECS::Actor& p_target);
@@ -157,6 +163,8 @@ namespace Core::SceneSystem
 		std::vector<ECS::Actor*> m_updateScratch;
 		std::vector<ECS::Actor*> m_delayActors;
 		std::unordered_map<int64_t, ECS::Actor*> m_actorIdMap;
+		/** What the Moon side wants to hear about an entity leaving (see SetEntityRemovedHook). */
+		std::function<void(ECS::Entity)> m_entityRemovedHook;
 		BvhService*bvhService=nullptr;
 		::Rendering::Geometry::bbox m_sceneBoundingBox;
 	};

@@ -43,7 +43,7 @@ namespace MOON {
 		// its component store - the editor object behind the entity is not needed for it.
 		auto* scene = viewer.GetScene();
 		auto* topoComponent = scene != nullptr
-			? MOON::TopoShapeHandleOf(scene->GetActor(viewer.GetSelectedEntity()))
+			? MOON::TopoShapeHandleOf(*scene, viewer.GetSelectedEntity())
 			: nullptr;
 		if (topoComponent == nullptr)
 			return;

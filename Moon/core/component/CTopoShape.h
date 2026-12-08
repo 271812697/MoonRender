@@ -1,6 +1,8 @@
 ﻿#pragma once
 #include <vector>
 #include <memory>
+#include <string>
+#include <Ecs/Entity.h>
 #include "core/component/TopoShapeData.h"
 
 namespace Part {
@@ -11,22 +13,29 @@ namespace Core::ECS { class Actor; }
 namespace Core::SceneSystem { class Scene; }
 namespace Core::ECS::Components
 {
-	/** The topology shape of a TopoActor.
+	/** The topology shape of an entity.
 	 *
 	 * It is a handle: the state (Part::TopoShapeData - the shape, the batched meshes it built,
-	 * the leaf actors, the colour table) lives in MOON::EcsContext's Part::TopoShapeManager,
-	 * one row per entity, and while the actor is not in a scene it lives in the staging member
+	 * the leaf entities, the colour table) lives in MOON::EcsContext's Part::TopoShapeManager,
+	 * one row per entity, and while the entity is not in a scene it lives in the staging member
 	 * below. Exactly the shape CCamera and the other ECS-backed components have (see
 	 * docs/ECS-Handoff.md §5): the component keeps the behaviour, the manager keeps the data. */
 	class CTopoShape
 	{
 	public:
-		CTopoShape(ECS::Actor& p_owner);
+		/** The handle belongs to an entity of a scene (stage C of docs/FeatureRebuild.md): what it
+		 * used to ask the editor object - the scene, the name, the tag, the render anchors - it
+		 * asks the rows now, which is what makes the shape reachable from an entity alone. */
+		CTopoShape(::Ecs::Entity p_entity, Core::SceneSystem::Scene* p_scene);
 		~CTopoShape();
-		/** Who the shape belongs to: the actor whose render anchors it draws through. Stage S6 of
-		 * docs/FeatureRebuild.md: the handle is no longer a component, so it keeps the actor itself
-		 * instead of the AComponent::owner it used to inherit. */
-		ECS::Actor& owner;
+		::Ecs::Entity GetEntity() const { return m_entity; }
+		Core::SceneSystem::Scene* GetScene() const { return m_scene; }
+		/** The name/tag of the entity, from the scene's row (see Ecs::EntityInfoOps). */
+		std::string GetName() const;
+		std::string GetTag() const;
+		/** The child entity with that name, or a null entity: the render anchors are children of
+		 * the entity (AllFaces / AllEdges / AllVertices). */
+		::Ecs::Entity ChildOf(const char* p_name) const;
 		HighLightOption& getHightLightOption();
 		void switchHighLightMode(HighLightOption::Mode mode);
 		/** The colour the faces of this shape are drawn with.
@@ -106,12 +115,18 @@ namespace Core::ECS::Components
 		 * It reads the edge ranges the discretization keeps, so nothing has to be kept on
 		 * the "AllEdges" child for it (that is what CBatchMeshLine used to hold). */
 		std::vector<Maths::FVector3> EdgeLineSegments(int p_edgeIndex) const;
-		Core::ECS::Actor* getOrCreateTopoGroup(int shellIndex, const std::string& fallbackName);
+		/** The topology group entity (Faces / Edges / Vertices, or Solid_k / Shell_k), made when it
+		 * is not there yet. Entities, not editor objects: the leaves hang off these by parent row. */
+		::Ecs::Entity getOrCreateTopoGroup(int shellIndex, const std::string& fallbackName);
 
+		/** The entity this handle belongs to, and the scene it lives in (null while the shape is
+		 * staged outside one, e.g. a preview discretized before it joins). */
+		::Ecs::Entity m_entity;
+		Core::SceneSystem::Scene* m_scene = nullptr;
 		Part::TopoShapeManager* m_manager = nullptr;
 		/// The row in m_manager. 0 while detached (then m_staging holds the state).
 		uint32_t m_instance = 0;
-		/// The state while the actor is not in a scene; always valid, so D() has something to
+		/// The state while the entity is not in a scene; always valid, so D() has something to
 		/// answer with before the first attach and after a detach.
 		std::unique_ptr<Part::TopoShapeData> m_staging;
 	};
@@ -121,7 +136,12 @@ namespace MOON
 	/** The topology-shape handle of an actor, or nullptr when it has none.
 	 *
 	 * Stage S6 of docs/FeatureRebuild.md: the handle belongs to MOON::TopoActor (a member), not to
-	 * a component store, so the actor is asked for it. Declared here because every caller of the
-	 * shape already includes this header. */
+	 * a component store; stage C indexes it by entity, so the entity form below survives the actor.
+	 * Declared here because every caller of the shape already includes this header. */
 	Core::ECS::Components::CTopoShape* TopoShapeHandleOf(::Core::ECS::Actor* p_actor);
+
+	/** The topology-shape handle of an entity, or nullptr when it has none. The form that needs no
+	 * editor object - what the stage C call sites move to (docs/FeatureRebuild.md). */
+	Core::ECS::Components::CTopoShape* TopoShapeHandleOf(
+		Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity);
 }

@@ -36,6 +36,13 @@ namespace Ecs
 		return instance != 0 ? &materials.Get(instance) : nullptr;
 	}
 
+	::Rendering::Data::MaterialInstance* MaterialAtIndex(
+		Core::SceneSystem::Scene& p_scene, Entity p_entity, uint8_t p_index)
+	{
+		MaterialData* data = MaterialsOf(p_scene, p_entity);
+		return data != nullptr ? data->materials.at(p_index) : nullptr;
+	}
+
 	void SetMaterialInstanceAtIndex(
 		Core::SceneSystem::Scene& p_scene,
 		Entity p_entity,

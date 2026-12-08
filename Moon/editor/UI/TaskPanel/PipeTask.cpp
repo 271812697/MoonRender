@@ -240,7 +240,7 @@ namespace MOON
 			// A selection made before the panel was opened is the path, so opening
 			// Additive Pipe right after picking an edge needs no second click. With
 			// nothing selected there is nothing to take (and nothing to warn about).
-			if (ViewTool::getLastestActorSelected() != nullptr) {
+			if (!ViewTool::GetLatestSelectedEntity().isNull()) {
 				applyPickedSpine();
 			}
 			Feature* profile = GetProfile(*mInternal->pipe);

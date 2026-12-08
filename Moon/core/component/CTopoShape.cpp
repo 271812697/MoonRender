@@ -11,6 +11,9 @@
 #include <Core/Global/ServiceLocator.h>
 #include <Core/ResourceManagement/MaterialManager.h>
 #include <Ecs/MaterialOps.h>
+#include <Ecs/EntityInfoOps.h>
+#include <Ecs/EntityInfoManager.h>
+#include <Ecs/TransformManager.h>
 #include "TopoShape.h"
 #include "Core/ResourceManagement/ModelManager.h"
 #include "Interactive/Im3DRenderer.h"
@@ -63,9 +66,27 @@ namespace
 
 namespace Core::ECS::Components
 {
-	CTopoShape::CTopoShape(ECS::Actor& p_owner) : owner(p_owner), m_staging(std::make_unique<Part::TopoShapeData>())
+	CTopoShape::CTopoShape(::Ecs::Entity p_entity, Core::SceneSystem::Scene* p_scene)
+		: m_entity(p_entity), m_scene(p_scene), m_staging(std::make_unique<Part::TopoShapeData>())
 	{
         //switchHighLightMode(HighLightOption::Mode mode)
+	}
+
+	std::string CTopoShape::GetName() const
+	{
+		return m_scene != nullptr ? Ecs::NameOf(*m_scene, m_entity) : std::string();
+	}
+
+	std::string CTopoShape::GetTag() const
+	{
+		return m_scene != nullptr ? Ecs::TagOf(*m_scene, m_entity) : std::string();
+	}
+
+	::Ecs::Entity CTopoShape::ChildOf(const char* p_name) const
+	{
+		return m_scene != nullptr
+			? ::Ecs::ChildEntityByName(*m_scene, m_entity, p_name)
+			: ::Ecs::Entity{};
 	}
 
 	CTopoShape::~CTopoShape()
@@ -106,7 +127,7 @@ namespace Core::ECS::Components
 		OnDetachFromScene();
 
 		m_manager = &manager;
-		m_instance = m_manager->Create(owner.GetEntity(), *m_staging);
+		m_instance = m_manager->Create(m_entity, *m_staging);
 		if (m_instance == 0) {
 			m_manager = nullptr;
 		}
@@ -120,7 +141,7 @@ namespace Core::ECS::Components
 		// The state goes back to the staging copy first, then the row is released: the row is
 		// the manager's, and the component has to be able to answer for it after the detach.
 		*m_staging = m_manager->GetData(m_instance);
-		m_manager->Destroy(owner.GetEntity());
+		m_manager->Destroy(m_entity);
 		m_manager = nullptr;
 		m_instance = 0;
 	}
@@ -132,15 +153,16 @@ namespace Core::ECS::Components
 
 	namespace
 	{
-		/** The material the faces of an actor's shape are drawn with: the one TopoActor()
-		 * makes for its "AllFaces" render anchor, or null while the actor has none. */
-		::Rendering::Data::MaterialInstance* FaceMaterialOf(Core::ECS::Actor& p_owner)
+		/** The material the faces of an entity's shape are drawn with: the one the "AllFaces"
+		 * render anchor carries, or null while the entity has none. */
+		::Rendering::Data::MaterialInstance* FaceMaterialOf(
+			Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
 		{
-			Core::ECS::Actor* faces = p_owner.GetChild("AllFaces");
-			if (faces == nullptr) {
+			::Ecs::Entity const faces = ::Ecs::ChildEntityByName(p_scene, p_entity, "AllFaces");
+			if (faces.isNull()) {
 				return nullptr;
 			}
-			return Ecs::MaterialAtIndex(*faces, 0);
+			return Ecs::MaterialAtIndex(p_scene, faces, 0);
 		}
 	}
 
@@ -149,7 +171,8 @@ namespace Core::ECS::Components
 		// What is drawn is the material, and the material panel edits that material
 		// directly, so the colour is read back from it when there is one: what a panel
 		// shows and what the shape carries stay one and the same value.
-		if (::Rendering::Data::MaterialInstance* material = FaceMaterialOf(owner)) {
+		if (::Rendering::Data::MaterialInstance* material
+			= (m_scene != nullptr ? FaceMaterialOf(*m_scene, m_entity) : nullptr)) {
 			if (auto property = material->GetProperty("u_Albedo"); property.has_value()) {
 				if (std::holds_alternative<Maths::FVector4>(property.value().value)) {
 					return std::get<Maths::FVector4>(property.value().value);
@@ -167,7 +190,8 @@ namespace Core::ECS::Components
 
 	void CTopoShape::ApplyColor()
 	{
-		::Rendering::Data::MaterialInstance* material = FaceMaterialOf(owner);
+		::Rendering::Data::MaterialInstance* material
+			= m_scene != nullptr ? FaceMaterialOf(*m_scene, m_entity) : nullptr;
 		if (material == nullptr) {
 			return;
 		}
@@ -227,14 +251,14 @@ namespace Core::ECS::Components
 
     void CTopoShape::ApplyDomainColors()
     {
-        if (D().domainColors.empty()) {
+        if (D().domainColors.empty() || m_scene == nullptr) {
             return;
         }
-        Core::ECS::Actor* faces = owner.GetChild("AllFaces");
-        if (faces == nullptr) {
+        ::Ecs::Entity const faces = ChildOf("AllFaces");
+        if (faces.isNull()) {
             return;
         }
-        ::Rendering::Data::MaterialInstance* material = Ecs::MaterialAtIndex(*faces, 0);
+        ::Rendering::Data::MaterialInstance* material = Ecs::MaterialAtIndex(*m_scene, faces, 0);
         if (material == nullptr) {
             return;
         }
@@ -299,10 +323,17 @@ namespace Core::ECS::Components
         }
         auto& instance=MOON::ImRenderer::instance();
         // What the overlays below draw is stored in the shape's own space, the way
-        // the batched meshes are: those are drawn with the actor's matrix, so the
+        // the batched meshes are: those are drawn with the entity's world matrix, so the
         // markers have to follow it too or a moved body would show them where the
         // shape was built.
-        const Maths::FMatrix4 world = owner.transform.GetWorldMatrix();
+        Maths::FMatrix4 world = Maths::FMatrix4::Identity;
+        if (m_scene != nullptr) {
+            ::Ecs::TransformManager& transforms = m_scene->GetTransformManager();
+            ::Ecs::TransformManager::Instance const instance = transforms.GetInstance(m_entity);
+            if (instance != 0) {
+                world = transforms.GetWorldMatrix(instance);
+            }
+        }
         const auto toWorld = [&world](const Maths::FVector3& p) {
             const Maths::FVector3 w = Maths::FMatrix4::MulPoint(world, p);
             return Eigen::Vector3f(w.x, w.y, w.z);
@@ -374,7 +405,7 @@ namespace Core::ECS::Components
                 std::vector<Maths::FVector4>domainColor;
                 unsigned int vertexOffset = 0;
                 unsigned int indexOffset = 0;
-                auto faceChild = owner.GetChild("AllFaces");
+                ::Ecs::Entity const faceChild = ChildOf("AllFaces");
                 int domainIndex = -1;
                 D().domainIndexToFaceChildIndex.resize(domains.size(),-1);
                 std::vector<int>DomainIndexToi(domains.size(), -1);
@@ -391,7 +422,8 @@ namespace Core::ECS::Components
 						ZoneScopedN("CreateActor");
                         auto& actor = scene->CreateActor("Face_" + std::to_string(i), "TopoFace");
                         const auto& ss = D().faceSolidShell[i];
-                        actor.SetParent(*getOrCreateTopoGroup(ss.second, "Faces"));
+                        ::Ecs::SetParent(*scene, actor.GetEntity(),
+                            getOrCreateTopoGroup(ss.second, "Faces"));
                         D().faceActors.push_back(actor.GetEntity());
                         domainId.push_back(actor.GetID());
                         // ss.first is the 0-based solid ordinal (matches the
@@ -447,7 +479,7 @@ namespace Core::ECS::Components
                     faceMesh->AddSubRangeBuffer();
                     faceMesh->AddMaterial(1,1);
                 }
-                auto model = Ecs::ModelOf(*faceChild);
+                auto model = Ecs::ModelOf(*m_scene, faceChild);
                 model->GetMaterialNames().emplace_back("Face");
                 model->ClearMeshes();
                 model->AddMesh(faceMesh);
@@ -482,7 +514,7 @@ namespace Core::ECS::Components
                 }
                 domainColorTex->Allocate(desc);
                 // 创建并注册默认材质
-                ::Rendering::Data::MaterialInstance* tempMat = Ecs::MaterialAtIndex(*faceChild, 0);
+                ::Rendering::Data::MaterialInstance* tempMat = Ecs::MaterialAtIndex(*m_scene, faceChild, 0);
                 tempMat->SetProperty("domainColorTex", domainColorTex);
                 // The colour table stays with the shape: it is what the hover and the
                 // selection write over, and the material already draws it.
@@ -568,7 +600,7 @@ namespace Core::ECS::Components
                 //build lines
                 std::vector<::Rendering::Geometry::VertexBVH> p_vertices;
                 std::vector<uint32_t>lineIndex;
-                auto edgeChild = owner.GetChild("AllEdges");
+                ::Ecs::Entity const edgeChild = ChildOf("AllEdges");
                 p_vertices.reserve(linePoints.size());
                 D().edgeLeafActors.resize(LineRanges.size());
                 D().edgeIndexRanges.clear();
@@ -593,7 +625,8 @@ namespace Core::ECS::Components
                     float subLineId = 0.0f;
                     for (size_t s = 0; s < shells.size(); s++) {
                         auto& actor = scene->CreateActor("Edge_" + std::to_string(i), "TopoEdge");
-                        actor.SetParent(*getOrCreateTopoGroup(shells[s], "Edges"));
+                        ::Ecs::SetParent(*scene, actor.GetEntity(),
+                            getOrCreateTopoGroup(shells[s], "Edges"));
                         D().edgeActors.push_back(actor.GetEntity());
                         D().edgeLeafActors[i].push_back(actor.GetEntity());
                         if (s == 0) {
@@ -627,7 +660,7 @@ namespace Core::ECS::Components
                     ::Rendering::Settings::EPrimitiveMode::LINES);
                 D().lineMesh = lineMesh;
                 //lineMesh->ComputeBoundingSphereAndBox();
-                auto lineModel = Ecs::ModelOf(*edgeChild);
+                auto lineModel = Ecs::ModelOf(*m_scene, edgeChild);
                 lineModel->GetMaterialNames().emplace_back("Line");
                 lineModel->ClearMeshes();
                 lineModel->AddMesh(lineMesh);
@@ -691,7 +724,8 @@ namespace Core::ECS::Components
                     for (size_t s = 0; s < shells.size(); ++s) {
                         auto& actor = scene.CreateActor(
                             "Vertex_" + std::to_string(i - 1), "TopoVertex");
-                        actor.SetParent(*getOrCreateTopoGroup(shells[s], "Vertices"));
+                        ::Ecs::SetParent(scene, actor.GetEntity(),
+                            getOrCreateTopoGroup(shells[s], "Vertices"));
                         D().vertexActors.push_back(actor.GetEntity());
                         D().vertexLeafActors[i - 1].push_back(actor.GetEntity());
                         if (s == 0) {
@@ -713,15 +747,15 @@ namespace Core::ECS::Components
                     D().vertexIndexRanges.emplace_back(pointIndex, 1);
                 }
             }
-            auto* vertexChild = owner.GetChild("AllVertices");
-            if (vertexChild != nullptr) {
+            ::Ecs::Entity const vertexChild = ChildOf("AllVertices");
+            if (!vertexChild.isNull() && m_scene != nullptr) {
                 auto* vertexMesh = new ::Rendering::Resources::Mesh(
                     p_vertices,
                     pointIndices,
                     0,
                     ::Rendering::Settings::EPrimitiveMode::POINTS);
                 D().vertexMesh = vertexMesh;
-                auto* vertexModel = Ecs::ModelOf(*vertexChild);
+                auto* vertexModel = Ecs::ModelOf(*m_scene, vertexChild);
                 vertexModel->GetMaterialNames().emplace_back("Point");
                 vertexModel->ClearMeshes();
                 vertexModel->AddMesh(vertexMesh);
@@ -740,7 +774,7 @@ namespace Core::ECS::Components
 
     void CTopoShape::OnStart()
     {
-        if (owner.GetTag() == "Sketcher") {
+        if (GetTag() == "Sketcher") {
             D().color = Maths::FVector4(0,1,1,0.5);
             ApplyColor();
         }
@@ -953,63 +987,62 @@ namespace Core::ECS::Components
         }
     }
 
-    Core::ECS::Actor* CTopoShape::getOrCreateTopoGroup(int shellIndex, const std::string& fallbackName)
+    ::Ecs::Entity CTopoShape::getOrCreateTopoGroup(int shellIndex, const std::string& fallbackName)
     {
-        auto& scene = *GetService(::Editor::Panels::SceneView).GetScene();
+        Core::SceneSystem::Scene* scene = m_scene;
+        if (scene == nullptr) {
+            return {};
+        }
 
         // Only the registries of the current rebuild are consulted here. The
         // old groups are still alive (delay-destroyed at the end of the frame);
-        // looking them up by name via GetChild would re-attach the new topology
-        // to actors that are about to be deleted, orphaning the new leaves.
+        // looking them up by name would re-attach the new topology to entities that
+        // are about to be deleted, orphaning the new leaves.
         if (shellIndex < 0) {
             // Faces/edges without a shell ancestor: group them under a single
             // fallback group (e.g. "Faces" / "Edges").
             ::Ecs::Entity& groupEntity = D().fallbackGroups[fallbackName];
             if (groupEntity.isNull()) {
-                auto& actor = scene.CreateActor(fallbackName, "TopoGroup");
-                actor.SetParent(owner);
-                D().topoGroupList.push_back(actor.GetEntity());
-                groupEntity = actor.GetEntity();
+                groupEntity = scene->CreateEntity(fallbackName, "TopoGroup");
+                ::Ecs::SetParent(*scene, groupEntity, m_entity);
+                D().topoGroupList.push_back(groupEntity);
             }
-            return scene.GetActor(groupEntity);
+            return groupEntity;
         }
 
         auto it = D().shellGroups.find(shellIndex);
-        Core::ECS::Actor* shellActor = it != D().shellGroups.end() ? scene.GetActor(it->second) : nullptr;
-        if (shellActor == nullptr) {
-            Core::ECS::Actor* parent = &owner;
+        ::Ecs::Entity shellEntity = it != D().shellGroups.end() ? it->second : ::Ecs::Entity{};
+        if (shellEntity.isNull()) {
+            ::Ecs::Entity parentEntity = m_entity;
             const int solidIdx = (shellIndex >= 0 && shellIndex < static_cast<int>(D().shellSolid.size()))
                 ? D().shellSolid[shellIndex] : -1;
             if (solidIdx >= 0) {
                 const std::string solidName = "Solid_" + std::to_string(solidIdx);
-                auto* solidActor = scene.GetActor(D().solidGroups[solidIdx]);
-                if (!solidActor) {
-                    auto& actor = scene.CreateActor(solidName, "Solid");
-                    actor.SetParent(owner);
-                    D().topoGroupList.push_back(actor.GetEntity());
-                    solidActor = &actor;
-                    D().solidGroups[solidIdx] = actor.GetEntity();
+                ::Ecs::Entity solidEntity = D().solidGroups[solidIdx];
+                if (solidEntity.isNull()) {
+                    solidEntity = scene->CreateEntity(solidName, "Solid");
+                    ::Ecs::SetParent(*scene, solidEntity, m_entity);
+                    D().topoGroupList.push_back(solidEntity);
+                    D().solidGroups[solidIdx] = solidEntity;
                 }
-                parent = solidActor;
+                parentEntity = solidEntity;
             }
 
             const std::string shellName = "Shell_" + std::to_string(shellIndex);
-            auto& actor = scene.CreateActor(shellName, "Shell");
-            actor.SetParent(*parent);
-            D().topoGroupList.push_back(actor.GetEntity());
-            shellActor = &actor;
-            D().shellGroups[shellIndex] = actor.GetEntity();
+            shellEntity = scene->CreateEntity(shellName, "Shell");
+            ::Ecs::SetParent(*scene, shellEntity, parentEntity);
+            D().topoGroupList.push_back(shellEntity);
+            D().shellGroups[shellIndex] = shellEntity;
         }
 
-        // The shell actor is always freshly created during this rebuild, so
+        // The shell entity is always freshly created during this rebuild, so
         // its sub-groups are fresh as well. Faces and edges are separated into
-        // their own empty parent actors ("Faces" / "Edges") per shell.
-        auto* group = shellActor->GetChild(fallbackName);
-        if (!group) {
-            auto& actor = scene.CreateActor(fallbackName, "TopoGroup");
-            actor.SetParent(*shellActor);
-            D().topoGroupList.push_back(actor.GetEntity());
-            group = &actor;
+        // their own empty parent entities ("Faces" / "Edges") per shell.
+        ::Ecs::Entity group = ::Ecs::ChildEntityByName(*scene, shellEntity, fallbackName.c_str());
+        if (group.isNull()) {
+            group = scene->CreateEntity(fallbackName, "TopoGroup");
+            ::Ecs::SetParent(*scene, group, shellEntity);
+            D().topoGroupList.push_back(group);
         }
         return group;
     }
@@ -1163,7 +1196,7 @@ namespace Core::ECS::Components
 
     void CTopoShape::updateChildMesh()
     {
-        if (owner.GetScene() == nullptr) {
+        if (m_scene == nullptr) {
             // Detached: there is no row and no mesh to re-upload (the shape is discretized before
             // it is in a scene, and asking the scene then would dereference nothing).
             return;
@@ -1173,18 +1206,23 @@ namespace Core::ECS::Components
         for (int i = 0;i < D().curOpaqueChildMeshIndex.size();i++) {
 			int id = D().curOpaqueChildMeshIndex[i];
             if (id < static_cast<int>(D().faceActors.size())
-                && owner.GetScene()->GetEntityInfoManager().IsActive(D().faceActors[id])) {
+                && m_scene != nullptr
+                && m_scene->GetEntityInfoManager().IsActive(D().faceActors[id])) {
 				D().curOpaqueChildMesh.push_back(D().childMeshInfos[id]);
             }   
         }
         for (int i = 0; i < D().curTransparentChildMeshIndex.size(); i++) {
 			int id = D().curTransparentChildMeshIndex[i];
             if (id < static_cast<int>(D().faceActors.size())
-                && owner.GetScene()->GetEntityInfoManager().IsActive(D().faceActors[id])) {
+                && m_scene != nullptr
+                && m_scene->GetEntityInfoManager().IsActive(D().faceActors[id])) {
 				D().curTransparentChildMesh.push_back(D().childMeshInfos[id]);
             }
         }
-        auto model = Ecs::ModelOf(*owner.GetChild("AllFaces"));
+        if (m_scene == nullptr) {
+            return;
+        }
+        auto model = Ecs::ModelOf(*m_scene, ChildOf("AllFaces"));
         auto mesh = model->GetMesh(0);
         mesh->UploadIndices(D().curOpaqueChildMesh, 0);
         mesh->UploadIndices(D().curTransparentChildMesh, 1);
@@ -1210,7 +1248,7 @@ namespace Core::ECS::Components
         for (size_t i = 0; i < edgeCount; ++i) {
             bool visible = false;
             for (const ::Ecs::Entity leaf : D().edgeLeafActors[i]) {
-                if (owner.GetScene()->GetEntityInfoManager().IsActive(leaf)) {
+                if (m_scene == nullptr || m_scene->GetEntityInfoManager().IsActive(leaf)) {
                     visible = true;
                     break;
                 }
@@ -1245,7 +1283,7 @@ namespace Core::ECS::Components
         for (size_t i = 0; i < vertexCount; ++i) {
             bool visible = false;
             for (const ::Ecs::Entity leaf : D().vertexLeafActors[i]) {
-                if (owner.GetScene()->GetEntityInfoManager().IsActive(leaf)) {
+                if (m_scene == nullptr || m_scene->GetEntityInfoManager().IsActive(leaf)) {
                     visible = true;
                     break;
                 }
@@ -1260,4 +1298,25 @@ namespace Core::ECS::Components
         }
         D().vertexMesh->UploadIndices(visibleIndices, 0);
     }
+}
+
+namespace MOON
+{
+	Core::ECS::Components::CTopoShape* TopoShapeHandleOf(::Core::ECS::Actor* p_actor)
+	{
+		// The shape is the context's, keyed by entity (stage C of docs/FeatureRebuild.md): an editor
+		// object only names the entity. Kept while call sites still have one to hand.
+		if (p_actor == nullptr) {
+			return nullptr;
+		}
+		return MOON::EcsContext::Instance().FindTopoShape(p_actor->GetEntity());
+	}
+
+	Core::ECS::Components::CTopoShape* TopoShapeHandleOf(
+		Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+	{
+		// Asked by entity alone: no editor object takes part in finding a shape any more.
+		(void)p_scene;
+		return MOON::EcsContext::Instance().FindTopoShape(p_entity);
+	}
 }
