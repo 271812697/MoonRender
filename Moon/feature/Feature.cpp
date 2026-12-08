@@ -43,8 +43,8 @@ namespace MOON {
 		m_body = FeatureBody::Active();
 		if (m_body != nullptr) {
 			m_body->addFeature(this);
-			if (Core::ECS::Actor* bodyAnchor = m_body->GetAnchor()) {
-				::Ecs::SetParent(*m_scene, m_entity, bodyAnchor->GetEntity());
+			if (::Ecs::Entity const bodyNode = m_body->GetEntity(); !bodyNode.isNull()) {
+				::Ecs::SetParent(*m_scene, m_entity, bodyNode);
 			}
 		}
 		else {
@@ -64,7 +64,7 @@ namespace MOON {
 		// The render object goes with the entity - unless RemoveFromScene() already took it (the call
 		// sites remove and then delete). A pointer the scene no longer shows is not followed: a body
 		// node going away deletes the actors that hang under it, and that includes this one.
-		if (m_scene != nullptr && m_scene->GetActor(m_entity) != nullptr) {
+		if (m_scene != nullptr && m_scene->HasEntity(m_entity)) {
 			m_scene->RemoveEntity(m_entity);
 		}
 		if (m_body != nullptr) {
@@ -143,14 +143,14 @@ namespace MOON {
 
 	void Feature::RemoveFromScene()
 	{
-		// Out of the scene, and the render object is deleted here: every call site is on its way to
-		// deleting the feature (a cancel that drops a feature, a chain being removed, a document
-		// being closed), and the anchor's children - the three render anchors and the topology
-		// actors - are the scene's to delete ("Scene::RemoveActor" takes them along).
+		// Out of the scene: every call site is on its way to deleting the feature (a cancel that
+		// drops a feature, a chain being removed, a document being closed), and what hangs under
+		// the entity - the three render anchors and the topology entities - is the scene's to
+		// delete (RemoveEntity takes the children along).
 		GetTreeViewSync.Remove(m_entity);
-		if (m_scene != nullptr && m_scene->GetActor(m_entity) != nullptr) {
-			// The editor object and the shape go with the entity: the scene deletes the actor and
-			// tells the context, which releases the shape (stage C of docs/FeatureRebuild.md).
+		if (m_scene != nullptr && m_scene->HasEntity(m_entity)) {
+			// The shape goes with the entity: the scene tells the context, which releases it
+			// (stage C of docs/FeatureRebuild.md).
 			m_scene->RemoveEntity(m_entity);
 		}
 	}
@@ -163,6 +163,29 @@ namespace MOON {
 	}
 	bool Feature::execute()
 	{
+		// A shape of its own is not in the document - the file it was read from is - so a
+		// feature that has a file and no shape reads it again: that is what an opened
+		// document finds. A shape that is already there is left alone, because reading a
+		// STEP file is far too expensive to do on every recompute. Everything else (a
+		// feature whose operation is dispatched by type, see FeatureOps::Execute) never
+		// reaches this: it has no shape to import.
+		if (m_sourcePath.empty() || !FeatureOps::FeatureShape(*this).isNull()) {
+			return true;
+		}
+		try
+		{
+			FeatureOps::FeatureShape(*this).importStep(m_sourcePath.c_str());
+		}
+		catch (Base::Exception& e)
+		{
+			CORE_ERROR("[Import] {0} could not be read from {1}: {2}", GetName(), m_sourcePath, e.what());
+			return false;
+		}
+		catch (Standard_Failure& e)
+		{
+			CORE_ERROR("[Import] {0} could not be read from {1}: {2}", GetName(), m_sourcePath, e.GetMessageString());
+			return false;
+		}
 		return true;
 	}
 
@@ -273,10 +296,9 @@ namespace MOON {
 		data.referenceNames = m_referenceNames;
 
 		// Where an imported shape came from: a document cannot write a shape, it writes the
-		// file it was read from (see Feature3D).
-		if (auto* shape = dynamic_cast<Feature3D*>(this)) {
-			data.sourcePath = shape->GetSourcePath();
-		}
+		// file it was read from. Only the imported features carry a path, so the empty string
+		// is what every other feature writes (see Feature::execute).
+		data.sourcePath = m_sourcePath;
 	}
 	Part::TopoShape Feature::getWorldTopoShape()
 	{
@@ -353,6 +375,15 @@ namespace MOON {
 		}
 		FeatureOps::FeatureShape(*this).setShape(p_shape);
 	}
+	bool Feature::isRefineActive() const
+	{
+		// Refining merges the coplanar faces of a solid. A sketch's shape is the face its
+		// wires make, and everything built on it refers to the faces (and their mapped names)
+		// of that shape; refining it rewrote them, which is why SketcherFeature switched it
+		// off with an override of its own before the classes went away. The type in the row
+		// is what is left to ask.
+		return !FeatureOps::IsType(*this, "SketcherFeature");
+	}
 	void Feature::refineResultShape()
 	{
 		if (!isRefineActive() || FeatureOps::FeatureShape(*this).isNull()) {
@@ -392,10 +423,23 @@ namespace MOON {
 	}
 	Part::TopoShape Feature::getToolShape()
 	{
-		// The features that build something of their own fill `toolShape` in; everything
-		// else - sketches, datums, the transform features - has no material to transform
-		// on its own, and a shape that was never set is null.
-		return toolShape;
+		// What a pattern in its "feature" mode repeats is the material the operation added or
+		// took away - a pad's prism, a sweep, a blend - and the operations cache exactly that
+		// in `toolShape` (see FeatureOpsExtrude/Revolve/...::Execute). A feature that has no
+		// operation of its own is a shape that came from a file, or a primitive: its whole
+		// shape is its material. Everything else - a sketch, a datum, a transform feature -
+		// has none, and a pattern of one is refused (see TransformHelper).
+		//
+		// Both halves matter: reading the *result* shape of every feature (what the single
+		// Feature3D override did after stage S5, where every feature became that one class)
+		// made a pattern repeat the whole body instead of the feature on it.
+		if (!toolShape.isNull()) {
+			return toolShape;
+		}
+		if (FeatureOps::IsType(*this, "Feature3D")) {
+			return FeatureOps::FeatureShape(*this);
+		}
+		return Part::TopoShape();
 	}
 	Part::TopoShape Feature::resolveBaseSubShape(int p_index)
 	{
@@ -478,33 +522,5 @@ namespace MOON {
 		if (m_body != nullptr) {
 			m_body->populateFeature(this);
 		}
-	}
-	Part::TopoShape Feature3D::getToolShape() {
-		return FeatureOps::FeatureShape(*this);
-	}
-	bool Feature3D::execute()
-	{
-		// A shape of its own is not in the document - the file it was read from is - so a
-		// feature that has a file and no shape reads it again: that is what an opened
-		// document finds. A shape that is already there is left alone, because reading a
-		// STEP file is far too expensive to do on every recompute.
-		if (m_sourcePath.empty() || !FeatureOps::FeatureShape(*this).isNull()) {
-			return true;
-		}
-		try
-		{
-			FeatureOps::FeatureShape(*this).importStep(m_sourcePath.c_str());
-		}
-		catch (Base::Exception& e)
-		{
-			CORE_ERROR("[Import] {0} could not be read from {1}: {2}", GetName(), m_sourcePath, e.what());
-			return false;
-		}
-		catch (Standard_Failure& e)
-		{
-			CORE_ERROR("[Import] {0} could not be read from {1}: {2}", GetName(), m_sourcePath, e.GetMessageString());
-			return false;
-		}
-		return true;
 	}
 }

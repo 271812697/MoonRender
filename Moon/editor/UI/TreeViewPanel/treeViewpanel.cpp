@@ -20,6 +20,7 @@
 #include "core/log.h"
 #include "renderer/SceneView.h"
 #include <Core/SceneSystem/Scene.h>
+#include <Ecs/EntityInfoOps.h>
 #include <QFileSystemModel>
 #include <QAbstractItemModel>
 #include <QHeaderView>
@@ -47,19 +48,19 @@ namespace MOON {
 	}
 	namespace
 	{
-		/** The editor object an entity stands for. The CAD features are the only thing the
-		 * tree still asks for: their chain, their names and their bodies live outside the
-		 * ECS, and the menu is where they are edited.
+		/** The editor-facing name of an entity, read from the scene's info manager: the tree
+		 * asks "may this row be picked" by name, and there is no editor object to ask
+		 * (stage C of docs/FeatureRebuild.md).
 		 *
 		 * Read off the context's scene manager rather than the scene view: this is called
 		 * from the mouse handlers of a panel that exists before any viewport does. */
-		Core::ECS::Actor* ActorOf(::Ecs::Entity p_entity)
+		std::string EntityNameOf(::Ecs::Entity p_entity)
 		{
 			if (p_entity.isNull()) {
-				return nullptr;
+				return {};
 			}
 			auto* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
-			return scene != nullptr ? scene->GetActor(p_entity) : nullptr;
+			return scene != nullptr ? ::Ecs::NameOf(*scene, p_entity) : std::string();
 		}
 
 		/** The parent entity, read from the transform hierarchy (stage C of
@@ -321,8 +322,8 @@ namespace MOON {
 		QPoint posInItem = mousePos;
 		if (textRect.contains(posInItem)) {
 			const ::Ecs::Entity entity = EntityOf(index);
-			if (auto* actor = ActorOf(entity)) {
-				if (isEntityCheckAble(actor->GetName())) {
+			if (!entity.isNull()) {
+				if (isEntityCheckAble(EntityNameOf(entity))) {
 				   GetService(PropertyWidget).setSelectedEntity(entity);
                    emit setSelectEntity(entity);
 				}
@@ -357,10 +358,9 @@ namespace MOON {
 		if (!index.isValid()) {
 			return;
 		}
-		// The row names an entity; the menu edits what the editor object behind it holds,
-		// so it is resolved here - the one place that needs it.
+		// The row names an entity; everything the menu edits is that entity's rows or the
+		// feature/body that carries it (stage C of docs/FeatureRebuild.md: no editor object).
 		const ::Ecs::Entity clicked = EntityOf(index);
-		Core::ECS::Actor* actor = ActorOf(clicked);
 
 		// The feature the clicked row belongs to: a feature's own row carries it, and a
 		// row below it (a face, an edge, a render anchor) reaches it through its parents.
@@ -453,8 +453,8 @@ namespace MOON {
 			if (named != nullptr) {
 				renameTarget = named->GetEntity();
 			}
-			else if (clickedBody != nullptr && clickedBody->GetAnchor() != nullptr) {
-				renameTarget = clickedBody->GetAnchor()->GetEntity();
+			else if (clickedBody != nullptr && !clickedBody->GetEntity().isNull()) {
+				renameTarget = clickedBody->GetEntity();
 			}
 			if (!renameTarget.isNull() && mInternal->mModel != nullptr) {
 				mInternal->mModel->startRename(renameTarget);
@@ -638,11 +638,11 @@ namespace MOON {
 			return;
 		}
 		// Everything that was selected and is not in the scene any more has to leave
-		// the selection and the property panel as well, or they keep pointing at
-		// actors that were deleted.
+		// the selection and the property panel as well, or they keep naming entities
+		// that were removed.
 		bool lostSomething = false;
 		for (const SelectID& id : SelectionManager::instance().getSelect()) {
-			if (scene->GetActor(id.entity) == nullptr) {
+			if (!scene->HasEntity(id.entity)) {
 				lostSomething = true;
 				break;
 			}

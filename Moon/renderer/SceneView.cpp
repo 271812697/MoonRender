@@ -77,32 +77,19 @@ Editor::Panels::SceneView::SceneView
 	m_fallbackMaterial.SetMaterial(::Core::Global::ServiceLocator::Get<Editor::Core::Context>().shaderManager[":Shaders\\Unlit.shader"]);
 	m_fallbackMaterial.SetProperty("u_Diffuse", Maths::FVector4{ 1.f, 0.f, 1.f, 1.0f });
 	m_fallbackMaterial.SetProperty("u_DiffuseMap", static_cast<::Rendering::Resources::Texture*>(nullptr));
-	// The ID is kept: the event is static, and the listener has to be removed when this view
-	// goes (see the destructor).
-	m_actorDestroyedListener = ::Core::ECS::Actor::DestroyedEvent += [this](const ::Core::ECS::Actor& actor)
-		{
-			if (!m_highlightedEntity.isNull() && actor.GetEntity() == m_highlightedEntity)
-			{
-				m_highlightedEntity = ::Ecs::Entity{};
-			}
-		};
-}
-
-Editor::Panels::SceneView::~SceneView()
-{
-	// The destroyed event is static: the listener above captures `this`, and it is invoked
-	// for every actor that goes - including every actor of the scene, while the scene itself
-	// is being taken down. Left registered, it calls into a view that no longer exists and
-	// reads its members out of freed memory.
-	if (m_actorDestroyedListener.has_value())
-	{
-		::Core::ECS::Actor::DestroyedEvent -= *m_actorDestroyedListener;
-	}
 }
 
 void Editor::Panels::SceneView::Update(float p_deltaTime)
 {
 	AViewControllable::Update(p_deltaTime);
+	// The hover highlight is an entity id, and the entity behind it can be gone by the time this
+	// frame runs (the click that deletes the selection, a document reload). It used to be cleared
+	// through a static "actor destroyed" event; the id's generation answers the same question now
+	// (stage C of docs/FeatureRebuild.md).
+	if (!m_highlightedEntity.isNull() && !::Ecs::IsAlive(m_highlightedEntity))
+	{
+		m_highlightedEntity = ::Ecs::Entity{};
+	}
 	// Ahead of the early returns below: a pending fit belongs to the scene, not to the light
 	// rig, and a scene that has no rig yet still has to be framed.
 	TickRequestedFit();
@@ -231,7 +218,7 @@ Core::SceneSystem::Scene* Editor::Panels::SceneView::GetScene()
 	return m_sceneManager.GetCurrentScene();
 }
 
-void Editor::Panels::SceneView::FitToSelectedActor(const Maths::FVector3& dir)
+void Editor::Panels::SceneView::FitToSelectedEntity(const Maths::FVector3& dir)
 {
 	::Rendering::Geometry::BoundingSphere sphere;
 	if (!GetSelectionSphere(sphere))
@@ -360,7 +347,7 @@ bool Editor::Panels::SceneView::GetSceneSphere(
 	// TransformManager's columns (the actor's transform is the same row when attached).
 	auto const& renderables = scene->GetRenderableManager();
 	auto const& transforms = scene->GetTransformManager();
-	for (::Core::ECS::Entity entity : scene->GetEntities())
+	for (::Ecs::Entity entity : scene->GetEntities())
 	{
 		auto const renderable = renderables.GetInstance(entity);
 		if (!renderable) continue;
@@ -575,7 +562,7 @@ bool Editor::Panels::SceneView::HasModelToFrame()
 		return false;
 	}
 	auto const& renderables = scene->GetRenderableManager();
-	for (::Core::ECS::Entity entity : scene->GetEntities())
+	for (::Ecs::Entity entity : scene->GetEntities())
 	{
 		auto const renderable = renderables.GetInstance(entity);
 		if (!renderable) continue;
@@ -596,7 +583,7 @@ bool Editor::Panels::SceneView::HasTrianglesToQuery()
 		return false;
 	}
 	auto const& renderables = scene->GetRenderableManager();
-	for (::Core::ECS::Entity entity : scene->GetEntities())
+	for (::Ecs::Entity entity : scene->GetEntities())
 	{
 		auto const renderable = renderables.GetInstance(entity);
 		if (!renderable) continue;
@@ -733,7 +720,7 @@ bool Editor::Panels::SceneView::HasSelectedEntity()
 {
 	auto* scene = GetScene();
 	return scene != nullptr && !mTargetEntity.isNull()
-		&& scene->GetActor(mTargetEntity) != nullptr;
+		&& scene->HasEntity(mTargetEntity);
 }
 
 
@@ -759,7 +746,7 @@ Core::Rendering::SceneRenderer::SceneDescriptor Editor::Panels::SceneView::Creat
 
 void Editor::Panels::SceneView::DrawFrame()
 {
-	HandleActorPicking();
+	HandleEntityPicking();
 	Editor::Panels::AViewControllable::DrawFrame();
 }
 
@@ -768,7 +755,7 @@ bool IsResizing()
 	return false;
 }
 
-void Editor::Panels::SceneView::HandleActorPicking()
+void Editor::Panels::SceneView::HandleEntityPicking()
 {
 	ZoneScoped;
 

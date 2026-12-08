@@ -1,10 +1,9 @@
-// Headless benchmark for the refactored scene storage.
+// Headless benchmark for the scene storage.
 //
 // Same constraints as scene_test: links the real MoonRender library, no OpenGL context, so it can
-// run anywhere. It measures what the ECS refactor is about - creating entities, reading and
-// writing component data, looking components up by type, and destroying entities - at a scale
-// where the old "component lives in the Actor, lookup is a linear dynamic_cast scan" design
-// showed up in profiles.
+// run anywhere. It measures what the ECS rewrite is about - creating entities, reading and writing
+// the transform row, looking a row up, and removing entities - at a scale where per-object
+// bookkeeping used to show up in profiles.
 //
 // Build: see CMakeLists.txt (scene_bench target).
 
@@ -31,67 +30,6 @@ namespace
 
 int main(int argc, char** argv)
 {
-	if (argc > 1 && std::string(argv[1]) == "ctor")
-	{
-		// Isolate the Actor constructor (entity + transform member) from Scene::CreateActor.
-		const int n = argc > 2 ? std::atoi(argv[2]) : 20000;
-		static bool playing = false;
-		std::vector<Core::ECS::Actor*> actors;
-		actors.reserve(n);
-		auto s = Clock::now();
-		for (int i = 0; i < n; ++i)
-		{
-			actors.push_back(new Core::ECS::Actor(i, "A" + std::to_string(i), "Tag", playing));
-		}
-		auto e = Clock::now();
-		std::printf("new Actor x%d: %.2f ms (%.2f us/entity)\n", n, Ms(s, e), Ms(s, e) / n * 1000.0);
-
-		auto s2 = Clock::now();
-		for (Core::ECS::Actor* actor : actors)
-		{
-			delete actor;
-		}
-		auto e2 = Clock::now();
-		std::printf("delete Actor x%d: %.2f ms (%.2f us/entity)\n", n, Ms(s2, e2), Ms(s2, e2) / n * 1000.0);
-		std::fflush(stdout);
-		std::_Exit(0);
-	}
-
-	if (argc > 1 && (std::string(argv[1]) == "set" || std::string(argv[1]) == "add"))
-	{
-		// Split Scene::CreateActor into its two halves: attaching the transform to the manager
-		// (SetScene) and the scene bookkeeping (AddActor).
-		const bool onlySet = std::string(argv[1]) == "set";
-		const int n = argc > 2 ? std::atoi(argv[2]) : 20000;
-		static bool playing = false;
-		Ecs::ManagerSet managers;
-		Core::SceneSystem::Scene* scene = new Core::SceneSystem::Scene(managers);
-		std::vector<Core::ECS::Actor*> actors;
-		actors.reserve(n);
-		for (int i = 0; i < n; ++i)
-		{
-			actors.push_back(new Core::ECS::Actor(i, "A" + std::to_string(i), "Tag", playing));
-		}
-
-		auto s = Clock::now();
-		for (Core::ECS::Actor* actor : actors)
-		{
-			if (onlySet)
-			{
-				actor->SetScene(*scene);
-			}
-			else
-			{
-				scene->AddActor(actor);
-			}
-		}
-		auto e = Clock::now();
-		std::printf("%s x%d: %.2f ms (%.2f us/entity)\n", onlySet ? "SetScene" : "AddActor", n,
-			Ms(s, e), Ms(s, e) / n * 1000.0);
-		std::fflush(stdout);
-		std::_Exit(0);
-	}
-
 	const int count = argc > 1 ? std::atoi(argv[1]) : 20000;
 	if (count <= 0)
 	{
@@ -101,55 +39,57 @@ int main(int argc, char** argv)
 
 	Ecs::ManagerSet managers;
 	Core::SceneSystem::Scene* scene = new Core::SceneSystem::Scene(managers);
-	std::vector<Core::ECS::Actor*> actors;
-	actors.reserve(count);
+	Ecs::TransformManager& transforms = scene->GetTransformManager();
+	std::vector<::Ecs::Entity> entities;
+	entities.reserve(count);
 
-	// ---- create: entity + transform row + one component -----------------------------------
+	// ---- create: entity id + transform row + info row, then a component row on demand -------
 	auto t0 = Clock::now();
-	double tCreateActor = 0.0;
+	double tCreateEntity = 0.0;
 	double tAddComponent = 0.0;
 	double tSetTransform = 0.0;
 	for (int i = 0; i < count; ++i)
 	{
 		auto s0 = Clock::now();
-		Core::ECS::Actor& actor = scene->CreateActor("Actor" + std::to_string(i));
+		::Ecs::Entity const entity = scene->CreateEntity("Actor" + std::to_string(i));
 		auto s1 = Clock::now();
-		Ecs::EnsureRenderable(actor);
+		Ecs::EnsureRenderable(*scene, entity);
 		auto s2 = Clock::now();
-		actor.transform.SetLocalPosition({ static_cast<float>(i), 0.0f, 0.0f });
+		transforms.SetLocalPosition(
+			transforms.GetInstance(entity), { static_cast<float>(i), 0.0f, 0.0f });
 		auto s3 = Clock::now();
 
-		tCreateActor += Ms(s0, s1);
+		tCreateEntity += Ms(s0, s1);
 		tAddComponent += Ms(s1, s2);
 		tSetTransform += Ms(s2, s3);
-		actors.push_back(&actor);
+		entities.push_back(entity);
 	}
 	auto t1 = Clock::now();
 
 	// ---- read: world position out of the transform manager's row --------------------------
 	float sum = 0.0f;
-	for (Core::ECS::Actor* actor : actors)
+	for (::Ecs::Entity const entity : entities)
 	{
-		sum += actor->transform.GetWorldPosition().x;
+		sum += transforms.GetWorldPosition(transforms.GetInstance(entity)).x;
 	}
 	auto t2 = Clock::now();
 
 	// ---- write: local position into the row -----------------------------------------------
-	for (Core::ECS::Actor* actor : actors)
+	for (::Ecs::Entity const entity : entities)
 	{
-		actor->transform.SetLocalPosition({ 1.0f, 2.0f, 3.0f });
+		transforms.SetLocalPosition(transforms.GetInstance(entity), { 1.0f, 2.0f, 3.0f });
 	}
 	auto t3 = Clock::now();
 
 	// ---- type lookup: one hash + one index per component ----------------------------------
 	size_t found = 0;
-	for (Core::ECS::Actor* actor : actors)
+	for (::Ecs::Entity const entity : entities)
 	{
-		found += scene->GetRenderableManager().HasComponent(actor->GetEntity()) ? 1 : 0;
+		found += scene->GetRenderableManager().HasComponent(entity) ? 1 : 0;
 	}
 	auto t4 = Clock::now();
 
-	// ---- per-frame update: Scene::Update -> every actor's OnUpdate -> every component ------
+	// ---- per-frame update: the scene's own tick (the delayed destroys) ---------------------
 	constexpr int kFrames = 10;
 	auto u0 = Clock::now();
 	for (int f = 0; f < kFrames; ++f)
@@ -158,10 +98,10 @@ int main(int argc, char** argv)
 	}
 	auto u1 = Clock::now();
 
-	// ---- destroy: entity, component store row, transform row ------------------------------
-	for (Core::ECS::Actor* actor : actors)
+	// ---- destroy: every row of the entity, then its id ------------------------------------
+	for (::Ecs::Entity const entity : entities)
 	{
-		scene->DestroyActor(*actor);
+		scene->RemoveEntity(entity);
 	}
 	auto t5 = Clock::now();
 
@@ -177,7 +117,7 @@ int main(int argc, char** argv)
 	std::printf("  create    %8.2f ms  (%6.2f us/entity)\n", create, create / count * 1000.0);
 	if (argc > 2)
 	{
-		std::printf("    CreateActor    %8.2f ms (%6.2f us/entity)\n", tCreateActor, tCreateActor / count * 1000.0);
+		std::printf("    CreateEntity   %8.2f ms (%6.2f us/entity)\n", tCreateEntity, tCreateEntity / count * 1000.0);
 		std::printf("    AddComponent   %8.2f ms (%6.2f us/entity)\n", tAddComponent, tAddComponent / count * 1000.0);
 		std::printf("    SetLocalPos    %8.2f ms (%6.2f us/entity)\n", tSetTransform, tSetTransform / count * 1000.0);
 	}
@@ -187,7 +127,7 @@ int main(int argc, char** argv)
 	std::printf("  update    %8.3f ms/frame (%d frames, %.3f us/entity)\n", update, kFrames, update / count * 1000.0);
 	std::printf("  destroy   %8.2f ms  (%6.2f us/entity)\n", destroy, destroy / count * 1000.0);
 	std::printf("  entities left: %zu, transforms left: %zu\n",
-		scene->GetEntities().size(), scene->GetTransformManager().GetComponentCount());
+		scene->GetEntities().size(), transforms.GetComponentCount());
 
 	std::fflush(stdout);
 	std::_Exit(0);

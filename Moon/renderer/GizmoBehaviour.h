@@ -15,7 +15,7 @@ namespace Editor::Core
 	* Snapshot of the pose of the actor being manipulated.
 	*
 	* It used to be a copy of Maths::FTransform, which is no longer possible now that the
-	* transform lives in Core::ECS::TransformManager's SoA columns: the gizmo needs both the
+	* transform lives in Ecs::TransformManager's SoA columns: the gizmo needs both the
 	* local and the world TRS of the actor, so it just keeps the six values it reads.
 	*/
 	struct TransformPose

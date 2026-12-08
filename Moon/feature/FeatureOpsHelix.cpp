@@ -1,7 +1,7 @@
 // The helix, as an operation instead of a class.
 //
 // Same treatment as the pipe (see FeatureOpsPipe.cpp and stage "S5 wrap-up" of
-// docs/FeatureRebuild.md): the object in the chain is a plain Feature3D whose row says "Helix" or
+// docs/FeatureRebuild.md): the object in the chain is a plain Feature whose row says "Helix" or
 // "HelixCut", and this file is what those types do. Its twelve parameters are row values read
 // and written through the functions below; the modes themselves live in feature/HelixMode.h and
 // the line the axis may come from is the link row (AxisLinkData).
@@ -528,6 +528,12 @@ namespace MOON
 			SetIntOf(p_feature, FeatureKeys::kAddSubType, p_add_sub_type);
 		}
 
+		bool HelixIsSubtractive(Feature const& p_feature)
+		{
+			// What HelixFeature::isToolSubtractive() answered (a SubtractiveHelix cuts).
+			return HelixAddSubType(p_feature) == 1;
+		}
+
 		HelixMode HelixModeOf(Feature const& p_feature)
 		{
 			return static_cast<HelixMode>(IntOf(
@@ -672,10 +678,10 @@ namespace MOON
 		{
 			const int addSubType = HelixAddSubType(p_feature);
 			try {
-				Part::TopoShape baseShape;
-				if (p_feature.getBaseFeature() != nullptr) {
-					baseShape = p_feature.getBaseTopoShape();
-				}
+				// The body this helix grows out of, or the cut it makes: the base itself, or
+				// the first solid below it when the base is the profile sketch (see
+				// BaseSolidShape).
+				Part::TopoShape baseShape = BaseSolidShape(p_feature);
 
 				if (!normalizeParameters(p_feature)) {
 					return false;

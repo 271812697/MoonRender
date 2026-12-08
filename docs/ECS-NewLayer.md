@@ -1,5 +1,9 @@
 # 新 ECS 层（`Ecs`）
 
+> **历史文档（2026-12-08 注）**：这一层已经替换掉旧实现——`Core::ECS` 只剩 Moon 侧的
+> `Core::ECS::Components`（`CTopoShape` 句柄与 `HighLightOption`）；`Core/ECS` 下的实体别名和
+> manager 兼容头都已删除。当前状态见 `docs/FeatureRebuild.md` §4d.15。
+
 这是按 filament 形状重写的一层 ECS，**独立于旧的 `Core::ECS`**：旧代码先不动，工程照常编译，
 新层先自己跑通、自己验证，再逐块替换旧实现。
 

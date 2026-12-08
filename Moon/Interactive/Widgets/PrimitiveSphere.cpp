@@ -31,7 +31,7 @@ namespace MOON {
 		);
 		TopoDS_Shape ResultShape = mkSphere.Shape();
 	
-		auto topoActor = new Feature3D("SphereFeature", "Sphere");
+		auto topoActor = new Feature("SphereFeature", "Sphere");
 		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
 
 		topo.setShape(ResultShape,false);

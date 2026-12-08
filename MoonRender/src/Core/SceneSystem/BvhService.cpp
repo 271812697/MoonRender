@@ -11,6 +11,7 @@
 #include <Rendering/Context/Driver.h>
 #include <Rendering/Resources/Texture.h>
 #include <Ecs/MaterialOps.h>
+#include <Ecs/EntityInfoOps.h>
 #include <Core/Global/ServiceLocator.h>
 #include <Core/ResourceManagement/MaterialManager.h>
 #include <Core/ResourceManagement/ModelManager.h>
@@ -483,20 +484,23 @@ namespace Core::SceneSystem
 			// owns several domains, all sharing the same color), so reusing it here
 			// gives the path tracer the same per-solid coloring as the raster view.
 			std::vector<Maths::FVector4> meshDomainPalette;
-			// The mesh instance actor is the face mesh owner (e.g. the "AllFaces"
+			// The mesh instance's entity is the face mesh owner (e.g. the "AllFaces"
 			// child of a CTopoShape); its material carries the per-domain solid
-			// palette. Walk up to the parent if the actor itself has no material.
+			// palette. Walk up to the parent if the entity itself has no material.
 			for (auto& inst : triMeshInstances)
 			{
 				if (inst.meshID != i) continue;
-				auto actor = scene->GetActor(inst.entity);
-				if (!actor) break;
+				if (!scene->HasEntity(inst.entity)) break;
 				// The materials are a row of the scene's MaterialManager (stage S6); a topology
 				// leaf takes them from the anchor it hangs under.
-				auto* mat = Ecs::MaterialAtIndex(*actor, 0);
-				if (mat == nullptr && actor->GetParent() != nullptr)
+				auto* mat = Ecs::MaterialAtIndex(*scene, inst.entity, 0);
+				if (mat == nullptr)
 				{
-					mat = Ecs::MaterialAtIndex(*actor->GetParent(), 0);
+					::Ecs::Entity const parent = Ecs::ParentOf(*scene, inst.entity);
+					if (!parent.isNull())
+					{
+						mat = Ecs::MaterialAtIndex(*scene, parent, 0);
+					}
 				}
 				if (!mat) break;
 				auto prop = mat->GetProperty("domainColorTex");
@@ -752,11 +756,14 @@ namespace Core::SceneSystem
 				if (it.second.size() > 0) {
 					auto instanceId = it.first;
 					auto mid = triMeshInstances[instanceId].meshID;
-					auto actor = scene->GetActor(triMeshInstances[instanceId].entity);
-					if (actor != nullptr && actor->GetChild("AllFaces") != nullptr) {
-						auto* faces = actor->GetChild("AllFaces");
-						if (faces != nullptr) {
-							auto mat = Ecs::MaterialAtIndex(*faces, 0);
+					// The face anchor is a child entity of the shape, found by name; its material is
+					// the row the triangle table is written into.
+					::Ecs::Entity const faces = Ecs::ChildEntityByName(
+						*scene, triMeshInstances[instanceId].entity, "AllFaces");
+					if (!faces.isNull()) {
+						// No material row, nothing to write the table into.
+						if (Ecs::MaterialsOf(*scene, faces) != nullptr) {
+							auto mat = Ecs::MaterialAtIndex(*scene, faces, 0);
 							if (mat) {
 								mat->AddFeature("TRIANGLE_INFO");
 								auto& tfo=it.second;

@@ -41,7 +41,7 @@ Tools::Utils::OptRef<const Core::Rendering::PostProcess::PostProcessStack> FindP
 	// entity-first: the stack is a row of the world's PostProcessManager
 	auto const& stacks = p_scene.GetPostProcessManager();
 	auto const& infos = p_scene.GetEntityInfoManager();
-	for (Core::ECS::Entity entity : p_scene.GetEntities())
+	for (Ecs::Entity entity : p_scene.GetEntities())
 	{
 		auto const instance = stacks.GetInstance(entity);
 		if (!instance || !infos.IsActive(entity))

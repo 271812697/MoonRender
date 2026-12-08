@@ -3,8 +3,8 @@
 // The editor-facing facts of an entity, as free functions on rows.
 //
 // The name, the tag and the active flag are the EntityInfoManager's row; the parent/children are
-// the TransformManager's. Actor::Get/Set existed for both and is on its way out (stage C of
-// docs/FeatureRebuild.md), so the calls that only need the rows come here.
+// the TransformManager's. They used to be Actor::Get/Set and the class is gone now (stage C of
+// docs/FeatureRebuild.md), so this is the one way in.
 
 #include <Ecs/Entity.h>
 

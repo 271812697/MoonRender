@@ -744,16 +744,24 @@ namespace MOON
 			p_parent.InsertEndChild(node);
 		}
 
+		/** The same, for a body's node: its pose is the transform row of the body's entity
+		 * (stage C of docs/FeatureRebuild.md - the editor object that carried it is gone). */
 		void writePose(
 			tinyxml2::XMLElement& p_parent,
-			const Core::ECS::Components::CTransform& p_transform
+			Core::SceneSystem::Scene& p_scene,
+			::Ecs::Entity p_entity
 		)
 		{
+			Ecs::TransformManager const& transforms = p_scene.GetTransformManager();
+			Ecs::TransformManager::Instance const instance = transforms.GetInstance(p_entity);
+			if (instance == 0) {
+				return;
+			}
 			writePose(
 				p_parent,
-				p_transform.GetLocalPosition(),
-				p_transform.GetLocalRotation(),
-				p_transform.GetLocalScale());
+				transforms.GetLocalPosition(instance),
+				transforms.GetLocalRotation(instance),
+				transforms.GetLocalScale(instance));
 		}
 
 		/** The same, for a feature: its pose is the transform row of its entity, which is what
@@ -767,29 +775,37 @@ namespace MOON
 			writePose(p_parent, position, rotation, scale);
 		}
 
+		/** The same, for a body's node: the file's <Pose> is laid over the pose the entity's
+		 * transform row already has, one part at a time. */
 		void readPose(
 			const tinyxml2::XMLElement& p_node,
-			Core::ECS::Components::CTransform& p_transform
+			Core::SceneSystem::Scene& p_scene,
+			::Ecs::Entity p_entity
 		)
 		{
 			const tinyxml2::XMLElement* pose = p_node.FirstChildElement(kPose);
 			if (pose == nullptr) {
 				return;
 			}
+			Ecs::TransformManager& transforms = p_scene.GetTransformManager();
+			Ecs::TransformManager::Instance const instance = transforms.GetInstance(p_entity);
+			if (instance == 0) {
+				return;
+			}
 			const std::vector<double> position = getValues(*pose, "pos");
 			const std::vector<double> rotation = getValues(*pose, "rot");
 			const std::vector<double> scale = getValues(*pose, "scale");
 			if (position.size() >= 3) {
-				p_transform.SetLocalPosition(
-					Maths::FVector3(position[0], position[1], position[2]));
+				transforms.SetLocalPosition(
+					instance, Maths::FVector3(position[0], position[1], position[2]));
 			}
 			if (rotation.size() >= 4) {
-				p_transform.SetLocalRotation(
+				transforms.SetLocalRotation(instance,
 					Maths::FQuaternion(rotation[0], rotation[1], rotation[2], rotation[3]));
 			}
 			if (scale.size() >= 3) {
-				p_transform.SetLocalScale(
-					Maths::FVector3(scale[0], scale[1], scale[2]));
+				transforms.SetLocalScale(
+					instance, Maths::FVector3(scale[0], scale[1], scale[2]));
 			}
 		}
 
@@ -1632,13 +1648,12 @@ namespace MOON
 				node->SetAttribute(
 					"spine", indexOf(p_features, FeatureOps::PipeSpine(p_feature)));
 			}
-			if (auto* shape = dynamic_cast<Feature3D*>(&p_feature)) {
-				// The shape of a shape feature is not something a document can write: what
-				// is written for one is where the shape was read from, and the feature
-				// reads that file again when the document is opened (see Feature3D::execute).
-				if (!shape->GetSourcePath().empty()) {
-					node->SetAttribute("source", shape->GetSourcePath().c_str());
-				}
+			// The shape of a shape feature is not something a document can write: what is
+			// written for one is where the shape was read from, and the feature reads that
+			// file again when the document is opened (see Feature::execute). Only an
+			// imported feature carries a path; every other one writes nothing.
+			if (!p_feature.GetSourcePath().empty()) {
+				node->SetAttribute("source", p_feature.GetSourcePath().c_str());
 			}
 			// What the tree view's eye switched off is part of the document: a feature is
 			// hidden with its own flag, and everything under it (the render anchors and
@@ -1709,9 +1724,8 @@ namespace MOON
 				*feature, getText(*node, "tag", FeatureOps::FeatureTag(*feature).c_str()));
 			// A shape on its own carries the file it was read from - the file is all the
 			// document has of its shape, and the feature reads it again when it is built.
-			if (auto* shape = dynamic_cast<Feature3D*>(feature)) {
-				shape->SetSourcePath(getText(*node, "source", ""));
-			}
+			// Every feature takes the attribute; only an imported one ever has one.
+			feature->SetSourcePath(getText(*node, "source", ""));
 			readPose(*node, *feature);
 			readReferences(*node, *feature);
 			if (!readParameters(*node, *feature)) {
@@ -1907,8 +1921,8 @@ namespace MOON
 		// The node the features hang under comes before them: their own pose is
 		// relative to it, so it has to be in the file for a moved body to keep the
 		// place it was put in.
-		if (Core::ECS::Actor* anchor = p_body->GetAnchor()) {
-			writePose(*body, anchor->transform);
+		if (Core::SceneSystem::Scene* scene = p_body->GetScene()) {
+			writePose(*body, *scene, p_body->GetEntity());
 		}
 		for (Feature* feature : features) {
 			if (feature != nullptr) {
@@ -1990,8 +2004,8 @@ namespace MOON
 		}
 		// The copy is put where the body it came from sits, before its features are
 		// built: they hang under this node, so the node has to have its place first.
-		if (Core::ECS::Actor* anchor = newBody->GetAnchor()) {
-			readPose(*bodyNode, anchor->transform);
+		if (Core::SceneSystem::Scene* scene = newBody->GetScene()) {
+			readPose(*bodyNode, *scene, newBody->GetEntity());
 		}
 		if (!readBody(*bodyNode)) {
 			// Nothing of the copy survives when it cannot be built: the features it made go
@@ -2124,9 +2138,9 @@ namespace MOON
 			// built: they hang under the body's node, so its placement is what they
 			// are relative to and what has to be in place for them to come back where
 			// they were.
-			if (Core::ECS::Actor* anchor
-				= newBody != nullptr ? newBody->GetAnchor() : nullptr) {
-				readPose(*bodyNode, anchor->transform);
+			if (Core::SceneSystem::Scene* scene
+				= newBody != nullptr ? newBody->GetScene() : nullptr) {
+				readPose(*bodyNode, *scene, newBody->GetEntity());
 			}
 			if (!readBody(*bodyNode)) {
 				rollback();

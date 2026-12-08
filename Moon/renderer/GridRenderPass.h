@@ -3,7 +3,7 @@
 #include <Rendering/Entities/Camera.h>
 #include <Rendering/Features/DebugShapeRenderFeature.h>
 
-#include <Core/ECS/Actor.h>
+#include <Ecs/Entity.h>
 #include <Core/SceneSystem/SceneManager.h>
 #include <Ecs/RenderableOps.h>
 #include <Core/Resources/MaterialAsset.h>

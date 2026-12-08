@@ -16,7 +16,6 @@
 #include "Sketcher/SketcherObj.h"
 #include "core/log.h"
 
-#include <Core/ECS/Actor.h>
 #include <type_traits>
 #include <optional>
 #include <Eigen/Core>

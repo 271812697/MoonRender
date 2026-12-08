@@ -1,12 +1,11 @@
 #pragma once
 #include <memory>
-namespace Core::ECS {
-	class Actor;
-}
 #include <string>
 #include <vector>
 
 #include <Ecs/Entity.h>
+
+namespace Core::SceneSystem { class Scene; }
 
 namespace MOON { 
 	class Feature;
@@ -23,9 +22,6 @@ namespace MOON {
 		 * the scene has no body yet, in which case the caller makes one. */
 		static FeatureBody* Active();
 		static void SetActive(FeatureBody* p_body);
-		/** The body whose scene node p_anchor is, or null: the tree uses it to make the
-		 * body the user clicked the active one. */
-		static FeatureBody* Of(const Core::ECS::Actor* p_anchor);
 		/** The body with this entity, or null. A feature's body is an entity in its row
 		 * (FeatureData::body), so this is how it gets back to the editor object. */
 		static FeatureBody* OfEntity(::Ecs::Entity p_entity);
@@ -44,9 +40,10 @@ namespace MOON {
 		/** Renames the body: the name is what the tree shows it as and what a document
 		 * writes into its <Body> node, so the scene node is renamed with it. */
 		void SetName(const std::string& p_name);
-		/** The actor this body is shown as, and the parent its features hang under. It is
-		 * the body's own entity (BodyData::anchor), resolved through the scene. */
-		Core::ECS::Actor* GetAnchor() const;
+		/** The scene this body's node lives in, or null while there is none (a body made
+		 * before the viewport exists). The node itself is GetEntity(); the rows behind it
+		 * (pose, name) are asked of the scene's managers. */
+		Core::SceneSystem::Scene* GetScene() const;
 		/** The body's own entity - the scene node it is shown as, and the key of its row.
 		 * A null entity while the body has no node yet ("New Project" makes the first body
 		 * before the viewport exists). */

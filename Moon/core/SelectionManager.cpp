@@ -20,20 +20,19 @@ namespace MOON {
 			bool isEdge = false;
 			bool isVertex = false;
 		};
-		TopoSelectionInfo ResolveTopoSelection(::Core::ECS::Actor* actor)
+		TopoSelectionInfo ResolveTopoSelection(::Ecs::Entity leaf)
 		{
 			TopoSelectionInfo info;
-			if (!actor) {
+			if (leaf.isNull()) {
 				return info;
 			}
 			// Asked by entity: the name of a leaf, its ancestors and the shape it belongs to are all
-			// rows (stage C of docs/FeatureRebuild.md), so the pick resolution does not need the
-			// editor object beyond naming the entity.
+			// rows (stage C of docs/FeatureRebuild.md), so the pick resolution does not need an
+			// editor object at all.
 			Core::SceneSystem::Scene* scene = GetMainScene;
 			if (scene == nullptr) {
 				return info;
 			}
-			const ::Ecs::Entity leaf = actor->GetEntity();
 			const std::string name = Ecs::NameOf(*scene, leaf);
 			if (name.rfind("Face_", 0) == 0) {
 				info.isFace = true;
@@ -86,9 +85,11 @@ namespace MOON {
 			std::unordered_map<::Core::ECS::Components::CTopoShape*, int>selectEdgeMap;
 			std::unordered_map<::Core::ECS::Components::CTopoShape*, int>selectVertexMap;
 			for (auto& id : clearList) {
-				auto actor = GetMainScene->GetActor(id.entity);
-				if (actor) {
-					auto info = ResolveTopoSelection(actor);
+				if (GetMainScene == nullptr || !GetMainScene->HasEntity(id.entity)) {
+					continue;
+				}
+				{
+					auto info = ResolveTopoSelection(id.entity);
 					if (info.topo && info.childId != -1) {
 						if (info.isFace) {
 							selectFaceMap[info.topo] = 1;
@@ -131,9 +132,8 @@ namespace MOON {
 			clearPreselect();
 			mInternal->preSelect = id;
 			if (mInternal->preSelect.isValid()) {
-				auto actor = GetMainScene->GetActor(mInternal->preSelect.entity);
-				if (actor) {
-					auto info = ResolveTopoSelection(actor);
+				if (GetMainScene != nullptr && GetMainScene->HasEntity(mInternal->preSelect.entity)) {
+					auto info = ResolveTopoSelection(mInternal->preSelect.entity);
 					if (info.topo && info.childId != -1) {
 						if (info.isFace) {
 							info.topo->hoverChild(info.childId);
@@ -185,9 +185,11 @@ namespace MOON {
 			std::unordered_map<::Core::ECS::Components::CTopoShape*, std::vector<int>>selectEdgeMap;
 			std::unordered_map<::Core::ECS::Components::CTopoShape*, std::vector<int>>selectVertexMap;
 			for (auto& id:mInternal->selectIDs) {
-				auto actor = GetMainScene->GetActor(id.entity);
-				if (actor) {
-					auto info = ResolveTopoSelection(actor);
+				if (GetMainScene == nullptr || !GetMainScene->HasEntity(id.entity)) {
+					continue;
+				}
+				{
+					auto info = ResolveTopoSelection(id.entity);
 					if (info.topo && info.childId != -1) {
 						if (info.isFace) {
 							selectFaceMap[info.topo].push_back(info.childId);
@@ -220,9 +222,8 @@ namespace MOON {
 	void SelectionManager::clearPreselect()
 	{
 		if (mInternal->preSelect.isValid()) {
-			auto actor=GetMainScene->GetActor(mInternal->preSelect.entity);
-			if (actor) {
-				auto info = ResolveTopoSelection(actor);
+			if (GetMainScene != nullptr && GetMainScene->HasEntity(mInternal->preSelect.entity)) {
+				auto info = ResolveTopoSelection(mInternal->preSelect.entity);
 				if (info.topo) {
 					if (info.isFace) {
 						info.topo->clearHover();

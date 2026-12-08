@@ -1,7 +1,7 @@
 // The datum line, as an operation instead of a class.
 //
 // Same treatment as the thickness (see FeatureOpsThickness.cpp and stage "S5 wrap-up" of
-// docs/FeatureRebuild.md): the object in the chain is a plain Feature3D whose row says
+// docs/FeatureRebuild.md): the object in the chain is a plain Feature whose row says
 // "DatumLineFeature", and this file is what that type does.
 
 #include "TopoShape.h"

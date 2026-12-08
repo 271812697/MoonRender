@@ -70,20 +70,20 @@ namespace MOON
 				|| p_reference.rfind("Vertex_", 0) == 0;
 		}
 
-		/** The feature an actor of the selection stands for, and the sub-shape reference
+		/** The feature an entity of the selection stands for, and the sub-shape reference
 		 * it was picked as. A feature picked in the tree (a sketch, say) *is* the feature
 		 * - there is no reference - while a face or an edge picked in the viewport is a
 		 * leaf below one, which is what ViewTool::GetEntityBasedFeature resolves. */
-		Feature* featureOfSelectedActor(Core::ECS::Actor& p_actor, std::string& p_reference)
+		Feature* FeatureOfSelectedEntity(::Ecs::Entity p_entity, std::string& p_reference)
 		{
 			p_reference.clear();
 			// By entity (feature/FeatureOps.h): a row in the tree or a picked leaf is an entity,
 			// and a feature is that entity - not the actor the row happens to be drawn through.
-			if (Feature* feature = FeatureOps::FeatureOfEntity(p_actor.GetEntity())) {
+			if (Feature* feature = FeatureOps::FeatureOfEntity(p_entity)) {
 				return feature;
 			}
 			Feature* feature = nullptr;
-			if (ViewTool::GetEntityBasedFeature(p_actor.GetEntity(), feature, p_reference)) {
+			if (ViewTool::GetEntityBasedFeature(p_entity, feature, p_reference)) {
 				return feature;
 			}
 			return nullptr;
@@ -384,12 +384,11 @@ namespace MOON
 		}
 		int added = 0;
 		for (const SelectID& id : SelectionManager::instance().getSelect()) {
-			Core::ECS::Actor* actor = scene->GetActor(id.entity);
-			if (actor == nullptr) {
+			if (!scene->HasEntity(id.entity)) {
 				continue;
 			}
 			std::string reference;
-			Feature* feature = featureOfSelectedActor(*actor, reference);
+			Feature* feature = FeatureOfSelectedEntity(id.entity, reference);
 			if (feature == nullptr || feature == &loft) {
 				continue;
 			}

@@ -1,7 +1,7 @@
 // The circular pattern, as an operation instead of a class.
 //
 // Same treatment as the mirror (see FeatureOpsMirror.cpp and stage "S5 wrap-up" of
-// docs/FeatureRebuild.md): the object in the chain is a plain Feature3D whose row says
+// docs/FeatureRebuild.md): the object in the chain is a plain Feature whose row says
 // "PolarPatternFeature", and this file is what that type does. The axis is the geometry row of
 // feature/FeatureGeomData.h (double precision); the originals are the RepeatData link row.
 

@@ -210,8 +210,8 @@ namespace MOON
 	{
 		auto& view = GetService(Editor::Panels::SceneView);
 		auto scene = view.GetScene();
-		// By entity: the preview is an entity, and RemoveEntity takes the editor object and the
-		// shape with it (the scene tells the context, see Scene::SetEntityRemovedHook).
+		// By entity: the preview is an entity, and RemoveEntity takes its rows (and the shape,
+		// through the scene's removed hook) with it.
 		::Ecs::Entity const preview = scene->FindEntityByName("DatumLinePreview");
 		if (!preview.isNull()) {
 			GetTreeViewSync.Remove(preview);

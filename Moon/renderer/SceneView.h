@@ -22,12 +22,14 @@ namespace Editor::Panels
 		SceneView(
 			const std::string& p_title
 		);
-		~SceneView();
+		~SceneView() = default;
 
 		virtual void Update(float p_deltaTime) override;
 		virtual void InitFrame() override;
 		virtual ::Core::SceneSystem::Scene* GetScene();
-		void FitToSelectedActor(const Maths::FVector3& dir);
+		/** Fits the selection (an entity's shape, not an object: stage C of
+		 * docs/FeatureRebuild.md), looking from p_dir. */
+		void FitToSelectedEntity(const Maths::FVector3& dir);
 		/** Fits whatever the view is about to work on - the selection, or the whole
 		 * scene when there is no selection or it cannot be framed - and looks from
 		 * p_dir. Used by the view cube faces, which must do something on every click. */
@@ -117,7 +119,7 @@ namespace Editor::Panels
 		/** True when some model in the scene holds a triangle mesh with bounds, i.e. when a
 		 * scene query build would have something to index. */
 		bool HasTrianglesToQuery();
-		void HandleActorPicking();
+		void HandleEntityPicking();
 		/** Applies a pick result to the hover / selection state. */
 		void ApplyPickResult(const Rendering::PickingRenderPass::PickingResult& p_result);
 		/** Synchronous click pick against the picking target drawn this frame. */
@@ -170,10 +172,5 @@ namespace Editor::Panels
 		int m_fitFramesLeft = 0;
 		/** Run in the frame the pending fit happened; may be empty. */
 		std::function<void()> m_onFitted;
-
-		/** The view's subscription to Actor::DestroyedEvent, which is static: it has to be
-		 * removed when the view goes, or the event keeps calling into a view that is not
-		 * there any more (see the destructor). */
-		std::optional<Tools::Eventing::ListenerID> m_actorDestroyedListener;
 	};
 }

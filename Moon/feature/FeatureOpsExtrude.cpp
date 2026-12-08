@@ -1,7 +1,7 @@
 // The pad (an extrusion of a profile), as an operation instead of a class.
 //
 // Same treatment as the pipe (see FeatureOpsPipe.cpp and stage "S5 wrap-up" of
-// docs/FeatureRebuild.md): the object in the chain is a plain Feature3D whose row says "Pad" or
+// docs/FeatureRebuild.md): the object in the chain is a plain Feature whose row says "Pad" or
 // "Pocket", and this file is what those types do. Its seven parameters are row values read and
 // written through the functions below; the direction is the geometry row and the "up to face"
 // reference is the link row (UpToFaceData).
@@ -150,6 +150,13 @@ namespace MOON
 			SetIntOf(p_feature, FeatureKeys::kAddSubType, p_add_sub_type);
 		}
 
+		bool ExtrudeIsSubtractive(Feature const& p_feature)
+		{
+			// What ExtrudeFeature::isToolSubtractive() answered: a pocket takes its prism away,
+			// and a pattern of one has to cut it out of the base rather than fuse it in.
+			return ExtrudeAddSubType(p_feature) == 1;
+		}
+
 		Feature* ExtrudeUpToFaceFeature(Feature& p_feature)
 		{
 			UpToFaceData* row
@@ -258,27 +265,19 @@ namespace MOON
 			const double angleRev = ExtrudeAngleRev(p_feature);
 			try {
 				Part::TopoShape face = ProfileFace(p_feature);
-				Part::TopoShape baseShape;
-				if (p_feature.getBaseFeature() != nullptr) {
-					baseShape = p_feature.getBaseTopoShape();
-					// Only a solid can be given more material. A pad that grows out of a sketch has
-					// that sketch as its base - it is the last feature in the chain, and it is the
-					// profile - and the sketch's shape is a face: fusing a face with the prism asked
-					// the kernel for an impossible boolean, which comes back empty and was reported
-					// as "Null shape" (op=FUS), failing every first pad on a sketch. A base with no
-					// solid in it is no base.
-					bool baseHasSolid = false;
-					if (!baseShape.isNull()) {
-						for (TopExp_Explorer it(baseShape.getShape(), TopAbs_SOLID);
-							it.More(); it.Next()) {
-							baseHasSolid = true;
-							break;
-						}
-					}
-					if (!baseHasSolid) {
-						baseShape = Part::TopoShape();
-					}
+				if (face.isNull()) {
+					// ProfileFace said why (no sketch, no sub-shape of the base, or a vertex):
+					// a prism made from an empty profile only throws a "Null shape" from the
+					// kernel, which points at the wrong place.
+					return false;
 				}
+				// The shape this pad grows out of, or cuts into. The base is normally the body
+				// below it (a face of it was picked), but a pad made from a sketch has that
+				// sketch as its base - the sketch is the profile - and a sketch's shape is a
+				// face, not material. The body the sketch was drawn on is further down the
+				// chain, and that is what the boolean needs: BaseSolidShape() walks to it, and
+				// answers with nothing for a first pad on a sketch that has no body below.
+				Part::TopoShape baseShape = BaseSolidShape(p_feature);
 
 				// The face the pad extrudes to, when it has one. The reference is resolved
 				// again here, so a recompute (or a document that was just read back) extrudes
@@ -539,6 +538,18 @@ namespace MOON
 								p_feature.GetName());
 							return false;
 						}
+					}
+					if (resShape.isNull()) {
+						// The boolean came back empty (a pocket that misses the body, a pad whose
+						// prism does not meet it). Committing that would leave the feature - and
+						// everything built on it - without a shape, which reads as "the model
+						// disappeared"; keeping the previous shape and saying why is better.
+						CORE_ERROR(
+							"{0}: the {1} and the shape below it do not meet - nothing was "
+							"built",
+							p_feature.GetName(),
+							addSubType == 0 ? "pad" : "pocket");
+						return false;
 					}
 					p_feature.setResultShape(resShape);
 					return true;

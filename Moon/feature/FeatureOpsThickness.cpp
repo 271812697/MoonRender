@@ -2,7 +2,7 @@
 //
 // This is the first of the thirteen feature classes to be dissolved into data plus a
 // function (stage "S5 wrap-up" of docs/FeatureRebuild.md): the object in the chain is a plain
-// Feature3D whose row says "ThicknessFeature", and this file is what that type does. The body
+// Feature whose row says "ThicknessFeature", and this file is what that type does. The body
 // below is the class's execute(), moved; the parameters it used to read through accessors on
 // the class are read once, off the row, at the top.
 

@@ -13,6 +13,7 @@
 #include "renderer/SceneView.h"
 #include "Interactive/Im3DRenderer.h"
 #include "Core/Global/ServiceLocator.h"
+#include <Ecs/EntityInfoOps.h>
 
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
@@ -897,15 +898,17 @@ namespace MOON {
         if (picked == nullptr || picked->isNull()) {
             return false;
         }
-        ::Core::SceneSystem::Scene* scene = m_sceneView->GetScene(); ::Core::ECS::Actor* actor = scene != nullptr ? scene->GetActor(*picked) : nullptr; if (actor == nullptr) { return false; }
+        ::Core::SceneSystem::Scene* scene = m_sceneView->GetScene();
+        if (scene == nullptr || !scene->HasEntity(*picked)) { return false; }
+        ::Ecs::Entity const pickedEntity = *picked;
 
         Feature* source = nullptr;
         std::string reference;
-        if (!ViewTool::GetEntityBasedFeature(actor != nullptr ? actor->GetEntity() : ::Ecs::Entity{}, source, reference)) {
+        if (!ViewTool::GetEntityBasedFeature(pickedEntity, source, reference)) {
             CORE_WARN(
                 "[ExternalGeo] '{0}' does not belong to a feature, so it cannot be "
                 "referenced",
-                actor->GetName());
+                Ecs::NameOf(*scene, pickedEntity));
             return false;
         }
         if (!isSubShapeReference(reference)) {

@@ -646,7 +646,7 @@ void Editor::Panels::PreviewView::BuildPreviewMesh()
 	::Rendering::Resources::Model* previous = m_previewModel.release();
 	m_previewModel = std::move(model);
 
-	if (m_previewActor != nullptr)
+	if (!m_previewActor.isNull())
 	{
 		// Normalize with the mesh's own bounds, not with numbers picked per mesh: a loaded asset
 		// is authored at whatever scale and origin it happens to have (Filament's sphere is
@@ -658,13 +658,15 @@ void Editor::Panels::PreviewView::BuildPreviewMesh()
 		const float scale = extent > 1.0e-4f ? 2.0f / extent : 1.0f;
 		const Maths::FVector3 center = (bounds.pmin + bounds.pmax) * 0.5f;
 
-		m_previewActor->transform.SetLocalScale({ scale, scale, scale });
+		Ecs::TransformManager& transforms = m_scene.GetTransformManager();
+		Ecs::TransformManager::Instance const instance = transforms.GetInstance(m_previewActor);
+		transforms.SetLocalScale(instance, { scale, scale, scale });
 		// Put the mesh's centre at the orbit centre, so orbiting turns around the object.
-		m_previewActor->transform.SetLocalPosition(
-			{ -center.x * scale, -center.y * scale, -center.z * scale });
+		transforms.SetLocalPosition(
+			instance, { -center.x * scale, -center.y * scale, -center.z * scale });
 
 		// The model of the preview target is a row of the scene's RenderableManager (stage S6).
-		Ecs::SetModel(*m_previewActor, m_previewModel.get());
+		Ecs::SetModel(m_scene, m_previewActor, m_previewModel.get());
 	}
 
 	delete previous;
@@ -672,25 +674,23 @@ void Editor::Panels::PreviewView::BuildPreviewMesh()
 
 void Editor::Panels::PreviewView::BuildScene()
 {
-	using namespace ::Core::ECS::Components;
-
-	// The actor that shows the material. The model goes on its renderable row first (stage S6:
+	// The entity that shows the material. The model goes on its renderable row first (stage S6:
 	// the row, not a component), the material renderer reads it while constructing.
-	m_previewActor = &m_scene.CreateActor("Preview Target");
-	Ecs::SetModel(*m_previewActor, m_previewModel.get());
-	Ecs::EnsureMaterials(*m_previewActor);
+	m_previewActor = m_scene.CreateEntity("Preview Target");
+	Ecs::SetModel(m_scene, m_previewActor, m_previewModel.get());
+	Ecs::EnsureMaterials(m_scene, m_previewActor);
 
 	// The rig the scene view builds around its focus (see SceneView::Update): a key, a fill and
 	// two rims, plus a head light on the camera. Only the intensities live here - the positions
 	// are recomputed around the camera in UpdateLightRig.
 	auto addPointLight = [this](const char* p_name, float p_intensity)
 	{
-		auto& actor = m_scene.CreateActor(p_name);
+		::Ecs::Entity const entity = m_scene.CreateEntity(p_name);
 		// A light is a row of the scene's LightManager (stage S6 of docs/FeatureRebuild.md): the
 		// component class that used to make one, and carried its type, is gone.
 		Ecs::LightManager& lights = m_scene.GetLightManager();
-		lights.Create(actor.GetEntity(), m_scene.GetTransformManager());
-		::Rendering::Entities::Light& light = lights.GetLight(lights.GetInstance(actor.GetEntity()));
+		lights.Create(entity, m_scene.GetTransformManager());
+		::Rendering::Entities::Light& light = lights.GetLight(lights.GetInstance(entity));
 		light.type = ::Rendering::Settings::ELightType::POINT;
 		light.intensity = p_intensity;
 		// No attenuation: the rig should light the sphere from a direction. With the distance
@@ -698,7 +698,7 @@ void Editor::Panels::PreviewView::BuildScene()
 		// the material looks.
 		light.constant = 1.0f;
 		light.quadratic = 0.0f;
-		return &actor;
+		return entity;
 	};
 
 	// Filament's material preview is a sun plus the studio IBL, with no point fill: the key,
@@ -715,13 +715,14 @@ void Editor::Panels::PreviewView::BuildScene()
 	// matches the viewport's. It does not cast shadows here: the preview has no scene to receive
 	// them, and its shadow map only produced self-shadowing acne on the ball (black speckles).
 	m_scene.AddDefaultLights();
-	if (auto* defaultLight = m_scene.FindActorByTag("DirectionalLight"))
+	::Ecs::Entity const defaultLight = m_scene.FindEntityByTag("DirectionalLight");
+	if (!defaultLight.isNull())
 	{
 		Ecs::LightManager& lights = m_scene.GetLightManager();
-		if (lights.HasComponent(defaultLight->GetEntity()))
+		if (lights.HasComponent(defaultLight))
 		{
 			Rendering::Entities::Light& light =
-				lights.GetLight(lights.GetInstance(defaultLight->GetEntity()));
+				lights.GetLight(lights.GetInstance(defaultLight));
 			// Filament's preview sun: 40000 lux against its 20000 IBL. Filament's camera
 			// exposure is 2.604e-5 (1/125s, f/16, ISO 100), so the sun reaches the shader as
 			// 40000 * 2.604e-5 = 1.042. Moon's tonemapper applies its own 1.2 exposure after
@@ -730,8 +731,9 @@ void Editor::Panels::PreviewView::BuildScene()
 			light.intensity = 0.87f;
 			light.color = { 1.0f, 0.912f, 0.787f };
 			light.castShadows = false;
-			defaultLight->transform.SetLocalRotation(Maths::FQuaternion::LookAt(
-				{ -0.35f, -0.85f, -0.55f }, { 0.0f, 1.0f, 0.0f }));
+			Ecs::TransformManager& transforms = m_scene.GetTransformManager();
+			transforms.SetLocalRotation(transforms.GetInstance(defaultLight),
+				Maths::FQuaternion::LookAt({ -0.35f, -0.85f, -0.55f }, { 0.0f, 1.0f, 0.0f }));
 		}
 	}
 	// Tone mapping, gamma correction and the rest of the stack: without it the frame would
@@ -743,15 +745,16 @@ void Editor::Panels::PreviewView::BuildScene()
 	// material look the same), and the neutral tone curve clips a rough metal's environment to
 	// flat white. A preview needs one constant studio exposure, so the material is judged by its
 	// own values.
-	if (auto* stackActor = m_scene.FindActorByTag("PostProcessStack"))
+	::Ecs::Entity const stackEntity = m_scene.FindEntityByTag("PostProcessStack");
+	if (!stackEntity.isNull())
 	{
-		// The stack is a row of the scene's PostProcessManager, keyed by the actor's entity
-		// (stage S6 of docs/FeatureRebuild.md): no component to ask for it.
+		// The stack is a row of the scene's PostProcessManager, keyed by the entity (stage S6 of
+		// docs/FeatureRebuild.md): no component to ask for it.
 		Ecs::PostProcessManager& stacks = m_scene.GetPostProcessManager();
-		if (stacks.HasComponent(stackActor->GetEntity()))
+		if (stacks.HasComponent(stackEntity))
 		{
 			::Core::Rendering::PostProcess::PostProcessStack& stack =
-				stacks.GetStack(stacks.GetInstance(stackActor->GetEntity()));
+				stacks.GetStack(stacks.GetInstance(stackEntity));
 
 			stack.Get<::Core::Rendering::PostProcess::BloomEffect,
 				::Core::Rendering::PostProcess::BloomSettings>().enabled = false;
@@ -828,9 +831,9 @@ void Editor::Panels::PreviewView::UpdateLightRig()
 	const Maths::FMatrix4 cameraToWorld = Maths::FMatrix4::Inverse(
 		Maths::FMatrix4::CreateCameraView(cameraPosition, Maths::FVector3::Zero, worldUp));
 
-	auto place = [&](::Core::ECS::Actor* p_light, float p_elevationDegrees, float p_azimuthDegrees)
+	auto place = [&](::Ecs::Entity p_light, float p_elevationDegrees, float p_azimuthDegrees)
 	{
-		if (p_light == nullptr)
+		if (p_light.isNull())
 		{
 			return;
 		}
@@ -843,7 +846,8 @@ void Editor::Panels::PreviewView::UpdateLightRig()
 			std::cos(elevation) * std::cos(azimuth) };
 
 		const Maths::FVector3 world = Maths::FMatrix4::MulPoint(cameraToWorld, direction * distance);
-		p_light->transform.SetWorldPosition(world - cameraPosition);
+		Ecs::TransformManager& transforms = m_scene.GetTransformManager();
+		transforms.SetWorldPosition(transforms.GetInstance(p_light), world - cameraPosition);
 	};
 
 	// The scene view's compass: key above and slightly to the side, fill from below, two rims
@@ -852,9 +856,10 @@ void Editor::Panels::PreviewView::UpdateLightRig()
 	place(m_fillLight, -75.0f, 10.0f);
 	place(m_rimLightRight, 0.0f, 110.0f);
 	place(m_rimLightLeft, 0.0f, -110.0f);
-	if (m_headLight != nullptr)
+	if (!m_headLight.isNull())
 	{
-		m_headLight->transform.SetWorldPosition(cameraPosition);
+		Ecs::TransformManager& transforms = m_scene.GetTransformManager();
+		transforms.SetWorldPosition(transforms.GetInstance(m_headLight), cameraPosition);
 	}
 }
 
@@ -862,7 +867,7 @@ void Editor::Panels::PreviewView::SetMaterial(::Core::Resources::MaterialAsset* 
 {
 	m_material = p_material;
 
-	if (m_previewActor == nullptr || Ecs::MaterialsOf(*m_previewActor) == nullptr)
+	if (m_previewActor.isNull() || Ecs::MaterialsOf(m_scene, m_previewActor) == nullptr)
 	{
 		return;
 	}
@@ -882,11 +887,11 @@ void Editor::Panels::PreviewView::SetMaterial(::Core::Resources::MaterialAsset* 
 
 		// Fill every slot: a loaded model (the material sphere) may split its geometry by
 		// material, and the preview shows the same material on all of it.
-		Ecs::FillWithMaterial(*m_previewActor, *m_previewInstance);
+		Ecs::FillWithMaterial(m_scene, m_previewActor, *m_previewInstance);
 	}
 	else
 	{
-		Ecs::RemoveAllMaterials(*m_previewActor);
+		Ecs::RemoveAllMaterials(m_scene, m_previewActor);
 	}
 }
 

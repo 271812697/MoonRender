@@ -37,7 +37,7 @@ namespace MOON {
 		BRepPrimAPI_MakeCylinder mkCylinder(radiusTop, height);
 		TopoDS_Shape ResultShape = mkCylinder.Shape();
 	
-		auto topoActor = new Feature3D("CylinderFearture", "Cylinder");
+		auto topoActor = new Feature("CylinderFearture", "Cylinder");
 		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
 
 		topo.setShape(ResultShape,false);

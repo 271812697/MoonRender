@@ -29,15 +29,15 @@ namespace MOON {
 	protected:
 		std::vector<WidgetProperty*>mProperties;
 	};
-	class ActorPropertyComponent :public PropertyComponent
+	/** One section of the inspector: a fact kept in a manager row, keyed by an entity
+	 * (stage C of docs/FeatureRebuild.md - there is no object to ask for a name, so the
+	 * section names itself). */
+	class EntityPropertyComponent :public PropertyComponent
 	{
 	public:
 
-		/** A section for a fact kept in a manager row (or an actor handle), keyed by an entity
-		 * (stage S6 of docs/FeatureRebuild.md). There is no component object to ask for a name,
-		 * so the section names itself. */
-		ActorPropertyComponent(::Ecs::Entity p_entity, const QString& p_name);
-		virtual ~ActorPropertyComponent() ;
+		EntityPropertyComponent(::Ecs::Entity p_entity, const QString& p_name);
+		virtual ~EntityPropertyComponent() ;
 		virtual QString getComponentName()override;
 	protected:
 		::Ecs::Entity m_entity;

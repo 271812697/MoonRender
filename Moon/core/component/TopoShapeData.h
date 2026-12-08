@@ -2,12 +2,11 @@
 
 // The state of one topology shape, owned by Part::TopoShapeManager (see TopoShapeManager.h).
 //
-// It used to be `CTopoShapeInternal`, a pimpl inside the component. The component is a handle
-// now: while it is attached to a scene the state lives in the manager's row, and while it is
-// not, the component keeps a copy in its staging member - exactly the shape Core::ECS::CCamera
-// and the other ECS-backed components have.
+// It used to be `CTopoShapeInternal`, a pimpl inside the component. CTopoShape is a handle now:
+// while it is attached to a scene the state lives in the manager's row, and while it is not, the
+// handle keeps a copy in its staging member.
 //
-// This header is where the type has to live because the component declares the staging member
+// This header is where the type has to live because the handle declares the staging member
 // by value (well, by unique_ptr); the behaviour that works on this data stays on CTopoShape.
 
 #include <Ecs/Entity.h>               // ::Ecs::Entity (the topology leaves are entities)

@@ -12,6 +12,7 @@
 #include "core/Global/ServiceLocator.h"
 #include "editor/UI/TreeViewPanel/treesync.h"
 #include <Ecs/MaterialOps.h>
+#include <Ecs/EntityInfoOps.h>
 #include <renderer/SceneView.h>
 namespace MOON {
     // ?? STEP ????????
@@ -135,7 +136,7 @@ namespace MOON {
 		}
 
         void ReadSTEP(const char* filePath, Core::SceneSystem::Scene* scene) {
-            auto topoActor = new Feature3D("Feature", "Feature");
+            auto topoActor = new Feature("Feature", "Feature");
             // Where the shape came from is what a document writes for it: a shape on its
             // own is not something a document can hold, so the file is kept on the
             // feature and it is read again when the document is opened.
@@ -184,16 +185,16 @@ namespace MOON {
 				std::cout << "[Mesh] ????: " << path << std::endl;
 				return;
 			}
-			auto&parent=scene->CreateActor();
-			GetTreeViewSync.Add(parent.GetEntity());
+			::Ecs::Entity const parent = scene->CreateEntity("");
+			GetTreeViewSync.Add(parent);
 			if (domains.size() > 0) {
 				for (int i = 0;i < domains.size();i++) {
-					auto& actor = scene->CreateActor("Domain_" + std::to_string(i));
-					actor.SetParent(parent);
+					::Ecs::Entity const actor = scene->CreateEntity("Domain_" + std::to_string(i));
+					Ecs::SetParent(*scene, actor, parent);
 					auto faceModel = new ::Rendering::Resources::Model(std::string("_faceModel") + std::to_string(i));
 
 					// The model is a row of the scene's RenderableManager (stage S6).
-					Ecs::SetModel(actor, faceModel);
+					Ecs::SetModel(*scene, actor, faceModel);
 					std::vector<::Rendering::Geometry::Vertex> meshVertices;
 					meshVertices.reserve(domains[i].vertex.size());
 					for (const auto& source : domains[i].vertex)
@@ -221,11 +222,11 @@ namespace MOON {
 						::Rendering::Settings::EPrimitiveMode::TRIANGLES);
 
 					// The model the row holds (stage S6): the same one Ecs::SetModel above put there.
-					Ecs::ModelOf(actor)->AddMesh(mesh);
-					Ecs::ModelOf(actor)->computeBoxAndShpere();
+					Ecs::ModelOf(*scene, actor)->AddMesh(mesh);
+					Ecs::ModelOf(*scene, actor)->computeBoxAndShpere();
 
-					Ecs::SetMaterialInstanceAtIndex(actor, 0, LoadTestMat()->CreateInstance());
-					GetTreeViewSync.Add(actor.GetEntity());
+					Ecs::SetMaterialInstanceAtIndex(*scene, actor, 0, LoadTestMat()->CreateInstance());
+					GetTreeViewSync.Add(actor);
 				}
 			}
         }

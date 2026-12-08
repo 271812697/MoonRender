@@ -46,7 +46,7 @@ namespace MOON {
 			BRepPrimAPI_MakeCone mkCone(radiusBottom, radiusTop, height);
 			ResultShape = mkCone.Shape();
 		}
-		auto topoActor = new Feature3D("ConeFeature", "Cone");
+		auto topoActor = new Feature("ConeFeature", "Cone");
 		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
 
 		topo.setShape(ResultShape, false);

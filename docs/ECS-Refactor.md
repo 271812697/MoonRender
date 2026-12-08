@@ -1,5 +1,10 @@
 # ECS 重构：从「Actor 拥有组件」到 filament 形状
 
+> **历史文档（2026-12-08 注）**：这里记录的是"数据层搬迁"那一阶段（`Actor` 还在、组件还在）的过程与实测数据。
+> 终点比本文写的更远：`Actor` 与组件层已经**删除**，编辑器只剩 entity + manager 行。
+> 当前状态见 `docs/FeatureRebuild.md` §4d.15 和 `docs/ECS-C阶段交接.md` §7；本文里"`Actor` 保留为句柄"
+> 之类的结论已不再成立。
+
 目标：`Actor` 退化为 entity id 句柄，组件数据由各类型 manager 以 SoA 拥有，
 调用链变成 `Entity → Instance → SoA 列`。参考 filament 的 `SingleInstanceComponentManager`
 与 `FTransformManager`。

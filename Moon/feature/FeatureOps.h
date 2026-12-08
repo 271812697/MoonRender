@@ -43,11 +43,6 @@ namespace Core::ECS::Components
 	class CTopoShape;
 }
 
-namespace Core::ECS
-{
-	class Actor;
-}
-
 namespace MOON
 {
 	class SketcherObj;
@@ -305,6 +300,9 @@ namespace MOON
 		/// 0 adds material (pad), 1 takes it away (pocket).
 		int ExtrudeAddSubType(Feature const& p_feature);
 		void SetExtrudeAddSubType(Feature& p_feature, int p_add_sub_type);
+		/** True for a pocket: what a pattern picks its cut/fuse from (see
+		 * TransformHelper::BuildFeatureModeResult). */
+		bool ExtrudeIsSubtractive(Feature const& p_feature);
 		Feature* ExtrudeUpToFaceFeature(Feature& p_feature);
 		std::string ExtrudeUpToFaceReference(Feature const& p_feature);
 		std::vector<std::string> ExtrudeUpToFaceNames(Feature const& p_feature);
@@ -328,6 +326,8 @@ namespace MOON
 		bool ExecuteHelix(Feature& p_feature);
 		int HelixAddSubType(Feature const& p_feature);
 		void SetHelixAddSubType(Feature& p_feature, int p_add_sub_type);
+		/// True for a helix that cuts (AdditiveHelix vs SubtractiveHelix).
+		bool HelixIsSubtractive(Feature const& p_feature);
 		HelixMode HelixModeOf(Feature const& p_feature);
 		void SetHelixMode(Feature& p_feature, HelixMode p_mode);
 		HelixAxisMode HelixAxisModeOf(Feature const& p_feature);
@@ -363,6 +363,8 @@ namespace MOON
 		bool ExecutePipe(Feature& p_feature);
 		int PipeAddSubType(Feature const& p_feature);
 		void SetPipeAddSubType(Feature& p_feature, int p_add_sub_type);
+		/// True for a subtractive pipe (a groove).
+		bool PipeIsSubtractive(Feature const& p_feature);
 		PipeMode PipeModeOf(Feature const& p_feature);
 		void SetPipeMode(Feature& p_feature, PipeMode p_mode);
 		PipeTransition PipeTransitionOf(Feature const& p_feature);
@@ -404,6 +406,17 @@ namespace MOON
 		 * centre of the profile), and a type whose class is gone cannot offer the method the
 		 * class used to have. */
 		Part::TopoShape ProfileFace(Feature& p_feature);
+		/** The solid a profile-based feature is built on: the first shape down the base chain
+		 * that holds a solid.
+		 *
+		 * A pad or a pocket made from a sketch has the sketch as its base (the sketch is its
+		 * profile), and a sketch's shape is the face its wires made - not material. The body
+		 * the sketch was drawn on is further down the chain (the sketch's own base), and that
+		 * is what the boolean needs. A base that holds a solid answers immediately, so the
+		 * common case - a feature built on a picked face of the body - does not walk at all.
+		 * @return an empty shape when no feature below holds a solid (a first pad on a sketch
+		 *         that was drawn on a datum plane, say). */
+		Part::TopoShape BaseSolidShape(Feature& p_feature);
 		/** The feature a scene entity is, in any body - nullptr when it is not one.
 		 *
 		 * The lookup the editor needs when all it has is an entity (a picked actor's, a tree
@@ -413,9 +426,9 @@ namespace MOON
 		Feature* FeatureOfEntity(::Ecs::Entity p_entity);
 
 		// ---- the pose of a feature, read from its entity -------------------------------
-		// The transform rows live in the scene's Ecs::TransformManager, keyed by entity
-		// (Core/ECS/Components/CTransform.h is a handle into them) - so a feature's pose does
-		// not need the actor, which is what stage S4 of docs/FeatureRebuild.md needs.
+		// The transform rows live in the scene's Ecs::TransformManager, keyed by entity, so a
+		// feature's pose does not need an editor object at all (stage C of
+		// docs/FeatureRebuild.md: there is none any more).
 		/// The feature's local matrix; identity when it has no scene or no transform row.
 		Maths::FMatrix4 FeatureLocalMatrix(Feature const& p_feature);
 		// ---- and the shape and the name, the same way ---------------------------------

@@ -2,7 +2,6 @@
 #include <Rendering/Data/BufferObject.h>
 #include <Rendering/Data/PipelineState.h>
 #include <atomic>
-#include <Core/ECS/Actor.h>
 #include <Core/Resources/MaterialAsset.h>
 #include <Ecs/Entity.h>
 #include "GizmoBehaviour.h"

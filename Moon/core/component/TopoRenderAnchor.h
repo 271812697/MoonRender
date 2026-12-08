@@ -14,11 +14,6 @@
 
 namespace Core::SceneSystem { class Scene; }
 
-namespace Core::ECS
-{
-	class Actor;
-}
-
 namespace MOON
 {
 	namespace TopoRenderAnchor

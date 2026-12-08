@@ -1,7 +1,7 @@
 // The chamfer, as an operation instead of a class.
 //
 // Same treatment as the fillet (see FeatureOpsFillet.cpp and stage "S5 wrap-up" of
-// docs/FeatureRebuild.md): the object in the chain is a plain Feature3D whose row says
+// docs/FeatureRebuild.md): the object in the chain is a plain Feature whose row says
 // "ChamferFeature", and this file is what that type does. Its twelve parameters are read and
 // written through the functions below, which the panels and the document use as well.
 

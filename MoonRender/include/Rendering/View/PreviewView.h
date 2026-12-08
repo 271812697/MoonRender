@@ -10,9 +10,6 @@
 namespace Core::Resources {
 	class Material;
 }
-namespace Core::ECS {
-	class Actor;
-}
 
 namespace Editor::Panels
 {
@@ -82,16 +79,17 @@ namespace Editor::Panels
 		 * whichever side the camera orbits to. */
 		void UpdateLightRig();
 
-		/** The mesh, owned here; the actor below points at it. */
+		/** The mesh, owned here; the preview target below draws it. */
 		std::unique_ptr<::Rendering::Resources::Model> m_previewModel;
 		EPreviewMesh m_previewMesh = EPreviewMesh::SPHERE;
-		/** All owned by m_scene. */
-		::Core::ECS::Actor* m_previewActor = nullptr;
-		::Core::ECS::Actor* m_keyLight = nullptr;
-		::Core::ECS::Actor* m_fillLight = nullptr;
-		::Core::ECS::Actor* m_rimLightRight = nullptr;
-		::Core::ECS::Actor* m_rimLightLeft = nullptr;
-		::Core::ECS::Actor* m_headLight = nullptr;
+		/** The entities of the preview scene: the target and the light rig (stage C of
+		 * docs/FeatureRebuild.md - a view of a scene, keyed by entity). */
+		::Ecs::Entity m_previewActor;
+		::Ecs::Entity m_keyLight;
+		::Ecs::Entity m_fillLight;
+		::Ecs::Entity m_rimLightRight;
+		::Ecs::Entity m_rimLightLeft;
+		::Ecs::Entity m_headLight;
 		::Core::Resources::MaterialAsset* m_material = nullptr;
 		/** The instance the preview draws with. An instance, not the asset: the CAD mesh needs a
 		 * domain colour table on the material, and that must not be written into the asset the

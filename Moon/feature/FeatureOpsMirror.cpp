@@ -1,7 +1,7 @@
 // The mirror, as an operation instead of a class.
 //
 // Same treatment as the fillet (see FeatureOpsFillet.cpp and stage "S5 wrap-up" of
-// docs/FeatureRebuild.md): the object in the chain is a plain Feature3D whose row says
+// docs/FeatureRebuild.md): the object in the chain is a plain Feature whose row says
 // "MirrorFeature", and this file is what that type does. The plane is the geometry row of
 // feature/FeatureGeomData.h (double precision, because a gp_Ax2 in a row vector would be
 // rounded); the originals are the RepeatData link row.

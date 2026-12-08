@@ -600,7 +600,7 @@ namespace
 		const auto& lightManager = p_scene.GetLightManager();
 		const auto& infos = p_scene.GetEntityInfoManager();
 
-		for (Core::ECS::Entity entity : p_scene.GetEntities())
+		for (Ecs::Entity entity : p_scene.GetEntities())
 		{
 			auto const instance = lightManager.GetInstance(entity);
 			if (!instance) continue;
@@ -624,7 +624,7 @@ namespace
 		auto const& infos = p_scene.GetEntityInfoManager();
 		auto const& probeManager = p_scene.GetReflectionProbeManager();
 		auto& transforms = p_scene.GetTransformManager();
-		for (Core::ECS::Entity entity : p_scene.GetEntities())
+		for (Ecs::Entity entity : p_scene.GetEntities())
 		{
 			auto const instance = probeManager.GetInstance(entity);
 			if (!instance || !infos.IsActive(entity))
@@ -760,8 +760,6 @@ SceneRenderer::SceneDrawablesDescriptor Core::Rendering::SceneRenderer::ParseSce
 {
 	ZoneScoped;
 
-	using namespace Core::ECS::Components;
-
 	// Containers for the parsed drawables. The previous frame's count is used as
 	// a reserve hint so the vector does not have to grow (and relocate every
 	// Drawable, each of which owns heap backed descriptor storage) while filling.
@@ -771,15 +769,14 @@ SceneRenderer::SceneDrawablesDescriptor Core::Rendering::SceneRenderer::ParseSce
 	const auto& scene = p_input.scene;
 
 	// Iterate the ECS side: the scene's entity list, then the managers' rows, all keyed by the
-	// same entity. Nothing below reads a component object: the model, the bounds, the material
-	// list, the visibility flags, the user matrix and the world matrix are columns. The actor is
-	// only asked the two things the ECS has no data for yet - whether the entity is active, and
-	// its tag (the editor object still owns those).
+	// same entity. Nothing below reads a component object or an editor object: the model, the
+	// bounds, the material list, the visibility flags, the user matrix, the world matrix, the
+	// active flag and the tag are columns of the managers (stage C of docs/FeatureRebuild.md).
 	const auto& renderables = scene.GetRenderableManager();
 	const auto& transforms = scene.GetTransformManager();
 	const auto& materialRenderers = scene.GetMaterialRendererManager();
 
-	for (Core::ECS::Entity entity : scene.GetEntities())
+	for (Ecs::Entity entity : scene.GetEntities())
 	{
 		auto const instance = renderables.GetInstance(entity);
 		if (!instance) continue;
@@ -909,8 +906,6 @@ SceneRenderer::SceneFilteredDrawablesDescriptor Core::Rendering::SceneRenderer::
 )
 {
 	ZoneScoped;
-
-	using namespace Core::ECS::Components;
 
 	SceneFilteredDrawablesDescriptor output;
 

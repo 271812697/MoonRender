@@ -1,7 +1,7 @@
 // The loft, as an operation instead of a class.
 //
 // Same treatment as the thickness and the datum line (see FeatureOpsThickness.cpp and stage
-// "S5 wrap-up" of docs/FeatureRebuild.md): the object in the chain is a plain Feature3D whose
+// "S5 wrap-up" of docs/FeatureRebuild.md): the object in the chain is a plain Feature whose
 // row says "LoftFeature", and this file is what that type does. Its sections and its profile
 // are links, read out of the rows here - and the body the feature belongs to is asked as well,
 // because a task panel rolls features out of the scene while it is open.
@@ -211,10 +211,10 @@ namespace MOON
 		const bool ruled = data != nullptr && data->Flag("ruled", false);
 		const bool closed = data != nullptr && data->Flag("closed", false);
 		try {
-			Part::TopoShape baseShape;
-			if (p_feature.getBaseFeature() != nullptr) {
-				baseShape = p_feature.getBaseTopoShape();
-			}
+			// The body this loft grows out of, or the cut it makes: the base itself, or the
+			// first solid below it when the base is one of the section sketches (see
+			// BaseSolidShape).
+			Part::TopoShape baseShape = BaseSolidShape(p_feature);
 
 			const std::vector<Feature*> all = AllSections(p_feature);
 			if (all.size() < 2) {

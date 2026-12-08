@@ -419,7 +419,7 @@ namespace Core::ECS::Components
                         domainIndex++;
                         D().domainIndexToFaceChildIndex[i] = domainIndex;
                         DomainIndexToi[domainIndex] = i;
-						ZoneScopedN("CreateActor");
+						ZoneScopedN("CreateLeafEntity");
                         // A leaf is an entity: the shape gives it its own name and its picking id,
                         // and the group it hangs under is a parent row (stage C of
                         // docs/FeatureRebuild.md - no editor object takes part).
@@ -843,7 +843,7 @@ namespace Core::ECS::Components
         std::vector<::Ecs::Entity> toDestroy;
         const auto collectLeaves = [&scene, &toDestroy](const auto& p_entities) {
             for (const ::Ecs::Entity entity : p_entities) {
-                if (!entity.isNull() && scene.GetActor(entity) != nullptr) {
+                if (!entity.isNull() && scene.HasEntity(entity)) {
                     toDestroy.push_back(entity);
                 }
             }
@@ -855,7 +855,7 @@ namespace Core::ECS::Components
         std::vector<::Ecs::Entity> solids;
         std::vector<::Ecs::Entity> fallbacks;
         for (const ::Ecs::Entity entity : D().topoGroupList) {
-            if (!entity.isNull() && scene.GetActor(entity) != nullptr) {
+            if (!entity.isNull() && scene.HasEntity(entity)) {
                 const std::string& tag = scene.GetEntityInfoManager().GetTag(entity);
                 if (tag == "Shell") {
                     shells.push_back(entity);
@@ -871,7 +871,7 @@ namespace Core::ECS::Components
         toDestroy.insert(toDestroy.end(), shells.begin(), shells.end());
         toDestroy.insert(toDestroy.end(), solids.begin(), solids.end());
         toDestroy.insert(toDestroy.end(), fallbacks.begin(), fallbacks.end());
-        // By entity: RemoveEntity takes the editor object and tells the Moon side, so the shape row
+        // By entity: RemoveEntity releases the rows and tells the Moon side, so the shape row
         // of a leaf does not outlive it (stage C of docs/FeatureRebuild.md).
         for (const ::Ecs::Entity entity : toDestroy) {
             scene.RemoveEntity(entity);

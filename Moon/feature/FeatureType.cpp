@@ -22,14 +22,10 @@ namespace MOON
 		}
 
 		// A shape on its own - an imported one, or a primitive - is what is left when nothing
-		// more specific matched: every feature that produces a solid derives from this, so the
-		// check has to come after all of them. What a document writes for one is where its
-		// shape came from (see MoonDocument::writeFeature): without a type of its own an
-		// imported shape was left out of the file, and every feature built on it - a pad on
-		// one of its faces - came back pointing at the wrong place in the chain.
-		if (dynamic_cast<const Feature3D*>(p_feature) != nullptr) {
-			return "Feature3D";
-		}
-		return nullptr;
+		// more specific matched: without a type of its own an imported shape was left out of
+		// the document, and every feature built on it - a pad on one of its faces - came back
+		// pointing at the wrong place in the chain. (There is one class for every feature now;
+		// what makes this one a "Feature3D" is that its row carries no more specific type.)
+		return "Feature3D";
 	}
 }

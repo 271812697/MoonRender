@@ -258,11 +258,12 @@ namespace MOON {
 		}
 		auto& view = GetService(Editor::Panels::SceneView);
 		auto scene = view.GetScene();
-		auto preActor = scene->FindActorByName("TopoShapePreview");
-		if (preActor) {
-			GetTreeViewSync.Remove(preActor->GetEntity());
-			scene->RemoveActor(preActor);
-			delete preActor;
+		// The preview shape is a node of the scene, found by name and removed by entity
+		// (stage C of docs/FeatureRebuild.md).
+		auto preShape = scene != nullptr ? scene->FindEntityByName("TopoShapePreview") : ::Ecs::Entity{};
+		if (!preShape.isNull()) {
+			GetTreeViewSync.Remove(preShape);
+			scene->RemoveEntity(preShape);
 		}
 	}
 	void ShapeHelper::rollBackToBase()

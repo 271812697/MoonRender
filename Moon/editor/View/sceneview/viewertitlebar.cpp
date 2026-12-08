@@ -152,9 +152,8 @@ namespace MOON {
 			if (view.HasSelectedEntity()) {
 				// The materials of the selection are a row of the scene's MaterialManager (stage S6).
 				auto* scene = view.GetScene();
-				auto* selected = scene != nullptr ? scene->GetActor(view.GetSelectedEntity()) : nullptr;
-				if (selected != nullptr) {
-					auto mat = Ecs::MaterialAtIndex(*selected, 0);
+				if (scene != nullptr) {
+					auto mat = Ecs::MaterialAtIndex(*scene, view.GetSelectedEntity(), 0);
 					if (mat&&mat->SupportsFeature("WITH_EDGE")) {
 						mat->EnableFeature("WITH_EDGE",value);
 					}

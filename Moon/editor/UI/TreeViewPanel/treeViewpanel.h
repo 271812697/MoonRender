@@ -5,9 +5,6 @@
 
 #include <Ecs/Entity.h>
 
-namespace Core::ECS {
-	class Actor;
-}
 namespace MOON {
 	class TreeViewPanel;
 	class Feature;

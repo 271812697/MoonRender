@@ -2,6 +2,8 @@
 
 > 基于仓库 `https://github.com/271812697/MoonRenderToy.git` 的当前代码（commit `702fe053`）整理。
 > 本文覆盖四个 CMake 目标：`Moon`（Qt 应用）、`MoonRender`（渲染静态库）、`MoonGeometry`（OCC 几何静态库）、`MoonTracer`（路径追踪渲染器）。
+>
+> **状态（2026-12-08，ECS 重写完成）**：`Actor` 与组件层（`AComponent`/`ComponentStore`/`ComponentRegistry`）已删除，编辑器只剩 entity + manager 行（`docs/FeatureRebuild.md` §4d.15）。§2.1、§2.2、§5.5–§5.7、§6、§7.1 已按新模型更新；别的章节若还提到 "Actor/组件"，以 `docs/FeatureRebuild.md` 为准。
 
 ---
 
@@ -40,7 +42,7 @@ MoonRenderToy 是一个基于 **Qt + OpenGL** 的实时渲染器/编辑器，同
 
 | 命名空间 | 内容 |
 | --- | --- |
-| `Core::ECS` | Actor、AComponent 及全部组件 |
+| `Ecs` | entity 与全部 manager 行（`Ecs::Scene`、`ManagerSet`、`TransformManager`…） |
 | `Core::SceneSystem` | Scene、SceneManager、BVH 服务 |
 | `Core::Rendering` | SceneRenderer、可见性标志、后处理栈 |
 | `Core::ResourceManagement` | 模型/纹理/着色器/材质资源管理器 |
@@ -55,79 +57,80 @@ MoonRenderToy 是一个基于 **Qt + OpenGL** 的实时渲染器/编辑器，同
 | `Maths` | FVector2/3/4、FMatrix3/4、FQuaternion、FTransform |
 | `Tools` | 事件、IniFile、时钟、工具类 |
 
-### 2.1 ECS：Actor 与组件
+### 2.1 ECS：entity + manager 行
 
-#### `Core::ECS::Actor`
-
-场景中的实体，生命周期由 `Scene` 管理。主要接口：
+实体是**一个 32 位 id**（17 位索引 + 15 位 generation，`utils::Entity`，与 Filament 一致），没有对象；一个实体"有什么"是各 manager 里按 entity 存的**行**。旧的对象层（`Actor`）和组件层（`AComponent`/`ComponentStore`/`ComponentRegistry`）已经删除（`docs/FeatureRebuild.md` §4d.15）。
 
 ```cpp
-T& AddComponent<T>(Args&&...);          // 添加组件
-bool RemoveComponent<T>();              // 移除组件
-T* GetComponent<T>() const;             // 查询组件
-std::vector<std::shared_ptr<AComponent>>& GetComponents();
+// 身份
+Ecs::Entity e = scene->CreateEntity("Wall");   // id + transform 行 + info 行
 
-void SetName/SetTag/SetActive(...);
-void SetParent(Actor&); void DetachFromParent();
-std::vector<Actor*>& GetChildren();
+// 数据：manager 按 entity 取 instance，再取行
+Ecs::TransformManager& transforms = scene->GetTransformManager();
+auto i = transforms.GetInstance(e);
+transforms.SetLocalPosition(i, {0, 1, 0});
 
-// 生命周期回调
-void OnAwake(); void OnStart(); void OnEnable(); void OnDisable();
-void OnDestroy(); void OnUpdate(float); void OnFixedUpdate(float); void OnLateUpdate(float);
-
-// 事件
-static Event<Actor&> CreatedEvent, DestroyedEvent;
-Event<AComponent&> ComponentAddedEvent, ComponentRemovedEvent;
+// 名字/标签/可见性：EntityInfoManager 的行
+scene->GetEntityInfoManager().SetName(e, "Wall");
+::Ecs::SetActiveRecursive(*scene, e, false);   // 自己和所有后代
 ```
 
-#### `Core::ECS::Components::AComponent`
-
-组件基类，虚函数：
-
-```cpp
-virtual void OnAwake() {}
-virtual void OnStart() {}
-virtual void OnEnable() {}
-virtual void OnDisable() {}
-virtual void OnDestroy() {}
-virtual void OnUpdate(float p_deltaTime) {}
-virtual void OnFixedUpdate(float p_deltaTime) {}
-virtual void OnLateUpdate(float p_deltaTime) {}
-virtual std::string GetName() = 0;
-```
-
-#### 内置组件
-
-| 组件 | 说明 |
+| manager（引擎侧，`Ecs::`） | 行 |
 | --- | --- |
-| `CTransform` | 局部/世界位置、旋转、缩放；父子变换；`GetWorldMatrix()`、`GetLocalMatrix()` |
-| `CCamera` | 相机：FOV、near/far、clear color、投影模式、视锥剔除开关 |
-| `CLight`（基类） | 颜色、强度 |
-| `CDirectionalLight` | 平行光：阴影开关、阴影区域大小、是否跟随相机 |
-| `CPointLight` | 点光源 |
-| `CSpotLight` | 聚光灯 |
-| `CAmbientBoxLight` / `CAmbientSphereLight` | 环境光（Box/Sphere） |
-| `CModelRenderer` | 挂接 `Rendering::Resources::Model*`，视锥剔除行为（网格包围盒/自定义包围球） |
-| `CMaterialRenderer` | 材质列表（最多 `kMaxMaterialCount`），`FillWithMaterial`、`SetMaterialAtIndex` |
-| `CPostProcessStack` | 后处理栈（Bloom/FXAA/Tonemapping/AutoExposure） |
-| `CReflectionProbe` | 反射探针 |
-| `CTopoRenderAnchor` | 拓扑形状的渲染锚点：`AllFaces`/`AllEdges`/`AllVertices` 三个子 Actor 上的标记，记着自己画的是哪一层，拾取 pass 靠它选 fallback 材质状态（原 `CBatchMesh*` 已删除） |
+| `TransformManager` | 局部/世界 TRS、矩阵、父子链表（12 列 SoA） |
+| `RenderableManager` | 模型指针、包围盒、视锥剔除行为 |
+| `MaterialManager` | 材质实例列表、user matrix、可见性 flags |
+| `LightManager` | 灯的类型/强度/颜色/衰减/阴影 |
+| `CameraManager` | FOV、near/far、投影模式、剔除开关 |
+| `PostProcessManager` | Bloom/FXAA/Tonemapper/AutoExposure 的 stack |
+| `ReflectionProbeManager` | 反射探针（cubemap、capture 状态） |
+| `EntityInfoManager` | 名字、标签、自身可见性 |
+
+| manager（Moon 侧，`MOON::EcsContext`） | 行 |
+| --- | --- |
+| `TopoShapeManager` | 一个实体的拓扑形状（`Part::TopoShapeData`） |
+| `EcsManager<FeatureData>` / `<BodyData>` | 特征、身体 |
+| `EcsManager<RepeatData>` / `<SectionsData>` / `<AxisLinkData>` / `<UpToFaceData>` / `<SketchData>` / `<DirectionData>` / `<AxisData>` / `<PlaneData>` | 各特征的链接与几何参数 |
+
+行上的操作是自由函数（`MoonRender/include/Ecs/`）：`EntityInfoOps.h`（名字/标签/激活/父子）、`MaterialOps.h`、`RenderableOps.h`；拾取解码用 `Scene::EntityOfEntityIndex`（像素里存的是**索引 + 1**，不是 32 位 id）。
 
 ### 2.2 场景系统
 
 #### `Core::SceneSystem::Scene`
 
+一个场景就是一组 entity；行归 `Ecs::ManagerSet`（进程级，引擎持有），场景只负责成员表、延迟销毁和 BVH。
+
 ```cpp
-Scene();
-Actor& CreateActor();                               // 创建 Actor
-Actor& CreateActor(const std::string& name, const std::string& tag = "");
-void RemoveActor(Actor*);  void AddActor(Actor*);
-bool DestroyActor(Actor&); bool DelayDestroyActor(Actor&);
+explicit Scene(Ecs::ManagerSet& managers);
+~Scene();
+
+// 成员
+Ecs::Entity CreateEntity(const std::string& name, const std::string& tag = "");
+bool RemoveEntity(Ecs::Entity);                    // 连同 transform 子节点一起，销毁所有行和 id
+bool HasEntity(Ecs::Entity) const;                 // 成员 + 存活
+bool DelayDestroyEntity(Ecs::Entity);              // 下一帧删
+bool DelayDestroyEntities(const std::vector<Ecs::Entity>&);
 void CollectGarbages();
-Actor* FindActorByName(const std::string&) const;
-Actor* FindActorByTag(const std::string&) const;
-Actor* FindActorByID(int64_t) const;
-CCamera* FindMainCamera() const;
+std::vector<Ecs::Entity> const& GetEntities() const;
+
+// 查找
+Ecs::Entity FindEntityByName(std::string_view) const;
+Ecs::Entity FindEntityByTag(std::string_view) const;
+Ecs::Entity EntityOfEntityIndex(uint32_t) const;   // 拾取解码：索引 -> entity
+Rendering::Entities::Camera* FindMainCamera() const;
+
+// 回调：entity 离开场景（Moon 侧据此释放形状）
+void SetEntityRemovedHook(std::function<void(Ecs::Entity)>);
+
+// 各行（转发 ManagerSet）
+Ecs::TransformManager& GetTransformManager();
+Ecs::RenderableManager& GetRenderableManager();
+Ecs::MaterialManager& GetMaterialRendererManager();
+Ecs::LightManager& GetLightManager();
+Ecs::CameraManager& GetCameraManager();
+Ecs::PostProcessManager& GetPostProcessManager();
+Ecs::ReflectionProbeManager& GetReflectionProbeManager();
+Ecs::EntityInfoManager& GetEntityInfoManager();
 
 void Play();  bool IsPlaying() const;
 void Update(float); void FixedUpdate(float); void LateUpdate(float);
@@ -143,7 +146,9 @@ bool ClipRayHit(const Ray&, const Maths::FVector4& plane, HitRes&);
 bool PointPick(const Maths::FMatrix4& viewPortMatrix, int x, int y, float tolerance, PointPickRes&);
 ```
 
-`Scene` 实现 `Core::API::ISerializable`（tinyxml2 XML 序列化）。内部维护 Actor ID 映射、`FastAccessComponents` 快速索引和 BVH。
+`Scene` 实现 `Core::API::ISerializable`（tinyxml2）。文档格式 `version="2"`：`<parent>` 是**文档内的位置 + 1**（0 = 无父），不是实体 id；读到没有 `version="2"` 的文件时忽略 `<parent>`。
+
+### 2.2 场景系统（续）
 
 #### `Core::SceneSystem::SceneManager`
 
@@ -618,7 +623,7 @@ public:
 ```cpp
 void Update(float deltaTime); void InitFrame(); void DrawFrame();
 Core::SceneSystem::Scene* GetScene();
-void FitToScene(const Maths::FVector3& dir); void FitToSelectedActor(const Maths::FVector3& dir);
+void FitToScene(const Maths::FVector3& dir); void FitToSelectedEntity(const Maths::FVector3& dir);
 void LookAt(const Maths::FVector3& pivot, const Maths::FVector3& dir, float radius);
 Maths::FVector2 worldToScreen(const Maths::FVector3& worldPos);
 void BuildBvh();
@@ -626,31 +631,34 @@ void SetGizmoOperation(Core::EGizmoOperation);
 bool MouseHit(Maths::FVector3& out); bool MouseClipHit(Maths::FVector3& out, const Maths::FVector4& clipPlane);
 PickingRenderPass::PickingResult GetPickResult();
 Rendering::Geometry::Ray GetMouseRay();
-Actor* GetSelectedActor(); void SelectActor(Actor&); void UnselectActor();
+::Ecs::Entity GetSelectedEntity(); void SelectEntity(::Ecs::Entity); void UnselectEntity();
 ```
 
-### 5.6 几何相关组件
+### 5.6 几何与拓扑的显示
 
-- `MOON::TopoActor`（`core/component/TopoShapeActor.h`）：带 `Part::TopoShape` 的 Actor，自动建立面/边/点三个渲染子 Actor（`AllFaces`/`AllEdges`/`AllVertices`，各带一个 `CTopoRenderAnchor`）；
-- `Core::ECS::Components::CTopoShape`：拓扑形状组件，支持面/边拾取高亮（`hoverChild`、`selectChildFaces`）、`HighLightOption`（颜色/透明模式）、`discretizationShape()` 离散化；子 domain 的颜色表也在这里（`SetDomainColors`/`SetDomainCandidates`/`SetDomainHoverColor`，写进面材质的 `domainColorTex`）；
-- `CGeometryLine`：几何线组件。
+- `MOON::EcsContext`（`core/EcsContext.h`）：Moon 侧 manager 容器，按 entity 持有拓扑形状句柄（`EnsureTopoShape` / `FindTopoShape` / `ReleaseTopoShape`）、特征行和身体行；`UpdateTopoShapes(dt)` 由视口每帧调用。
+- `Core::ECS::Components::CTopoShape`（`core/component/CTopoShape.h`）：一个实体的拓扑形状**句柄**（数据在 `Part::TopoShapeManager` 的行里），支持面/边拾取高亮（`hoverChild`、`selectChildFaces`）、`HighLightOption`（颜色/透明模式）、`discretizationShape()` 离散化；子 domain 的颜色表写进面材质的 `domainColorTex`。
+- `MOON::TopoRenderAnchor`：`AllFaces`/`AllEdges`/`AllVertices` 三个**子 entity** 的创建与查找（按名字在 transform 子节点里）。
 
 ### 5.7 特征建模系统（`Moon/feature/`）
 
 ```cpp
-class Feature : public TopoActor {
-    virtual bool execute();                 // 派生特征重写
+class Feature {                              // 一个 entity + 它的行（FeatureData 等）
+    virtual bool execute();
     void setBaseFeature(Feature*); Feature* getBaseFeature();
-    Part::TopoShape getBaseTopoShape();     // 取基础形状
+    Part::TopoShape getBaseTopoShape();      // 取基础形状
     Part::TopoShape& getPreviewShape();
     void makeDone();
 };
 
-class FeatureBody {                         // 特征树容器（单例）
-    static FeatureBody& instance();
+class FeatureBody {                          // 一条特征链（单例：FeatureBody::All/Active）
+    static FeatureBody* Active();
     void addFeature(Feature*); bool removeFeature(Feature*);
     Feature* getLastBaseFeature(Feature*); bool setBaseFeatureFor(Feature*);
 };
+```
+
+特征类型本身已经不是类：`FeatureOps`（`feature/FeatureOps.h`）按 `FeatureData::type` 提供 `CreateExtrude` / `ExecuteExtrude` / `ProfileFace` 等自由函数，参数、链接、位姿、形状都在行里。
 ```
 
 内置特征：
@@ -693,30 +701,35 @@ STEP 模型导入到场景（基于 OCC 读取，`Moon/io/io_occ_step.h`）。
 
 ## 6. 序列化格式
 
-场景、Actor、组件通过 `Core::API::ISerializable` 以 tinyxml2 XML 序列化：
+两套文档格式并存：
+
+- **场景文件**（`Scene::OnSerialize/OnDeserialize`，tinyxml2）：`<scene version="2"><actors><actor>…`。每个 `<actor>` 有 `name`/`tag`/`active`/`id`（文档内位置）/`parent`（父节点的文档内位置 + 1，0 = 无父），以及 `<components><component type="Transform">` 里的位姿。`SceneManager::LoadScene` / `LoadSceneFromMemory` 负责加载；没有 `version="2"` 的旧文件忽略 `<parent>`（平铺加载）。
+- **建模文档**（`MoonDocument`，扩展名 `.moon`）：`<MoonDocument><Body><Feature>`，特征参数、链接、子形状引用（`subValues` + mapped names）与位姿都在这里；草图的几何/约束有独立节点。
 
 ```cpp
 virtual void OnSerialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_node) = 0;
 virtual void OnDeserialize(tinyxml2::XMLDocument& p_doc, tinyxml2::XMLNode* p_node) = 0;
 ```
 
-`SceneManager::LoadScene` / `LoadSceneFromMemory` 负责加载；MoonTracer 则使用独立的 JSON/`Config` 描述格式（见 4.2）。
+MoonTracer 使用独立的 JSON/`Config` 描述格式（见 4.2）。
 
 ---
 
 ## 7. 典型使用示例
 
-### 7.1 创建场景与 Actor
+### 7.1 创建场景与实体
 
 ```cpp
-Core::SceneSystem::Scene scene;
+Ecs::ManagerSet managers;                    // 进程级，引擎持有
+Core::SceneSystem::Scene scene(managers);
 scene.AddDefaultCamera();
 scene.AddDefaultLights();
 
-auto& actor = scene.CreateActor("Cube", "geometry");
-auto& transform = actor.AddComponent<Core::ECS::Components::CTransform>();
-auto& modelRenderer = actor.AddComponent<Core::ECS::Components::CModelRenderer>();
-auto& materialRenderer = actor.AddComponent<Core::ECS::Components::CMaterialRenderer>();
+::Ecs::Entity const cube = scene.CreateEntity("Cube", "geometry");
+Ecs::SetModel(scene, cube, model);                                    // RenderableManager 的行
+Ecs::SetMaterialAtIndex(scene, cube, 0, material->DefaultInstance()); // MaterialManager 的行
+Ecs::TransformManager& transforms = scene.GetTransformManager();
+transforms.SetLocalPosition(transforms.GetInstance(cube), { 0.0f, 1.0f, 0.0f });
 ```
 
 ### 7.2 通过 SceneManager 加载场景
@@ -785,7 +798,7 @@ shape.exportStl("result.stl", 0.1);
 | `MoonTracer/cli/` | CLI 参数解析 |
 | `MoonTracer/factory/` | JSON→Config、创建器工厂 |
 | `MoonTracer/tracer/` | 渲染核心接口与算法实现 |
-| `Moon/core/` | 日志、任务系统、选择管理、组件 |
+| `Moon/core/` | 日志、任务系统、选择管理、Moon 侧 ECS 行（形状/特征/身体） |
 | `Moon/editor/` | 编辑器面板、命令、输入 |
 | `Moon/feature/`、`Moon/Sketcher/` | 参数化特征与草图 |
 | `Moon/renderer/` | 编辑器视口与渲染扩展 |

@@ -125,8 +125,7 @@ namespace MOON
 			::Ecs::Entity p_entity,
 			const std::string& p_name)
 		{
-			Core::ECS::Actor* owner = p_scene.GetActor(p_entity);
-			if (owner == nullptr)
+			if (!p_scene.HasEntity(p_entity))
 			{
 				return Anchor();
 			}
@@ -157,9 +156,9 @@ namespace MOON
 
 		Anchor Of(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
 		{
-			// The children are found by name in the transform hierarchy; the editor objects
-			// behind them are what Anchor still carries (the tree and the picking pass work with
-			// them). Stage C of docs/FeatureRebuild.md: the entity is what the caller has.
+			// The children are found by name in the transform hierarchy, and what Anchor carries
+			// is their entities (the tree and the picking pass work with those).
+			// Stage C of docs/FeatureRebuild.md: the entity is what the caller has.
 			Anchor anchor;
 			if (p_entity.isNull())
 			{

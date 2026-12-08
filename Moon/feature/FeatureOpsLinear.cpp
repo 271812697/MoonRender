@@ -1,7 +1,7 @@
 // The linear pattern, as an operation instead of a class.
 //
 // Same treatment as the circular one (see FeatureOpsPolar.cpp and stage "S5 wrap-up" of
-// docs/FeatureRebuild.md): the object in the chain is a plain Feature3D whose row says
+// docs/FeatureRebuild.md): the object in the chain is a plain Feature whose row says
 // "LinearPatternFeature", and this file is what that type does. The two directions are the
 // geometry row of feature/FeatureGeomData.h (double precision); the originals are RepeatData.
 

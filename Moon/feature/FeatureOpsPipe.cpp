@@ -1,7 +1,7 @@
 // The pipe, as an operation instead of a class.
 //
 // Same treatment as the fillet (see FeatureOpsFillet.cpp and stage "S5 wrap-up" of
-// docs/FeatureRebuild.md): the object in the chain is a plain Feature3D whose row says "Pipe"
+// docs/FeatureRebuild.md): the object in the chain is a plain Feature whose row says "Pipe"
 // or "PipeCut", and this file is what those types do. Its four parameters are row values, read
 // and written through the functions below; the modes themselves live in feature/PipeMode.h and
 // the path is the link row (FeatureData::spine, kept in step by MirrorLinks).
@@ -127,21 +127,13 @@ namespace MOON
 				return wires.makeElementFace(nullptr, "Part::FaceMakerBullseye");
 			}
 
-			/// The face the profile sketch produced, its pose applied.
+			/// The face the profile is: a sketch's face, or - the way a pad built on the body
+			/// below works - a face picked on the shape below. Both come from ProfileFace(),
+			/// which is where that lookup lives (a pipe used to keep its own sketch-only copy
+			/// of it, and so lost the picked face with the S5 migration).
 			Part::TopoShape resolveProfileShape(Feature& p_feature)
 			{
-				Feature* profile = GetProfile(p_feature);
-				SketcherObj* sketch
-					= profile != nullptr ? SketcherObjectOf(*profile) : nullptr;
-				if (sketch == nullptr) {
-					return Part::TopoShape();
-				}
-				// The sketch keeps the face it produced, carrying the placement of its plane;
-				// the pose of the sketch feature is applied on top of it, exactly like the
-				// pad's profile goes through here.
-				Part::TopoShape face = sketch->getDoneFaceShape();
-				Feature::applyWorldTransform(*profile, face);
-				return face;
+				return ProfileFace(p_feature);
 			}
 
 			/** The path, as one wire: the references the feature holds resolved against the
@@ -239,6 +231,13 @@ namespace MOON
 			}
 		}
 
+		bool PipeIsSubtractive(Feature const& p_feature)
+		{
+			// What PipeFeature::isToolSubtractive() answered: a subtractive pipe is a groove,
+			// and a pattern of one cuts rather than fuses.
+			return PipeAddSubType(p_feature) == 1;
+		}
+
 		PipeMode PipeModeOf(Feature const& p_feature)
 		{
 			FeatureData const* data = ReadRow(p_feature);
@@ -320,10 +319,10 @@ namespace MOON
 			const PipeTransition transition = PipeTransitionOf(p_feature);
 			const Maths::FVector3 binormal = PipeBinormal(p_feature);
 			try {
-				Part::TopoShape baseShape;
-				if (p_feature.getBaseFeature() != nullptr) {
-					baseShape = p_feature.getBaseTopoShape();
-				}
+				// The body this pipe grows out of, or the groove it cuts: the base itself, or
+				// the first solid below it when the base is the profile sketch (see
+				// BaseSolidShape).
+				Part::TopoShape baseShape = BaseSolidShape(p_feature);
 
 				const Part::TopoShape profileFace = resolveProfileShape(p_feature);
 				if (profileFace.isNull()

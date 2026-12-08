@@ -624,6 +624,13 @@ FeatureOps*.cpp 用字面量（文本一致，可渐进替换）。
   合并时**不要**顺手把"pocket 应算 subtractive"一起改：IsToolSubtractive 现在对
   Extrude/Pipe/Helix 一类返回 false，这是既有行为（会影响阵列对刀具体的选择），
   要改就单独一轮、单独验证。
+
+  > **修正（2026-12-08）**：上面说"这是既有行为"是错的。对照 `4e16eac91^` 的旧类，
+  > `ExtrudeFeature`/`PipeFeature`/`HelixFeature::isToolSubtractive()` 都返回
+  > `addSubType == 1`，和 revolve/loft 完全一样；S5 合成表时给这三类填了 `nullptr`，
+  > 等于把 pocket / cut pipe / cut helix 改成了非减法——阵列的 feature 模式会把该切掉的
+  > 料 fuse 进去。已单独一轮修正（补 `ExtrudeIsSubtractive`/`PipeIsSubtractive`/
+  > `HelixIsSubtractive`），记录见 `docs/ECS-C阶段交接.md` §7.8。
 ### S5 之后（第三十三块）：参数读写收口完成（2026-12-07）
 上一块剩下的六处也切到 eature/FeatureParams.h：
 - Fillet/Mirror/Pipe/Polar/Revolve 各删一个本地 ReadRow，换成一行
@@ -1847,6 +1854,47 @@ CAD 形状的面/边/点是否照常显示；在树里关掉某一个 Solid/Shel
 - `LogTopoElementNames` 是纯调试输出，却会把 `makeElement*` 里的异常带出去，把整个凸台拖垮；
   现在整段包在 `try/catch` 里，打不出来就降级成一条 WARN。
 
+### 4d.15 最后一刀：`Actor` 删除（2026-12-08）
+
+`Actor` 最后只剩"所有权 + 身份桥接"两件事，行为早已全在行里。这一刀把它们也搬进行，然后删掉类本身
+（`MoonRender/include/Core/ECS/Actor.h`、`src/Core/ECS/Actor.cpp`）。
+
+**`Scene` 只剩 entity**：
+
+- `CreateEntity` 直接 `ManagerSet::CreateEntityWithTransform()`（id + transform 行）+ `EntityInfoManager::Create(name, tag, true)` + `Ecs::Scene::AddEntity`；没有对象要 `new`。
+- `RemoveEntity`：先读 transform 子节点（父行一销毁，子节点就成根，再没人指得到它们），再 `ManagerSet::DestroyEntity`（**所有**行 + id，以前只销毁 info/transform，灯/材质/相机行靠 Gc 兜底），然后调 `m_entityRemovedHook`（Moon 侧释放形状），最后递归子实体。
+- `CollectGarbages` = `Ecs::Scene::Gc()` + 拾取索引表按 `HasEntity` 修剪。
+- 删除的 API：`CreateActor`（两个重载）、`GetActor`、`GetActors`、`AddActor`、`DestroyActor`、`DelayDestroyActor`（两个）、`FindActorByName/Tag/ID`、`FindActorsByName/Tag`、`GetAvailableID`、`m_actorByEntity` / `m_actorByEntityIndex` / `m_actorIdMap` / `ForgetEntity`。
+- 新增 `Scene::HasEntity(entity)`：`Ecs::Scene::HasEntity` 同时查"成员 + 存活"，正好是原 `GetActor(e) != nullptr` 的语义（约 12 处"还在不在"的提问点改走它）。只查成员会让已排队销毁的实体继续被树/拾取当成活的。
+
+**文档格式 v2**：`<scene version="2">`，`<parent>` 从 actor id 改成"文档内位置 + 1"（0 = 无父）。读侧看不到 version 2 就忽略 `<parent>`（老文件平铺加载，不会挂错父）。全仓没有 SaveScene，这条实际只被 `scene_test` 的往返覆盖。
+
+**`Ecs::MaterialOps` / `Ecs::RenderableOps`**：`Actor&` 重载全删，entity 版补齐（`SetMaterialAtIndex(scene, entity, i, instance&)`、`FillWithMaterialInstance`、`RemoveMaterialByInstance`、可见性 flags、user matrix、`SetFrustumBehaviour`、`ModelBoundingBox`）——这些原来只有转发到 Actor 的形式。
+
+**其余调用点**：
+
+| 文件 | 改动 |
+|---|---|
+| `Rendering/View/PreviewView` | 预览目标与五盏灯从 `Actor*` 改成 `Ecs::Entity`；位姿直接写 TransformManager 行 |
+| `Core/SceneSystem/BvhService` | `MeshInstance` 去掉 `Actor*` 成员（只留 entity）；调色板材质改 `Ecs::ParentOf` / `ChildEntityByName` |
+| `feature/FeatureBody` | `GetAnchor()` → `GetScene()` + `GetEntity()`；`SetName` 写 info 行；析构改 `DelayDestroyEntity` |
+| `feature/MoonDocument` | body 的 `<Pose>` 读写按 entity 走 transform 行；`writePose/readPose` 的 CTransform 重载删掉 |
+| `editor/UI/PropertyPanel/PropertyWidget` | Transform 分节直接读写 TransformManager 的 world 列；Material 分节改 `(scene, entity)`；`setSelectedActor` 删（无人调用） |
+| `editor/UI/TreeViewPanel` | `ActorOf` → `EntityNameOf`（读 info 行）；重命名/删除/选择失效判活改 `HasEntity` |
+| `core/SelectionManager` | `ResolveTopoSelection(Actor*)` → `(Entity)` |
+| `editor/parsescene`、`io/io_occ_step` | glTF/STEP 导入的父子用 entity 栈，不再有 actor id 表 |
+| `renderer/SceneView` | 删掉 `Actor::DestroyedEvent` 静态监听（连同 `m_actorDestroyedListener`），改成每帧按 generation 判活清 hover |
+
+**测试**：`scene_test` 重写成 entity API（创建 / 行 / 父子 / 激活继承 / 序列化往返含父子恢复 / 移除释放行 / 后台销毁后的 Gc），`scene_bench` 同步（不再有 Actor ctor / SetScene 两种模式）。
+
+**验证**：`cmake --build Build --target Moon` exit 0；`ecs2_test` / `scene_test` / `moon_ecs_test` 全 `OK`。渲染与建模行为**仍未真机回归**（见 §7、§9）。
+
+**这一刀踩的坑**：
+
+- `edit` 工具写文件会掉 UTF-8 BOM：一轮下来 **22 个文件**掉 BOM，`BvhService.cpp` 直接 `C2001 常量中有换行符`。BOM 审计必须**每轮**跑，不能只在最后跑（脚本见 §7）。
+- `ManagerSet::DestroyEntity` 先销毁行再销毁 id，所以 `m_entityRemovedHook` 必须在它之后调；形状句柄 detach 时读的是 Moon 侧 manager 的行，不受影响，但顺序写反会放大"实体已死、行还在"的窗口。
+- 原来的 `~Scene` 只 detach info/transform 两行，其余行留给 Gc；现在 `DestroyEntity` 全销毁，删除路径反而更干净——但任何"场景销毁后还拿着 entity 读行"的代码会立刻拿到空行，这也是 `PreviewView` 里 `m_scene` 必须最后一个声明（第一个销毁）的原因。
+
 ## 5. 文件角色（照着找代码）
 
 | 文件 | 职责 |
@@ -1965,32 +2013,33 @@ Build\SceneEcsTest\Release\moon_ecs_test.exe
 
 | 检查点 | 内容 | 状态 |
 |---|---|---|
-| **A. 数据层** | 每个 manager 按 entity 存数据，scene 负责 GC | ✅ 完成（11 个 manager：8 引擎侧 + 3 Moon 侧） |
+| **A. 数据层** | 每个 manager 按 entity 存数据，scene 负责 GC | ✅ 完成（19 个：8 引擎侧 + 11 Moon 侧——形状/特征/身体 + 8 个能力行） |
 | **B. 组件层拆除**（S6） | 删 `AComponent`/`ComponentStore`/`ComponentRegistry`；属性面板枚举行 | ✅ 完成（§4c.13）：6 个文件删除，`MoonRender` 已无组件概念 |
-| **C. 对象层拆除**（最终目标） | 删 `Actor`，编辑器只剩 entity + 行 | 🟡 进行中：父子关系已收敛到行（§4d.1） |
-| D.（可选） | 删 `Feature`/`FeatureBody` 句柄，call site 直接持 entity | 🔴 未开始 |
+| **C. 对象层拆除**（最终目标） | 删 `Actor`，编辑器只剩 entity + 行 | ✅ 完成（§4d.15）：`Actor.h/.cpp` 已删除，`Scene` 只剩 entity API |
+| D.（可选） | 删 `Feature`/`FeatureBody` 句柄，call site 直接持 entity | 🟡 进行中（2026-12-08）：继承已收成一层——`Feature3D`/`DatumFeature` 删除，`Feature` 是唯一的类；`Feature`/`FeatureBody` 句柄仍在 |
 
 **B 已完成（2026-12-07，§4c.13）**：`AComponent`/`ComponentStore`/`ComponentRegistry`/`Actor.inl`
 共 6 个文件删除，`Actor` 的组件 API 与两个组件事件一并删除，属性面板只剩"行/句柄"分节。
-**下一个检查点是 C：删 `Actor`**（`Moon` 侧 `TopoActor`、`Feature` 都以它为基类，`Feature` 已经
-不是 actor 了，`TopoActor` 还是）。
 
-**C 的量（2026-12-07 实测）**：`Core::ECS::Actor` **193 处 / 36 个文件**；场景对象 API：
-`CreateActor` 38、`Scene::GetActor` 30、`RemoveActor` 11、`GetActors` 3、`FindActorByName/Tag` 18；
-父子关系（`SetParent` 33 / `HasParent` 20 / `GetParent` 19 / `GetChildren` 7）——**已收敛到行**（§4d.1）；
-生命周期（`OnAwake`/`OnStart`/`OnUpdate`）只剩 `TopoActor` 一个覆写者；序列化**不是**死的
-（`SceneManager` 打开文档时会 `Scene::OnDeserialize`），所以 id/父节点那套要留着。
+**C 已完成（2026-12-08，§4d.15）**：`Core::ECS::Actor` 连同 `Actor.h/.cpp` 删除，`Scene` 的
+`CreateActor/GetActor/GetActors/RemoveActor/AddActor/DestroyActor/FindActor*` 全删，剩下
+`CreateEntity/RemoveEntity/HasEntity/FindEntityByName/Tag` + 行访问器；文档格式升到
+`<scene version="2">`（`<parent>` 是文档内位置，不是 id）。验证：Moon 构建 exit 0、三个无头测试
+全 `OK`；**渲染/拾取/树的真机回归还没做**——这是 C 唯一没覆盖的部分。
 
-**C 的下一步**：① 名称/标签/可见性彻底走 `EntityInfoManager`（`Actor` 里的 staging 只在脱离场景时
-用）；② `Scene::m_actors` 换成 entity 列表，`GetActor(entity)` 保留为过渡桥；③ 逐个子系统把
-`Actor*` 换成 entity + 行（树视图 → 属性面板 → 拾取/视图 → 文档读写）；④ 最后删 `Actor`，
-`TopoActor` 变成"entity + 形状句柄"的辅助对象。
-→ 约 **3~4 次**更大的推进，且**必须真机验证渲染/拾取/树**。
+**C 剩下的收尾（不阻塞）**：
+- 命名债已清（2026-12-08 第二轮）：`ActorPropertyComponent` → `EntityPropertyComponent`、
+  `SceneView::FitToSelectedActor`/`HandleActorPicking` → `FitToSelectedEntity`/`HandleEntityPicking`、
+  `Core::ECS::*` → `Ecs::*`，并删掉了 `MoonRender/include/Core/ECS/` 整个目录（实体别名 + 6 个
+  manager 兼容头）。代码里只剩 `Core::ECS::Components`（Moon 侧 `CTopoShape`/`HighLightOption`）和
+  `.moon` 文档里的 `<Actor>` XML 元素名，两处都有理由，留给 D 或永久保留。
+- 注释里大量 "what Actor used to do" 是历史说明，保留是有意的（不然读者不知道为什么这么写）。
+- `Ecs::EntityInfoManager` / `Ecs::Entity.h` 的注释还拿 Actor 当对照物，同样保留。
 
 **D 的量**：`Feature*` 437 处、`Feature&` 345 处 → 约 **2~3 次**，只换纯度不改行为。
 
 **卡点**：① 没有 Moon 侧无头测试，每步都要人工跑（最大的时间成本）；② 改完源码先跑 BOM 补齐
-再构建（已踩两次 `C2001`）；③ 属性面板是 UI，只能编译 + 人工看。
+再构建（C 收尾这一轮掉了 22 个文件的 BOM，见 §4d.15）；③ 属性面板是 UI，只能编译 + 人工看。
 
 **任何一次都要守的纪律**：不要让树处于不能编译的状态；每步 `cmake --build ... /m:1` + 三个无头
 测试 + 相关人工回归；文档同步（新加的小节编号接着写）。

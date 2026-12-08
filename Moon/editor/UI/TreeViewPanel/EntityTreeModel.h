@@ -3,9 +3,6 @@
 
 #include <Ecs/Entity.h>
 
-namespace Core::ECS {
-	class Actor;
-}
 namespace Core::SceneSystem {
 	class Scene;
 }

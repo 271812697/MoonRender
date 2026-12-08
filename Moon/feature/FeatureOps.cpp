@@ -20,6 +20,8 @@
 #include <Ecs/TransformManager.h>
 #include "core/log.h"
 
+#include <TopAbs.hxx>
+
 #include <cstring>
 #include <iterator>
 
@@ -45,16 +47,16 @@ namespace MOON
 				CreateFn create;
 			};
 
-			/** A feature that is only its data: the class it used to have is gone, and the
-			 * type in its row is what says which operations it has. A plain Feature3D is
-			 * what sits in the chain; the tag stays the one the class used, because that is
-			 * what the tree and the panels key their icons on. */
+			/** A feature that is only its data: there is no class per type any more, so every
+			 * feature in the chain is this one object, and the type in its row is what says
+			 * which operations it has. The tag stays the one the old class used, because that
+			 * is what the tree and the panels key their icons on. */
 			Feature* MakeDataOnly(
 				const std::string& p_name,
 				const std::string& p_tag,
 				const char* p_type)
 			{
-				Feature* feature = new Feature3D(p_name, p_tag);
+				Feature* feature = new Feature(p_name, p_tag);
 				if (FeatureData* data = feature->Data()) {
 					data->type = p_type;
 				}
@@ -129,10 +131,10 @@ namespace MOON
 						n, add == 0 ? "Helix" : "HelixCut", "HelixFeature");
 					CreateHelix(*feature, add);
 					return feature; } },
-				// A shape on its own: an imported one, or a primitive. It is the plain
-				// Feature3D, and the only type that carries a tag of its own.
+				// A shape on its own: an imported one, or a primitive. It is the same class as
+				// every other feature; only the type in its row tells it apart.
 				{ "Feature3D", [](const std::string& n, const std::string& tag, int) {
-					return static_cast<Feature*>(new Feature3D(n, tag)); } },
+					return static_cast<Feature*>(new Feature(n, tag)); } },
 			};
 
 			const Entry* Find(std::string const& p_type)
@@ -183,11 +185,12 @@ namespace MOON
 			 * material away. One row per type, so adding a type is one line here instead of three
 			 * chains of `if (strcmp)`.
 			 *
-			 * nullptr for isSubtractive means "not subtractive" - the four types that can cut
-			 * answer with their own function, the rest never do. That is the behaviour the
-			 * separate chain had; it is deliberately not "addSubType == 1", which would make a
-			 * pocket count as subtractive and change how a pattern picks its tool (see
-			 * docs/FeatureRebuild.md). */
+			 * `isSubtractive` must answer what the type's old class answered, because a pattern
+			 * in its "feature" mode picks fuse or cut from it (TransformHelper): the five types
+			 * that carry an add/subtract flag answer with it (a pocket, a groove, a cut helix
+			 * takes material away just like a cut revolve or a cut loft), and Chamfer/Fillet
+			 * answer with the flag their execute() computes. A nullptr would silently fuse a
+			 * pocket's pattern in instead of cutting it out. */
 			struct Operation
 			{
 				const char* type;
@@ -199,9 +202,9 @@ namespace MOON
 				{ "ThicknessFeature", ExecuteThickness, nullptr },
 				{ "DatumLineFeature", ExecuteDatumLine, nullptr },
 				{ "DatumPlaneFeature", ExecuteDatumPlane, nullptr },
-				{ "ExtrudeFeature", ExecuteExtrude, nullptr },
-				{ "PipeFeature", ExecutePipe, nullptr },
-				{ "HelixFeature", ExecuteHelix, nullptr },
+				{ "ExtrudeFeature", ExecuteExtrude, ExtrudeIsSubtractive },
+				{ "PipeFeature", ExecutePipe, PipeIsSubtractive },
+				{ "HelixFeature", ExecuteHelix, HelixIsSubtractive },
 				{ "SketcherFeature", ExecuteSketch, nullptr },
 				{ "LoftFeature", ExecuteLoft, LoftIsSubtractive },
 				{ "FilletFeature", ExecuteFillet, FilletIsSubtractive },
@@ -489,15 +492,74 @@ namespace MOON
 		Part::TopoShape ProfileFace(Feature& p_feature)
 		{
 			Feature* profile = GetProfile(p_feature);
-			SketcherObj* sketch = profile != nullptr ? SketcherObjectOf(*profile) : nullptr;
-			if (sketch == nullptr) {
+			if (profile != nullptr) {
+				if (SketcherObj* sketch = SketcherObjectOf(*profile)) {
+					// The sketch keeps the face it produced, carrying the placement of its
+					// plane; the pose of the sketch feature is applied on top of it.
+					Part::TopoShape face = sketch->getDoneFaceShape();
+					if (face.isNull()) {
+						// Without this the prism below only reports a null input, which says
+						// nothing about which sketch it came from.
+						CORE_ERROR(
+							"{0}: the profile sketch '{1}' has no face to build on",
+							p_feature.GetName(),
+							profile->GetName());
+					}
+					Feature::applyWorldTransform(*profile, face);
+					return face;
+				}
+			}
+			// No sketch: the profile is a face or an edge picked on the shape below - which is
+			// what a pad built on the body is - and the feature stores it as a sub-shape
+			// reference (subValues[0]). That lookup used to live in
+			// FeatureBaseProfile::getProfileFace() and was dropped when the profile classes went
+			// away (stage S5 of docs/FeatureRebuild.md): without it a pad on a picked face had no
+			// profile at all and came out empty.
+			Part::TopoShape subShape = p_feature.getBaseTopoFaceShape();
+			if (subShape.isNull()) {
+				CORE_ERROR(
+					"{0}: it has no profile: neither a sketch nor a sub-shape that can be "
+					"resolved on the shape below",
+					p_feature.GetName());
+				return subShape;
+			}
+			// A vertex is a point, so there is nothing to sweep: it can be *referenced* (that
+			// is what the reference is kept for) but it is not a profile, and saying so beats
+			// handing the face maker a point and letting it fail.
+			if (subShape.getShape().ShapeType() == TopAbs_VERTEX) {
+				CORE_ERROR(
+					"{0}: the profile is a vertex; pick a face or a closed edge of the shape "
+					"below",
+					p_feature.GetName());
 				return Part::TopoShape();
 			}
-			// The sketch keeps the face it produced, carrying the placement of its plane; the
-			// pose of the sketch feature is applied on top of it.
-			Part::TopoShape face = sketch->getDoneFaceShape();
-			Feature::applyWorldTransform(*profile, face);
-			return face;
+			CORE_INFO(
+				"{0}: the profile is the sub-shape '{1}' of the shape below",
+				p_feature.GetName(),
+				p_feature.getSubValues().empty() ? std::string("<none>")
+					: p_feature.getSubValues().front());
+			return subShape;
+		}
+
+		Part::TopoShape BaseSolidShape(Feature& p_feature)
+		{
+			// Walk down the base chain: the feature a pad/pocket/... is built on is normally the
+			// body itself (a face of it was picked), and then the first step answers. When the
+			// base is the profile sketch - a feature made from a sketch, which is how a sketch
+			// drawn on a face is used - its shape is a face, and the body is what that sketch
+			// sits on. Nothing below holds a solid for a first pad on a sketch on a datum plane,
+			// and that is the empty answer (the pad is then its own shape).
+			for (Feature* base = p_feature.getBaseFeature(); base != nullptr;
+				base = base->getBaseFeature()) {
+				Part::TopoShape shape = base->getWorldTopoShape();
+				if (shape.isNull()) {
+					continue;
+				}
+				if (shape.countSubShapes(TopAbs_SOLID) > 0) {
+					return shape;
+				}
+			}
+			return Part::TopoShape();
 		}
 
 		SketcherObj* SketcherObjectOf(Feature& p_feature)

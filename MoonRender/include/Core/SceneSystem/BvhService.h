@@ -3,7 +3,7 @@
 #include <Rendering/Geometry/bvh.h>
 #include <Rendering/Data/Texture.h>
 #include <Rendering/Data/MaterialInstance.h>
-#include <Core/ECS/Actor.h>
+#include <Ecs/Entity.h>
 #include <Core/SceneSystem/Intersection.h>
 #include <Rendering/Geometry/ray.h>
 namespace Rendering::Resources {
@@ -32,12 +32,11 @@ namespace Core::SceneSystem
 	struct MeshInstance
 	{
 
-		MeshInstance(Ecs::Entity p_entity, ::Core::ECS::Actor* ac,int meshId, const Maths::FMatrix4& xform, int matId)
+		MeshInstance(Ecs::Entity p_entity,int meshId, const Maths::FMatrix4& xform, int matId)
 			: entity(p_entity)
 			, meshID(meshId)
 			, transform(xform), localform(xform)
-			, materialID(matId),
-			actor(ac)
+			, materialID(matId)
 		{
 			parentID = -1;
 		}
@@ -45,10 +44,10 @@ namespace Core::SceneSystem
 
 		Maths::FMatrix4 transform;
 		Maths::FMatrix4 localform;
-		/// The entity this instance belongs to: what a ray hit reports (HitRes/RectPickRes).
+		/// The entity this instance belongs to: what a ray hit reports (HitRes/RectPickRes), and
+		/// the way back to the material row of the thing that draws it.
 		Ecs::Entity entity;
 
-		::Core::ECS::Actor* actor = nullptr;
 		int materialID;
 		int meshID;
 		int parentID;

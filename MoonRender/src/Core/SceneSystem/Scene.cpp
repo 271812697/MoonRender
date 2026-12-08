@@ -7,6 +7,7 @@
 #include <Core/ResourceManagement/MaterialManager.h>
 #include <Core/ResourceManagement/ModelManager.h>
 #include <Core/SceneSystem/Scene.h>
+#include <Ecs/EntityInfoOps.h>
 #include <Ecs/RenderableOps.h>
 #include <Core/SceneSystem/BvhService.h>
 
@@ -18,124 +19,120 @@ Core::SceneSystem::Scene::Scene(Ecs::ManagerSet& p_managers) : m_managers(p_mana
 
 Core::SceneSystem::Scene::~Scene()
 {
-	// Detach first, then delete: detaching takes each actor's transform column out of the manager and
-	// drops its info row, so the destructor's own "detach from parent" has nothing left to call.
-	// Deleting straight away left it calling into manager rows that were already gone, which tripped
-	// the node assertions in a debug build (stage C of docs/FeatureRebuild.md).
-	for (auto const& owned : m_actorByEntity)
+	// Nothing is owned here any more: the rows belong to the ManagerSet and the ids to the
+	// EntityManager. What is left is what the Moon side still holds for these entities - the
+	// topology shapes, keyed by entity - which has to be released before the rows stop answering
+	// (stage C of docs/FeatureRebuild.md).
+	if (m_entityRemovedHook)
 	{
-		if (owned.second != nullptr)
+		for (::Ecs::Entity const entity : m_ecsScene.GetEntities())
 		{
-			owned.second->DetachFromScene();
+			m_entityRemovedHook(entity);
 		}
 	}
-	for (auto const& owned : m_actorByEntity)
+	for (::Ecs::Entity const entity : m_ecsScene.GetEntities())
 	{
-		delete owned.second;
+		m_managers.DestroyEntity(entity);
 	}
-	m_actorByEntity.clear();
-	m_actorByEntityIndex.clear();
+	m_ecsScene.Clear();
 	m_entityByIndex.clear();
-	m_actorIdMap.clear();
+	m_delayEntities.clear();
 	delete bvhService;
 }
 
 void Core::SceneSystem::Scene::AddDefaultCamera()
 {
-	auto& camera = CreateActor("Main Camera");
+	::Ecs::Entity const camera = CreateEntity("Main Camera");
 	// The camera is a row of the scene's CameraManager, keyed by the entity (stage S6 of
 	// docs/FeatureRebuild.md): the component object that used to make one is gone.
-	GetCameraManager().Create(camera.GetEntity(), GetTransformManager());
-	camera.transform.SetLocalPosition({ 0.0f, 3.0f, 8.0f });
-	camera.transform.SetLocalRotation(Maths::FQuaternion({ 20.0f, 180.0f, 0.0f }));
+	GetCameraManager().Create(camera, GetTransformManager());
+	Ecs::TransformManager& transforms = GetTransformManager();
+	Ecs::TransformManager::Instance const instance = transforms.GetInstance(camera);
+	transforms.SetLocalPosition(instance, { 0.0f, 3.0f, 8.0f });
+	transforms.SetLocalRotation(instance, Maths::FQuaternion({ 20.0f, 180.0f, 0.0f }));
 }
 
 void Core::SceneSystem::Scene::AddDefaultLights()
 {
-	auto& directionalLight = CreateActor("Directional Light");
-	directionalLight.SetTag("DirectionalLight");
+	::Ecs::Entity const directionalLight = CreateEntity("Directional Light", "DirectionalLight");
 	// The light is a row of the scene's LightManager, and the kind of light it is is a field of
 	// that row (stage S6 of docs/FeatureRebuild.md): the component class it used to be is gone,
 	// and with it the object that carried the type.
-	GetLightManager().Create(directionalLight.GetEntity(), GetTransformManager());
+	GetLightManager().Create(directionalLight, GetTransformManager());
 	::Rendering::Entities::Light& light =
-		GetLightManager().GetLight(GetLightManager().GetInstance(directionalLight.GetEntity()));
+		GetLightManager().GetLight(GetLightManager().GetInstance(directionalLight));
 	light.type = ::Rendering::Settings::ELightType::DIRECTIONAL;
 	light.intensity = 1.0f;
-	directionalLight.transform.SetLocalPosition({ 0.0f, 10.0f, 0.0f });
-	directionalLight.transform.SetLocalRotation(Maths::FQuaternion({ 120.0f, -40.0f, 0.0f }));
+	Ecs::TransformManager& transforms = GetTransformManager();
+	Ecs::TransformManager::Instance const instance = transforms.GetInstance(directionalLight);
+	transforms.SetLocalPosition(instance, { 0.0f, 10.0f, 0.0f });
+	transforms.SetLocalRotation(instance, Maths::FQuaternion({ 120.0f, -40.0f, 0.0f }));
 }
 
 void Core::SceneSystem::Scene::AddDefaultReflections()
 {
-	auto& reflectionProbe = CreateActor("Reflection Probe");
+	::Ecs::Entity const reflectionProbe = CreateEntity("Reflection Probe");
 	// The probe is a row of the scene's ReflectionProbeManager (stage S6), not a component.
-	GetReflectionProbeManager().Create(reflectionProbe.GetEntity());
-	reflectionProbe.transform.SetLocalPosition({ 0.0f, 3.0f, 0.0f });
+	GetReflectionProbeManager().Create(reflectionProbe);
+	Ecs::TransformManager& transforms = GetTransformManager();
+	transforms.SetLocalPosition(transforms.GetInstance(reflectionProbe), { 0.0f, 3.0f, 0.0f });
 }
 
 void Core::SceneSystem::Scene::AddDefaultPostProcessStack()
 {
-	auto& postProcessStack = CreateActor("Post Process Stack");
-	postProcessStack.SetTag("PostProcessStack");
+	::Ecs::Entity const postProcessStack = CreateEntity("Post Process Stack", "PostProcessStack");
 	// The stack is a row of the scene's PostProcessManager (stage S6), made by the manager.
-	GetPostProcessManager().Create(postProcessStack.GetEntity());
+	GetPostProcessManager().Create(postProcessStack);
 }
 
 void Core::SceneSystem::Scene::AddDefaultSkysphere()
 {
-	auto& skysphere = CreateActor("Skysphere");
-	skysphere.SetTag("SkyBox");
+	::Ecs::Entity const skysphere = CreateEntity("Skysphere", "SkyBox");
 
 	// The renderable is a row of the scene's RenderableManager now (stage S6 of
 	// docs/FeatureRebuild.md): no component object, nothing staged.
-	Ecs::SetFrustumBehaviour(skysphere, Ecs::RenderableManager::EFrustumBehaviour::DISABLED);
+	Ecs::SetFrustumBehaviour(*this, skysphere, Ecs::RenderableManager::EFrustumBehaviour::DISABLED);
 
 	auto skysphereMaterial = Global::ServiceLocator::Get<ResourceManagement::MaterialManager>().GetResource(":Materials\\Skysphere.mat");
 	auto sphereModel = Global::ServiceLocator::Get<ResourceManagement::ModelManager>().GetResource(":Models\\Sphere.fbx");
 	
 	if (skysphereMaterial)
 	{
-		Ecs::SetMaterialAtIndex(skysphere, 0, skysphereMaterial->DefaultInstance());
+		Ecs::SetMaterialAtIndex(*this, skysphere, 0, skysphereMaterial->DefaultInstance());
 	}
 
 	if (sphereModel)
 	{
-		Ecs::SetModel(skysphere, sphereModel);
+		Ecs::SetModel(*this, skysphere, sphereModel);
 	}
 }
 
 void Core::SceneSystem::Scene::AddDefaultAtmosphere()
 {
-	auto& atmosphere = CreateActor("Atmoshpere");
+	::Ecs::Entity const atmosphere = CreateEntity("Atmoshpere");
 
-	Ecs::SetFrustumBehaviour(atmosphere, Ecs::RenderableManager::EFrustumBehaviour::DISABLED);
+	Ecs::SetFrustumBehaviour(*this, atmosphere, Ecs::RenderableManager::EFrustumBehaviour::DISABLED);
 
 	auto atmosphereMaterial = Global::ServiceLocator::Get<ResourceManagement::MaterialManager>().GetResource(":Materials\\Atmosphere.mat");
 	auto sphereModel = Global::ServiceLocator::Get<ResourceManagement::ModelManager>().GetResource(":Models\\Sphere.fbx");
 
 	if (atmosphereMaterial)
 	{
-		Ecs::SetMaterialAtIndex(atmosphere, 0, atmosphereMaterial->DefaultInstance());
+		Ecs::SetMaterialAtIndex(*this, atmosphere, 0, atmosphereMaterial->DefaultInstance());
 	}
 
 	if (sphereModel)
 	{
-		Ecs::SetModel(atmosphere, sphereModel);
+		Ecs::SetModel(*this, atmosphere, sphereModel);
 	}
 }
 
 void Core::SceneSystem::Scene::Play()
 {
 	m_isPlaying = true;
-	std::vector<ECS::Actor*> const actors = GetActors();
-
-	/* Wake up actors to allow them to react to OnEnable, OnDisable and OnDestroy, */
-	std::for_each(actors.begin(), actors.end(), [](ECS::Actor * p_element) { p_element->SetSleeping(false); });
-
-	std::for_each(actors.begin(), actors.end(), [](ECS::Actor * p_element) { if (p_element->IsActive()) p_element->OnAwake(); });
-	std::for_each(actors.begin(), actors.end(), [](ECS::Actor * p_element) { if (p_element->IsActive()) p_element->OnEnable(); });
-	std::for_each(actors.begin(), actors.end(), [](ECS::Actor * p_element) { if (p_element->IsActive()) p_element->OnStart(); });
+	// There is no per-object wake-up loop any more: the callbacks it drove (OnAwake / OnEnable /
+	// OnStart) were empty on every actor, and every behaviour is a manager row (stage C of
+	// docs/FeatureRebuild.md).
 }
 
 bool Core::SceneSystem::Scene::IsPlaying() const
@@ -173,145 +170,60 @@ void Core::SceneSystem::Scene::LateUpdate(float p_deltaTime)
 	(void)p_deltaTime;
 }
 
-Core::ECS::Actor& Core::SceneSystem::Scene::CreateActor()
+Ecs::Entity Core::SceneSystem::Scene::CreateEntity(const std::string& p_name, const std::string& p_tag)
 {
-	return CreateActor("New Actor");
+	// An entity is an id and its rows: the transform (the pose every placed thing has) and the
+	// info row the editor reads (name, tag, active). Nothing is allocated for it (stage C of
+	// docs/FeatureRebuild.md).
+	::Ecs::Entity const entity = m_managers.CreateEntityWithTransform();
+	// The name defaults to the creation order, the way the editor object it replaces named
+	// itself: a nameless node in the tree is worse than a number.
+	++m_availableID;
+	std::string const name = !p_name.empty() ? p_name : std::to_string(m_availableID);
+	GetEntityInfoManager().Create(entity, name, p_tag, true);
+	m_ecsScene.AddEntity(entity);
+	m_entityByIndex[::Ecs::GetEntityIndex(entity)] = entity;
+	return entity;
 }
 
-Core::ECS::Entity Core::SceneSystem::Scene::CreateEntity(const std::string& p_name, const std::string& p_tag)
-{
-	return CreateActor(p_name, p_tag).GetEntity();
-}
-
-Core::ECS::Actor& Core::SceneSystem::Scene::CreateActor(const std::string& p_name, const std::string& p_tag)
-{
-	Core::ECS::Actor* actor = new Core::ECS::Actor(m_availableID++, p_name != "" ? p_name : std::to_string(m_availableID), p_tag, m_isPlaying);
-	m_actorIdMap[actor->GetID()] = actor;
-	ECS::Actor& instance = *actor;
-	instance.SetScene(*this);
-	m_ecsScene.AddEntity(instance.GetEntity());
-	m_actorByEntity[instance.GetEntity()] = actor;
-	m_actorByEntityIndex[::Ecs::GetEntityIndex(instance.GetEntity())] = actor;
-	m_entityByIndex[::Ecs::GetEntityIndex(instance.GetEntity())] = instance.GetEntity();
-
-	if (m_isPlaying)
-	{
-		instance.SetSleeping(false);
-		if (instance.IsActive())
-		{
-			instance.OnAwake();
-			instance.OnEnable();
-			instance.OnStart();
-		}
-	}
-	return instance;
-}
-void Core::SceneSystem::Scene::RemoveActor(ECS::Actor* p_target)
-{
-	if (p_target == nullptr || GetActor(p_target->GetEntity()) != p_target)
-	{
-		return;
-	}
-
-	m_actorIdMap.erase(p_target->GetID());
-	// The children come from the transform rows, so they have to be read before the detach
-	// destroys this actor row (stage C of docs/FeatureRebuild.md).
-	std::vector<Core::ECS::Actor*> const childs = p_target->GetChildren();
-	::Ecs::Entity const removed = p_target->GetEntity();
-	ForgetEntity(removed);
-	p_target->DetachFromScene();
-	// The Moon side keeps state keyed by entity that the engine cannot know about (the topology
-	// shape): it hears about the removal here, once the rows are gone.
-	if (m_entityRemovedHook)
-	{
-		m_entityRemovedHook(removed);
-	}
-	for (Core::ECS::Actor* child : childs)
-	{
-		RemoveActor(child);
-	}
-	for (Core::ECS::Actor* child : childs)
-	{
-		delete child;
-	}
-}
-
-void Core::SceneSystem::Scene::SetEntityRemovedHook(std::function<void(ECS::Entity)> p_hook)
+void Core::SceneSystem::Scene::SetEntityRemovedHook(std::function<void(Ecs::Entity)> p_hook)
 {
 	m_entityRemovedHook = std::move(p_hook);
 }
 
-bool Core::SceneSystem::Scene::RemoveEntity(ECS::Entity p_entity)
+bool Core::SceneSystem::Scene::RemoveEntity(Ecs::Entity p_entity)
 {
-
-	// What a consumer that only has an entity needs (stage C of docs/FeatureRebuild.md): remove the
-	// entity from the scene, then destroy the editor object that stood for it.
-	Core::ECS::Actor* actor = GetActor(p_entity);
-	if (actor == nullptr)
+	if (!m_ecsScene.HasEntity(p_entity))
 	{
 		return false;
 	}
-	RemoveActor(actor);
-	delete actor;
-	return true;
-}
-
-void Core::SceneSystem::Scene::AddActor(ECS::Actor* p_target)
-{
-	if (p_target != nullptr) {
-		m_actorIdMap[p_target->GetID()] = p_target;
-		ECS::Actor& instance = *p_target;
-		instance.SetScene(*this);
-		m_ecsScene.AddEntity(instance.GetEntity());
-		m_actorByEntity[instance.GetEntity()] = p_target;
-		m_actorByEntityIndex[::Ecs::GetEntityIndex(instance.GetEntity())] = p_target;
-		m_entityByIndex[::Ecs::GetEntityIndex(instance.GetEntity())] = instance.GetEntity();
-
-		if (m_isPlaying)
-		{
-			instance.SetSleeping(false);
-			if (instance.IsActive())
-			{
-				instance.OnAwake();
-				instance.OnEnable();
-				instance.OnStart();
-			}
-		}
-	}
-}
-
-bool Core::SceneSystem::Scene::DestroyActor(ECS::Actor& p_target)
-{
-	if (GetActor(p_target.GetEntity()) != &p_target)
+	// The children come from the transform rows, so they are read before the parent's row goes:
+	// destroying it makes them root nodes, and then nothing points at them any more (stage C of
+	// docs/FeatureRebuild.md).
+	std::vector<::Ecs::Entity> const children = Ecs::ChildrenOf(*this, p_entity);
+	m_ecsScene.RemoveEntity(p_entity);
+	m_entityByIndex.erase(::Ecs::GetEntityIndex(p_entity));
+	DestroyEntityRows(p_entity);
+	for (::Ecs::Entity const child : children)
 	{
-		return false;
+		RemoveEntity(child);
 	}
-
-	m_actorIdMap.erase(p_target.GetID());
-	ECS::Entity const entity = p_target.GetEntity();
-	delete &p_target;
-	ForgetEntity(entity);
 	return true;
 }
 
-bool Core::SceneSystem::Scene::DelayDestroyActor(ECS::Actor& p_target)
+void Core::SceneSystem::Scene::DestroyEntityRows(Ecs::Entity p_entity)
 {
-	return DelayDestroyEntity(p_target.GetEntity());
-}
-
-bool Core::SceneSystem::Scene::DelayDestroyActor(const std::vector<ECS::Actor*>& p_target)
-{
-	std::vector<::Ecs::Entity> entities;
-	entities.reserve(p_target.size());
-	for (ECS::Actor* actor : p_target) {
-		if (actor != nullptr) {
-			entities.push_back(actor->GetEntity());
-		}
+	// Every row of the entity, then its id. The Moon side keeps state keyed by entity that the
+	// engine cannot know about (the topology shape), and it hears about the removal here, once
+	// the rows are gone.
+	m_managers.DestroyEntity(p_entity);
+	if (m_entityRemovedHook)
+	{
+		m_entityRemovedHook(p_entity);
 	}
-	return DelayDestroyEntities(entities);
 }
 
-bool Core::SceneSystem::Scene::DelayDestroyEntity(ECS::Entity p_entity)
+bool Core::SceneSystem::Scene::DelayDestroyEntity(Ecs::Entity p_entity)
 {
 	if (!p_entity.isNull()) {
 		m_delayEntities.push_back(p_entity);
@@ -319,7 +231,7 @@ bool Core::SceneSystem::Scene::DelayDestroyEntity(ECS::Entity p_entity)
 	return true;
 }
 
-bool Core::SceneSystem::Scene::DelayDestroyEntities(const std::vector<ECS::Entity>& p_entities)
+bool Core::SceneSystem::Scene::DelayDestroyEntities(const std::vector<Ecs::Entity>& p_entities)
 {
 	m_delayEntities.insert(m_delayEntities.end(), p_entities.begin(), p_entities.end());
 	return true;
@@ -327,61 +239,45 @@ bool Core::SceneSystem::Scene::DelayDestroyEntities(const std::vector<ECS::Entit
 
 void Core::SceneSystem::Scene::CollectGarbages()
 {
-	for (ECS::Actor* actor : GetActors())
+	// Belt and braces: the membership table is the ECS scene's, and it drops members whose entity
+	// died without going through RemoveEntity (destroyed through the ManagerSet, say). The
+	// index table follows it: a decoded pick must not name an entity that is not in the scene.
+	m_ecsScene.Gc();
+	for (auto it = m_entityByIndex.begin(); it != m_entityByIndex.end(); )
 	{
-		if (!actor->IsAlive())
+		if (m_ecsScene.HasEntity(it->second))
 		{
-			ForgetEntity(actor->GetEntity());
-			delete actor;
+			++it;
+		}
+		else
+		{
+			it = m_entityByIndex.erase(it);
 		}
 	}
-
-	// Belt and braces: the membership table is the ECS scene's, and it drops members whose
-	// entity died without going through ForgetEntity (a delayed destroy, say).
-	m_ecsScene.Gc();
 }
 
-void Core::SceneSystem::Scene::ForgetEntity(ECS::Entity p_entity)
+bool Core::SceneSystem::Scene::HasEntity(Ecs::Entity p_entity) const
 {
-	m_ecsScene.RemoveEntity(p_entity);
-	m_actorByEntity.erase(p_entity);
-	m_actorByEntityIndex.erase(::Ecs::GetEntityIndex(p_entity));
-	m_entityByIndex.erase(::Ecs::GetEntityIndex(p_entity));
+	// Membership and liveness in one question - what "is this entity still part of the scene"
+	// used to be asked by looking the editor object up (stage C of docs/FeatureRebuild.md).
+	return m_ecsScene.HasEntity(p_entity);
 }
 
-Core::ECS::Actor* Core::SceneSystem::Scene::GetActor(ECS::Entity p_entity) const
-{
-	auto const it = m_actorByEntity.find(p_entity);
-	return it != m_actorByEntity.end() ? it->second : nullptr;
-}
-
-Core::ECS::Actor* Core::SceneSystem::Scene::GetActorByEntityIndex(uint32_t p_index) const
-{
-	auto const it = m_actorByEntityIndex.find(p_index);
-	return it != m_actorByEntityIndex.end() ? it->second : nullptr;
-}
-
-Core::ECS::Entity Core::SceneSystem::Scene::EntityOfEntityIndex(uint32_t p_index) const
+Ecs::Entity Core::SceneSystem::Scene::EntityOfEntityIndex(uint32_t p_index) const
 {
 	// The index is what travels through the picking target (17 bits, see Ecs::GetEntityIndex), and
 	// the table answers with the entity itself: decoding a pick no longer needs an editor object
 	// (stage C of docs/FeatureRebuild.md).
 	auto const it = m_entityByIndex.find(p_index);
-	return it != m_entityByIndex.end() ? it->second : Core::ECS::Entity{};
+	return it != m_entityByIndex.end() ? it->second : Ecs::Entity{};
 }
 
-std::vector<Core::ECS::Entity> const& Core::SceneSystem::Scene::GetEntities() const
+std::vector<Ecs::Entity> const& Core::SceneSystem::Scene::GetEntities() const
 {
 	return m_ecsScene.GetEntities();
 }
 
-Core::ECS::Actor* Core::SceneSystem::Scene::FindActorByName(const std::string& p_name) const
-{
-	// By the info manager row, not by walking editor objects (stage C).
-	return GetActor(FindEntityByName(p_name));
-}
-
-Core::ECS::Entity Core::SceneSystem::Scene::FindEntityByName(std::string_view p_name) const
+Ecs::Entity Core::SceneSystem::Scene::FindEntityByName(std::string_view p_name) const
 {
 	// The names live in the world's info manager; the scene only keeps the entities, so
 	// this walks them and asks the manager - no editor object is involved.
@@ -396,63 +292,24 @@ Core::ECS::Entity Core::SceneSystem::Scene::FindEntityByName(std::string_view p_
 	return ::Ecs::Entity{};
 }
 
-Core::ECS::Actor* Core::SceneSystem::Scene::FindActorByTag(const std::string & p_tag) const{
-	// By the info manager row, not by walking editor objects (stage C).
+Ecs::Entity Core::SceneSystem::Scene::FindEntityByTag(std::string_view p_tag) const
+{
+	// By the info manager row, the same lookup FindEntityByName does.
 	::Ecs::EntityInfoManager const& infos = m_managers.GetEntityInfoManager();
-	for (ECS::Entity const entity : m_ecsScene.GetEntities())
+	for (Ecs::Entity const entity : m_ecsScene.GetEntities())
 	{
-		if (infos.HasComponent(entity) && infos.GetTag(entity) == p_tag)
+		if (infos.HasComponent(entity) && std::string_view(infos.GetTag(entity)) == p_tag)
 		{
-			return GetActor(entity);
+			return entity;
 		}
 	}
-	return nullptr;
-}
-
-Core::ECS::Actor* Core::SceneSystem::Scene::FindActorByID(int64_t p_id) const
-{
-	if (m_actorIdMap.find(p_id) != m_actorIdMap.end()) {
-		return m_actorIdMap.at(p_id);
-	}
-    return nullptr;
-}
-
-
-int64_t Core::SceneSystem::Scene::GetAvailableID() 
-{
-	return m_availableID++;
-}
-
-std::vector<std::reference_wrapper<Core::ECS::Actor>> Core::SceneSystem::Scene::FindActorsByName(const std::string & p_name) const
-{
-	std::vector<std::reference_wrapper<Core::ECS::Actor>> actors;
-
-	for (ECS::Actor* actor : GetActors())
-	{
-		if (actor->GetName() == p_name)
-			actors.push_back(std::ref(*actor));
-	}
-
-	return actors;
-}
-
-std::vector<std::reference_wrapper<Core::ECS::Actor>> Core::SceneSystem::Scene::FindActorsByTag(const std::string & p_tag) const
-{
-	std::vector<std::reference_wrapper<Core::ECS::Actor>> actors;
-
-	for (ECS::Actor* actor : GetActors())
-	{
-		if (actor->GetTag() == p_tag)
-			actors.push_back(std::ref(*actor));
-	}
-
-	return actors;
+	return ::Ecs::Entity{};
 }
 
 ::Rendering::Entities::Camera* Core::SceneSystem::Scene::FindMainCamera() const
 {
 	// entity-first: the camera storage is the CameraManager now, not a component pointer list
-	for (Core::ECS::Entity entity : m_ecsScene.GetEntities())
+	for (Ecs::Entity entity : m_ecsScene.GetEntities())
 	{
 		if (!m_managers.GetCameraManager().GetInstance(entity))
 		{
@@ -468,65 +325,165 @@ std::vector<std::reference_wrapper<Core::ECS::Actor>> Core::SceneSystem::Scene::
 	return nullptr;
 }
 
-std::vector<Core::ECS::Actor*> Core::SceneSystem::Scene::GetActors() const
-{
-	// The entity list is the truth (stage C of docs/FeatureRebuild.md); the actor objects are a
-	// lookup per entity, not a second list to be kept in step.
-	std::vector<Core::ECS::Actor*> actors;
-	actors.reserve(m_ecsScene.GetEntities().size());
-	for (ECS::Entity const entity : m_ecsScene.GetEntities())
-	{
-		if (Core::ECS::Actor* actor = GetActor(entity))
-		{
-			actors.push_back(actor);
-		}
-	}
-	return actors;
-}
-
 
 void Core::SceneSystem::Scene::OnSerialize(tinyxml2::XMLDocument & p_doc, tinyxml2::XMLNode * p_root)
 {
-	tinyxml2::XMLNode* sceneNode = p_doc.NewElement("scene");
+	tinyxml2::XMLElement* sceneNode = p_doc.NewElement("scene");
+	sceneNode->SetAttribute("version", 2);
 	p_root->InsertEndChild(sceneNode);
 
 	tinyxml2::XMLNode* actorsNode = p_doc.NewElement("actors");
 	sceneNode->InsertEndChild(actorsNode);
 
-	for (ECS::Actor* actor : GetActors())
+	std::vector<Ecs::Entity> const& entities = m_ecsScene.GetEntities();
+	// The document's own key for an actor is its position in the list below, not its entity id:
+	// an id is an index plus a generation that the EntityManager hands out again, and a scene
+	// file has to be readable in a process that never saw those entities (stage C of
+	// docs/FeatureRebuild.md). version="2" is that format; a reader that does not see it cannot
+	// trust <parent>.
+	std::unordered_map<Ecs::Entity, int64_t, Ecs::Entity::Hasher> documentIds;
+	documentIds.reserve(entities.size());
+	for (size_t i = 0; i < entities.size(); ++i)
 	{
-		actor->OnSerialize(p_doc, actorsNode);
+		documentIds[entities[i]] = static_cast<int64_t>(i);
+	}
+
+	Ecs::EntityInfoManager const& infos = m_managers.GetEntityInfoManager();
+	Ecs::TransformManager const& transforms = m_managers.GetTransformManager();
+
+	for (Ecs::Entity const entity : entities)
+	{
+		tinyxml2::XMLNode* actorNode = p_doc.NewElement("actor");
+		actorsNode->InsertEndChild(actorNode);
+
+		Core::Helpers::Serializer::SerializeString(p_doc, actorNode, "name", infos.GetName(entity));
+		Core::Helpers::Serializer::SerializeString(p_doc, actorNode, "tag", infos.GetTag(entity));
+		Core::Helpers::Serializer::SerializeBoolean(p_doc, actorNode, "active", infos.IsActiveSelf(entity));
+		Core::Helpers::Serializer::SerializeInt64(p_doc, actorNode, "id", documentIds[entity]);
+		// A document id, not a parent's own: 0 is the root of the document (no parent).
+		int64_t parentId = 0;
+		if (::Ecs::Entity const parent = Ecs::ParentOf(*this, entity); !parent.isNull())
+		{
+			auto const found = documentIds.find(parent);
+			if (found != documentIds.end())
+			{
+				parentId = found->second + 1;
+			}
+		}
+		Core::Helpers::Serializer::SerializeInt64(p_doc, actorNode, "parent", parentId);
+
+		tinyxml2::XMLNode* componentsNode = p_doc.NewElement("components");
+		actorNode->InsertEndChild(componentsNode);
+
+		/* The pose is the entity's transform row (stage S6 of docs/FeatureRebuild.md). */
+		{
+			tinyxml2::XMLNode* componentNode = p_doc.NewElement("component");
+			componentsNode->InsertEndChild(componentNode);
+			Core::Helpers::Serializer::SerializeString(p_doc, componentNode, "type", "Transform");
+			tinyxml2::XMLElement* data = p_doc.NewElement("data");
+			componentNode->InsertEndChild(data);
+			Ecs::TransformManager::Instance const instance = transforms.GetInstance(entity);
+			Core::Helpers::Serializer::SerializeVec3(p_doc, data, "position", transforms.GetLocalPosition(instance));
+			Core::Helpers::Serializer::SerializeQuat(p_doc, data, "rotation", transforms.GetLocalRotation(instance));
+			Core::Helpers::Serializer::SerializeVec3(p_doc, data, "scale", transforms.GetLocalScale(instance));
+		}
+
+		tinyxml2::XMLNode* behavioursNode = p_doc.NewElement("behaviours");
+		actorNode->InsertEndChild(behavioursNode);
 	}
 }
 
 void Core::SceneSystem::Scene::OnDeserialize(tinyxml2::XMLDocument & p_doc, tinyxml2::XMLNode * p_root)
 {
-	tinyxml2::XMLNode* actorsRoot = p_root->FirstChildElement("actors");
-
-	if (actorsRoot)
+	// What we were handed is either the <scene> element itself or a node that has one (the
+	// document root a file is read through), and the actors hang in either.
+	tinyxml2::XMLElement* sceneElement = p_root->ToElement();
+	if (sceneElement == nullptr || std::string_view(sceneElement->Name()) != "scene")
 	{
-		tinyxml2::XMLElement* currentActor = actorsRoot->FirstChildElement("actor");
+		sceneElement = p_root->FirstChildElement("scene");
+	}
+	tinyxml2::XMLNode* actorsRoot = p_root->FirstChildElement("actors");
+	if (actorsRoot == nullptr && sceneElement != nullptr)
+	{
+		actorsRoot = sceneElement->FirstChildElement("actors");
+	}
+	if (actorsRoot == nullptr)
+	{
+		return;
+	}
 
-		int64_t maxID = 1;
+	// version 2 parents are document ids (see OnSerialize); an older file wrote actor ids, which
+	// no longer exist. Such a file loads flat rather than under the wrong parent.
+	bool const documentIds = sceneElement != nullptr
+		&& sceneElement->IntAttribute("version", 1) >= 2;
 
-		while (currentActor)
+	std::vector<Ecs::Entity> byDocumentOrder;
+	std::vector<int64_t> parents;
+
+	Ecs::EntityInfoManager& infos = m_managers.GetEntityInfoManager();
+	Ecs::TransformManager& transforms = m_managers.GetTransformManager();
+
+	for (tinyxml2::XMLElement* currentActor = actorsRoot->FirstChildElement("actor");
+		currentActor != nullptr;
+		currentActor = currentActor->NextSiblingElement("actor"))
+	{
+		std::string name;
+		Core::Helpers::Serializer::DeserializeString(p_doc, currentActor, "name", name);
+
+		std::string tag;
+		Core::Helpers::Serializer::DeserializeString(p_doc, currentActor, "tag", tag);
+
+		::Ecs::Entity const entity = CreateEntity(name, tag);
+
+		bool active = true;
+		Core::Helpers::Serializer::DeserializeBoolean(p_doc, currentActor, "active", active);
+		infos.SetActiveSelf(entity, active);
+
+		int64_t parent = 0;
+		Core::Helpers::Serializer::DeserializeInt64(p_doc, currentActor, "parent", parent);
+		parents.push_back(documentIds ? parent : 0);
+
 		{
-			auto& actor = CreateActor();
-			actor.OnDeserialize(p_doc, currentActor);
-			maxID = std::max(actor.GetID() + 1, maxID);
-			currentActor = currentActor->NextSiblingElement("actor");
+			tinyxml2::XMLNode* componentsRoot = currentActor->FirstChildElement("components");
+			if (componentsRoot)
+			{
+				for (tinyxml2::XMLElement* currentComponent = componentsRoot->FirstChildElement("component");
+					currentComponent != nullptr;
+					currentComponent = currentComponent->NextSiblingElement("component"))
+				{
+					tinyxml2::XMLElement* type = currentComponent->FirstChildElement("type");
+					tinyxml2::XMLElement* data = currentComponent->FirstChildElement("data");
+					// The pose lives in the entity's transform row (stage S6). Nothing else is
+					// read any more: what a scene carries is the managers' rows.
+					if (type != nullptr && type->GetText() != nullptr
+						&& std::string_view(type->GetText()) == "Transform"
+						&& data != nullptr)
+					{
+						Ecs::TransformManager::Instance const instance = transforms.GetInstance(entity);
+						transforms.SetLocalPosition(
+							instance, Core::Helpers::Serializer::DeserializeVec3(p_doc, data, "position"));
+						transforms.SetLocalRotation(
+							instance, Core::Helpers::Serializer::DeserializeQuat(p_doc, data, "rotation"));
+						transforms.SetLocalScale(
+							instance, Core::Helpers::Serializer::DeserializeVec3(p_doc, data, "scale"));
+					}
+				}
+			}
 		}
 
-		m_availableID = maxID;
+		byDocumentOrder.push_back(entity);
+	}
 
-		/* We recreate the hierarchy of the scene by attaching children to their parents */
-		for (ECS::Actor* actor : GetActors())
+	m_availableID = std::max<int64_t>(m_availableID, static_cast<int64_t>(byDocumentOrder.size()));
+
+	/* We recreate the hierarchy of the scene by attaching children to their parents: the parent
+	 * is a 1-based position in this file's actor list, 0 meaning "root". */
+	for (size_t i = 0; i < byDocumentOrder.size(); ++i)
+	{
+		int64_t const parent = parents[i];
+		if (parent > 0 && static_cast<size_t>(parent) <= byDocumentOrder.size())
 		{
-			if (actor->GetParentID() > 0)
-			{
-				if (auto found = FindActorByID(actor->GetParentID()); found)
-					actor->SetParent(*found);
-			}
+			Ecs::SetParent(*this, byDocumentOrder[i], byDocumentOrder[static_cast<size_t>(parent) - 1]);
 		}
 	}
 }
@@ -540,16 +497,10 @@ void Core::SceneSystem::Scene::BuildSceneBvh()
 	std::vector<MeshInstance>meshInstances;
 	std::vector<::Rendering::Data::MaterialInstance*> matrialLists;
 	std::vector<::Rendering::Resources::Mesh*>sceneMeshes;
-	for (Core::ECS::Entity entity : m_ecsScene.GetEntities())
+	for (Ecs::Entity entity : m_ecsScene.GetEntities())
 	{
 		auto const renderable = m_managers.GetRenderableManager().GetInstance(entity);
 		if (!renderable)
-		{
-			continue;
-		}
-
-		Core::ECS::Actor* actor = GetActor(entity);
-		if (actor == nullptr)
 		{
 			continue;
 		}
@@ -603,7 +554,7 @@ void Core::SceneSystem::Scene::BuildSceneBvh()
 							sceneMeshes.push_back(m);
 						}
 						//push back the mesh instance
-						MeshInstance meshInstance(actor->GetEntity(), actor, meshId, matrix, materialId);
+						MeshInstance meshInstance(entity, meshId, matrix, materialId);
 						meshInstances.push_back(meshInstance);
 					}
 				}
@@ -657,7 +608,7 @@ void Core::SceneSystem::Scene::computeBoundingBox()
 	}
 	else
 	{
-		for (Core::ECS::Entity entity : m_ecsScene.GetEntities())
+		for (Ecs::Entity entity : m_ecsScene.GetEntities())
 		{
 			auto const renderable = m_managers.GetRenderableManager().GetInstance(entity);
 			if (!renderable)
@@ -665,8 +616,7 @@ void Core::SceneSystem::Scene::computeBoundingBox()
 				continue;
 			}
 
-			Core::ECS::Actor* actor = GetActor(entity);
-			if (actor != nullptr && m_managers.GetEntityInfoManager().IsActive(entity))
+			if (m_managers.GetEntityInfoManager().IsActive(entity))
 			{
 				auto model = m_managers.GetRenderableManager().GetModel(renderable);
 				if (model) {

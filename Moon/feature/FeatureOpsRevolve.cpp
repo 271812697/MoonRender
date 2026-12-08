@@ -1,7 +1,7 @@
 // The revolve, as an operation instead of a class.
 //
 // Same treatment as the thickness and the loft (see FeatureOpsThickness.cpp and stage
-// "S5 wrap-up" of docs/FeatureRebuild.md): the object in the chain is a plain Feature3D whose
+// "S5 wrap-up" of docs/FeatureRebuild.md): the object in the chain is a plain Feature whose
 // row says "RevolveFeature", and this file is what that type does. The five scalars are read
 // and written through the functions below (the panel and the document use them too); the axis
 // is the geometry row of feature/FeatureGeomData.h, at double precision.
@@ -154,10 +154,10 @@ namespace MOON
         const float angle = RevolveAngle(p_feature);
         try {
             Part::TopoShape face = ProfileFace(p_feature);
-            Part::TopoShape baseShape;
-            if (dynamic_cast<Feature3D*>(p_feature.getBaseFeature())) {
-                baseShape = p_feature.getBaseTopoShape();
-            }
+            // The body this revolve grows out of, or the groove cuts into: the base itself, or
+            // the first solid below it when the base is the profile sketch (see
+            // BaseSolidShape).
+            Part::TopoShape baseShape = BaseSolidShape(p_feature);
             gp_Ax1 raxis = RevolveAxis(p_feature);
             if (reverse) {
                 raxis.Reverse();

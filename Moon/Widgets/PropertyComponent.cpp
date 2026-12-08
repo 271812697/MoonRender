@@ -38,14 +38,14 @@ namespace MOON {
 	{
 		return QString::fromStdString("Empty");
 	}
-	ActorPropertyComponent::ActorPropertyComponent(::Ecs::Entity p_entity, const QString& p_name)
+	EntityPropertyComponent::EntityPropertyComponent(::Ecs::Entity p_entity, const QString& p_name)
 		: m_entity(p_entity), m_rowName(p_name)
 	{
 	}
-	ActorPropertyComponent::~ActorPropertyComponent()
+	EntityPropertyComponent::~EntityPropertyComponent()
 	{
 	}
-	QString ActorPropertyComponent::getComponentName()
+	QString EntityPropertyComponent::getComponentName()
 	{
 		// A section names itself: there is no component object to ask (stage S6).
 		return m_rowName;

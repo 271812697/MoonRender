@@ -1,8 +1,8 @@
 #pragma once
 #include "PropertyWidget.h"
-#include "core/ECS/Actor.h"
 #include <Ecs/MaterialOps.h>
 #include <Ecs/RenderableOps.h>
+#include <Ecs/EntityInfoOps.h>
 #include <Ecs/LightManager.h>
 #include <Ecs/PostProcessManager.h>
 #include <Core/Rendering/PostProcess/BloomEffect.h>
@@ -182,11 +182,11 @@ namespace MOON {
 		}
 	}
 
-	class TopoShapePropertyComponent :public ActorPropertyComponent
+	class TopoShapePropertyComponent :public EntityPropertyComponent
 	{
 	public:
 		TopoShapePropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
-			: ActorPropertyComponent(p_entity, QStringLiteral("TopoShape"))
+			: EntityPropertyComponent(p_entity, QStringLiteral("TopoShape"))
 			, m_shape(MOON::TopoShapeHandleOf(p_scene, p_entity)) {
 			// The colour of the shape itself - the u_Albedo of the AllFaces material of
 			// this actor (see CTopoShape::SetColor) - which is what a feature is told
@@ -258,11 +258,11 @@ namespace MOON {
 	 * The stack is a row of the scene's PostProcessManager, keyed by the actor's entity (stage S6
 	 * of docs/FeatureRebuild.md): the settings this section edits are fields of the payload that
 	 * row owns, so it talks to the manager by entity instead of to a component. */
-	class PostProcessStackPropertyComponent :public ActorPropertyComponent
+	class PostProcessStackPropertyComponent :public EntityPropertyComponent
 	{
 	public:
 		PostProcessStackPropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
-			: ActorPropertyComponent(p_entity, QStringLiteral("Post Process Stack"))
+			: EntityPropertyComponent(p_entity, QStringLiteral("Post Process Stack"))
 			, m_stacks(&p_scene.GetPostProcessManager()) {
 			mProperties.push_back(new BoolProperty("Bloom Enable",this));
 			mProperties.push_back(new SliderFloatProperty("Bloom Intensity", this));
@@ -355,15 +355,15 @@ namespace MOON {
 	};
 	/** The transform section of the actor inspector.
 	 *
-	 * The pose is the entity's TransformManager row; the actor only keeps a handle to it (see
-	 * CTransform). Stage S6 of docs/FeatureRebuild.md: the handle is no longer a component, so
-	 * the panel adds this section for every actor instead of finding it in a store. */
-	class TransFormPropertyComponent:public ActorPropertyComponent
+	 * The pose is the entity's TransformManager row (stage C of docs/FeatureRebuild.md): the
+	 * section reads and writes the world columns of that row, so it needs the scene and the
+	 * entity, not an editor object. */
+	class TransFormPropertyComponent:public EntityPropertyComponent
 	{
 	public:
 		TransFormPropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
-			: ActorPropertyComponent(p_entity, QStringLiteral("Transform"))
-			, m_actor(p_scene.GetActor(p_entity)) {
+			: EntityPropertyComponent(p_entity, QStringLiteral("Transform"))
+			, m_scene(&p_scene) {
 			mProperties.push_back(new FVec3Property("position", this));
 			mProperties.push_back(new FVec3Property("scale", this));
 			mProperties.push_back(new FVec3Property("rotation", this));
@@ -372,33 +372,35 @@ namespace MOON {
 
 		}
 		virtual QVariant getPropertyValue(const QString& propertyName)override {
-			if (m_actor == nullptr) {
+			Ecs::TransformManager::Instance const instance = Instance();
+			if (instance == 0) {
 				return QVariant();
 			}
-			Core::ECS::Components::CTransform& transform = m_actor->transform;
+			Ecs::TransformManager const& transforms = m_scene->GetTransformManager();
 			if (propertyName == "position")
-				return QVariant::fromValue(transform.GetWorldPosition());
+				return QVariant::fromValue(transforms.GetWorldPosition(instance));
 			else if (propertyName == "scale")
-				return QVariant::fromValue(transform.GetWorldScale());
+				return QVariant::fromValue(transforms.GetWorldScale(instance));
 			else if (propertyName == "rotation") {
-				return QVariant::fromValue(transform.GetWorldRotation().EulerAngles());
+				return QVariant::fromValue(transforms.GetWorldRotation(instance).EulerAngles());
 			}
 			return QVariant();
 		}
 		virtual void setPropertyValue(const QString& propertyName, const QVariant& value)override {
-			if (m_actor == nullptr) {
+			Ecs::TransformManager::Instance const instance = Instance();
+			if (instance == 0) {
 				return;
 			}
-			Core::ECS::Components::CTransform& transform = m_actor->transform;
+			Ecs::TransformManager& transforms = m_scene->GetTransformManager();
 			if (propertyName == "position") {
-				transform.SetWorldPosition(value.value<Maths::FVector3>());
+				transforms.SetWorldPosition(instance, value.value<Maths::FVector3>());
 			}
 			else if (propertyName == "scale") {
-				transform.SetWorldScale(value.value<Maths::FVector3>());
+				transforms.SetWorldScale(instance, value.value<Maths::FVector3>());
 			}
 			else if (propertyName == "rotation") {
 				auto euler=value.value<Maths::FVector3>();
-				transform.SetWorldRotation(Maths::FQuaternion(euler));
+				transforms.SetWorldRotation(instance, Maths::FQuaternion(euler));
 			}
 			// A feature hands its shape to the features built on top of it together with
 			// this transform (see Feature::getWorldTopoShape), so they have to be rebuilt
@@ -412,7 +414,10 @@ namespace MOON {
 			}
 		}
 	private:
-		Core::ECS::Actor* m_actor = nullptr;
+		Ecs::TransformManager::Instance Instance() const {
+			return m_scene != nullptr ? m_scene->GetTransformManager().GetInstance(m_entity) : 0;
+		}
+		Core::SceneSystem::Scene* m_scene = nullptr;
 	};
 	/** The name the inspector gives a light, by the type in its row: the section used to be
 	 * named after the component class it came from, and there is no class any more (stage S6). */
@@ -434,11 +439,11 @@ namespace MOON {
 	 * A light is a row of the scene's LightManager, keyed by its entity (stage S6 of
 	 * docs/FeatureRebuild.md): what the inspector edits - intensity and colour - are fields of
 	 * that row, so the section talks to the manager by entity instead of to a component. */
-	class LightPropertyComponent :public ActorPropertyComponent
+	class LightPropertyComponent :public EntityPropertyComponent
 	{
 	public:
 		LightPropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
-			: ActorPropertyComponent(p_entity, LightSectionName(
+			: EntityPropertyComponent(p_entity, LightSectionName(
 				p_scene.GetLightManager().GetLight(
 					p_scene.GetLightManager().GetInstance(p_entity)).type))
 			, m_lights(&p_scene.GetLightManager()) {
@@ -774,13 +779,13 @@ namespace MOON {
 		ClearHandler m_clear;
 	};
 
-	class MaterialPropertyComponent :public ActorPropertyComponent
+	class MaterialPropertyComponent :public EntityPropertyComponent
 	{
 	public:
 		MaterialPropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
-			: ActorPropertyComponent(p_entity, QStringLiteral("Material Renderer")),
-			m_actor(p_scene.GetActor(p_entity)) {
-			mat = m_actor != nullptr ? Ecs::MaterialAtIndex(*m_actor, 0) : nullptr;
+			: EntityPropertyComponent(p_entity, QStringLiteral("Material Renderer")),
+			m_scene(&p_scene) {
+			mat = Ecs::MaterialAtIndex(p_scene, p_entity, 0);
 			BuildForm();
 		}
 		virtual ~MaterialPropertyComponent() = default;
@@ -973,10 +978,10 @@ namespace MOON {
 		int MaterialSlotCount() const
 		{
 			int count = 2;
-			if (m_actor != nullptr)
+			if (m_scene != nullptr)
 			{
-				// The model is the actor's renderable row (stage S6), not a component.
-				if (auto* model = Ecs::ModelOf(*m_actor))
+				// The model is the entity's renderable row (stage S6), not a component.
+				if (auto* model = Ecs::ModelOf(*m_scene, m_entity))
 				{
 					count = std::max(count, static_cast<int>(model->GetMaterialNames().size()));
 				}
@@ -988,11 +993,11 @@ namespace MOON {
 		 * when the slot holds an asset, "instance of <asset>" when it holds an instance of one. */
 		QString MaterialNameAt(int p_index) const
 		{
-			if (m_actor == nullptr)
+			if (m_scene == nullptr)
 			{
 				return {};
 			}
-			auto* instance = Ecs::MaterialAtIndex(*m_actor, static_cast<uint8_t>(p_index));
+			auto* instance = Ecs::MaterialAtIndex(*m_scene, m_entity, static_cast<uint8_t>(p_index));
 			if (instance == nullptr)
 			{
 				return QStringLiteral("<none>");
@@ -1015,11 +1020,11 @@ namespace MOON {
 		 * slot holds one, the definition's when it holds an instance of it. */
 		QString MaterialKeyAt(int p_index) const
 		{
-			if (m_actor == nullptr)
+			if (m_scene == nullptr)
 			{
 				return {};
 			}
-			auto* instance = Ecs::MaterialAtIndex(*m_actor, static_cast<uint8_t>(p_index));
+			auto* instance = Ecs::MaterialAtIndex(*m_scene, m_entity, static_cast<uint8_t>(p_index));
 			if (instance == nullptr)
 			{
 				return {};
@@ -1039,11 +1044,11 @@ namespace MOON {
 		 * has no u_Albedo (an unlit line material, for instance). */
 		QColor AlbedoAt(int p_index) const
 		{
-			if (m_actor == nullptr)
+			if (m_scene == nullptr)
 			{
 				return {};
 			}
-			auto* instance = Ecs::MaterialAtIndex(*m_actor, static_cast<uint8_t>(p_index));
+			auto* instance = Ecs::MaterialAtIndex(*m_scene, m_entity, static_cast<uint8_t>(p_index));
 			if (instance == nullptr)
 			{
 				return {};
@@ -1060,17 +1065,17 @@ namespace MOON {
 		/** Empties the slot: nothing is drawn for the sub-ranges that read it. */
 		void ClearMaterialAt(int p_index)
 		{
-			if (m_actor == nullptr)
+			if (m_scene == nullptr)
 			{
 				return;
 			}
-			Ecs::RemoveMaterialAtIndex(*m_actor, static_cast<uint8_t>(p_index));
+			Ecs::RemoveMaterialAtIndex(*m_scene, m_entity, static_cast<uint8_t>(p_index));
 		}
 		/** p_path is either a resource key (what the slot's drop-down hands over) or a file path
 		 * (what a drag from the content browser hands over); both have to end up as the same key. */
 		void AssignMaterialAt(int p_index, const QString& p_path)
 		{
-			if (m_actor == nullptr)
+			if (m_scene == nullptr)
 			{
 				return;
 			}
@@ -1087,14 +1092,14 @@ namespace MOON {
 				return;
 			}
 
-			Ecs::SetMaterialInstanceAtIndex(*m_actor, static_cast<uint8_t>(p_index), material->CreateInstance());
+			Ecs::SetMaterialInstanceAtIndex(*m_scene, m_entity, static_cast<uint8_t>(p_index), material->CreateInstance());
 			if (p_index == 0)
 			{
 				// The parameter form below the list edits slot 0.
-				mat = Ecs::MaterialAtIndex(*m_actor, 0);
+				mat = Ecs::MaterialAtIndex(*m_scene, m_entity, 0);
 			}
 
-			CORE_INFO("[Material] {} assigned to slot {} of {}", key, p_index, m_actor->GetName());
+			CORE_INFO("[Material] {} assigned to slot {} of {}", key, p_index, Ecs::NameOf(*m_scene, m_entity));
 		}
 
 		void BuildForm() {
@@ -1279,7 +1284,8 @@ namespace MOON {
 		}
 
 		::Rendering::Data::MaterialInstance* mat = nullptr;
-		Core::ECS::Actor* m_actor = nullptr;
+		/// The scene the entity lives in, and the entity itself: the material row is keyed by it.
+		Core::SceneSystem::Scene* m_scene = nullptr;
 		QWidget* m_form = nullptr;
 		std::map<QString, std::string> m_uniformNames;
 		std::map<QString, std::string> m_featureNames;
@@ -1290,11 +1296,11 @@ namespace MOON {
 	 *
 	 * The model is the actor's renderable row (stage S6 of docs/FeatureRebuild.md), asked for by
 	 * entity; there is no component object to hold. */
-	class ModelRendererPropertyComponent : public ActorPropertyComponent
+	class ModelRendererPropertyComponent : public EntityPropertyComponent
 	{
 	public:
 		ModelRendererPropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
-			: ActorPropertyComponent(p_entity, QStringLiteral("Model Renderer"))
+			: EntityPropertyComponent(p_entity, QStringLiteral("Model Renderer"))
 			, m_scene(&p_scene)
 		{
 		}
@@ -1310,9 +1316,8 @@ namespace MOON {
 			title->setMargin(6);
 			layout->addWidget(title);
 
-			// The model of the actor's renderable row (stage S6): asked by entity.
-			auto* actor = m_scene->GetActor(m_entity);
-			auto* model = actor != nullptr ? Ecs::ModelOf(*actor) : nullptr;
+			// The model of the entity's renderable row (stage S6): asked by entity.
+			auto* model = Ecs::ModelOf(*m_scene, m_entity);
 			if (model == nullptr)
 			{
 				auto* hint = new QLabel(QStringLiteral("This actor has no model."), container);
@@ -1441,7 +1446,7 @@ namespace MOON {
 					m_comps.clear();
 					auto* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
 					// One section per fact: a component object, or - stage S6 - a manager row.
-					const auto addSection = [this](ActorPropertyComponent* p) {
+					const auto addSection = [this](EntityPropertyComponent* p) {
 						const bool isMaterial = dynamic_cast<MaterialPropertyComponent*>(p) != nullptr;
 						auto collpase = new CollapsibleGroupBoxWidget(
 							isMaterial ? QStringLiteral("Material") : p->getComponentName(), mSelf);
@@ -1462,9 +1467,9 @@ namespace MOON {
 						}
 						m_comps.push_back({ collpase ,p});
 					};
-					// The transform and the topology shape are the entity's, asked for by entity: the
-					// editor object is no longer their owner (stage C of docs/FeatureRebuild.md).
-					if (scene != nullptr && scene->GetActor(m_selectedEntity) != nullptr) {
+					// The transform and the topology shape are the entity's, asked for by entity
+					// (stage C of docs/FeatureRebuild.md).
+					if (scene != nullptr && scene->HasEntity(m_selectedEntity)) {
 						addSection(new TransFormPropertyComponent(*scene, m_selectedEntity));
 						if (MOON::TopoShapeHandleOf(*scene, m_selectedEntity) != nullptr) {
 							addSection(new TopoShapePropertyComponent(*scene, m_selectedEntity));
@@ -1503,7 +1508,7 @@ namespace MOON {
 		QTreeView* m_treeView;
 		
 		::Ecs::Entity m_selectedEntity;          // 当前选中的实体
-		std::vector<std::pair<CollapsibleGroupBoxWidget*, ActorPropertyComponent*>>m_comps;
+		std::vector<std::pair<CollapsibleGroupBoxWidget*, EntityPropertyComponent*>>m_comps;
 	};
 	PropertyWidget::PropertyWidget(QWidget* parent):QWidget(parent),mInternal(new PropertyWidgetInternal(this))
 	{
@@ -1512,9 +1517,6 @@ namespace MOON {
 	}
 	void PropertyWidget::setSelectedEntity(::Ecs::Entity entity) {
 		mInternal->setSelectedEntity(entity);
-	}
-	void PropertyWidget::setSelectedActor(Core::ECS::Actor* actor) {
-		setSelectedEntity(actor != nullptr ? actor->GetEntity() : ::Ecs::Entity{});
 	}
 	PropertyWidget::~PropertyWidget()
 	{

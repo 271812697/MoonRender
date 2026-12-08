@@ -121,7 +121,7 @@ namespace MOON {
 			if (auto* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene()) {
 				// The body's own entity is its node's: the row in BodyManager is keyed by it
 				// (see docs/FeatureRebuild.md), so there is no separate actor pointer.
-				m_entity = scene->CreateActor(p_name, "Body").GetEntity();
+				m_entity = scene->CreateEntity(p_name, "Body");
 				MirrorToBodyData();
 				return;
 			}
@@ -137,7 +137,7 @@ namespace MOON {
 				if (body->m_entity.isNull()) {
 					if (auto* scene
 						= GetService(Editor::Core::Context).sceneManager.GetCurrentScene()) {
-						body->m_entity = scene->CreateActor(body->m_name, "Body").GetEntity();
+						body->m_entity = scene->CreateEntity(body->m_name, "Body");
 						body->MirrorToBodyData();
 						// It joins the tree here rather than where the body was made: the
 						// tree shows a body by its node, and until now there was none.
@@ -169,8 +169,9 @@ namespace MOON {
 		// already be gone.
 		if (Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>()) {
 			if (auto* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene()) {
-				if (auto* anchor = m_entity.isNull() ? nullptr : scene->GetActor(m_entity)) {
-					scene->DelayDestroyActor({ anchor });
+				if (!m_entity.isNull() && scene->HasEntity(m_entity)) {
+					// Deferred: the node and everything under it goes on the scene's next frame.
+					scene->DelayDestroyEntity(m_entity);
 				}
 			}
 		}
@@ -214,15 +215,11 @@ namespace MOON {
 		return m_name;
 	}
 
-	Core::ECS::Actor* FeatureBody::GetAnchor() const
+	::Core::SceneSystem::Scene* FeatureBody::GetScene() const
 	{
-		if (m_entity.isNull()) {
-			return nullptr;
-		}
-		auto* scene = Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>()
+		return Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>()
 			? GetService(Editor::Core::Context).sceneManager.GetCurrentScene()
 			: nullptr;
-		return scene != nullptr ? scene->GetActor(m_entity) : nullptr;
 	}
 
 	bool FeatureBody::EnsureBodyRow()
@@ -297,11 +294,11 @@ namespace MOON {
 	void FeatureBody::SetName(const std::string& p_name)
 	{
 		m_name = p_name;
-		// The anchor is how the body appears in the scene and in the tree, so it is
-		// renamed along with the body. It is the body's own entity, resolved through the
-		// scene.
-		if (auto* anchor = GetAnchor()) {
-			anchor->SetName(p_name);
+		// The node is how the body appears in the scene and in the tree, so it is renamed along
+		// with the body: its name is the scene's info-manager row (stage C of
+		// docs/FeatureRebuild.md).
+		if (Core::SceneSystem::Scene* scene = GetScene(); scene != nullptr && !m_entity.isNull()) {
+			scene->GetEntityInfoManager().SetName(m_entity, p_name);
 		}
 		MirrorToBodyData();
 	}
@@ -494,12 +491,12 @@ namespace MOON {
 		{
 			Feature* previous3D = nullptr;
 			for (Feature* candidate : mInternal->featureList) {
-				if (dynamic_cast<Feature3D*>(candidate) != nullptr) {
-					if (previous3D != nullptr && candidate->getBaseFeature() == previous3D) {
-						stackedOnTheChain.push_back(candidate);
-					}
-					previous3D = candidate;
+				// Every feature is the same class now (the per-type classes are gone, stage
+				// S5): what makes one "3D" is that the next feature was built on it.
+				if (previous3D != nullptr && candidate->getBaseFeature() == previous3D) {
+					stackedOnTheChain.push_back(candidate);
 				}
+				previous3D = candidate;
 			}
 		}
 
@@ -565,8 +562,9 @@ namespace MOON {
 			for (int i = mInternal->featureList.size()-1;i>=0;i--) {
 				if (mInternal->featureList[i] == target) {
 					for (int k = i - 1; k >= 0; k--) {
-						Feature3D* feature = dynamic_cast<Feature3D*>(mInternal->featureList[k]);
-						if (feature) {
+						// Every feature is a 3D one now (one class, stage S5): the previous
+						// entry of the chain is the shape this one is built on.
+						if (mInternal->featureList[k] != nullptr) {
 							return mInternal->featureList[k];
 						}
 					}

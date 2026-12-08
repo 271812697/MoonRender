@@ -1,7 +1,7 @@
 // The fillet, as an operation instead of a class.
 //
 // Same treatment as the thickness and the loft (see FeatureOpsThickness.cpp and stage
-// "S5 wrap-up" of docs/FeatureRebuild.md): the object in the chain is a plain Feature3D whose
+// "S5 wrap-up" of docs/FeatureRebuild.md): the object in the chain is a plain Feature whose
 // row says "FilletFeature", and this file is what that type does. Its eight parameters are
 // read and written through the small functions below, which the panels use too - one set of
 // keys and defaults serves the operation, the two panels and the document.

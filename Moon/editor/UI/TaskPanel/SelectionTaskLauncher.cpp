@@ -11,7 +11,6 @@
 #include "core/SelectionManager.h"
 #include "core/ViewTool.h"
 #include "core/log.h"
-#include "core/ECS/Actor.h"
 #include "feature/FeatureBody.h"
 #include "feature/Feature.h"
 #include "editor/Language.h"

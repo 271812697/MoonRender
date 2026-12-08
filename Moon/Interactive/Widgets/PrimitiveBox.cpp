@@ -342,7 +342,7 @@ namespace MOON {
 	{
 		BRepPrimAPI_MakeBox mkBox(2.0 * scale.x(), 2.0 * scale.y(), 2.0 * scale.z());
 		TopoDS_Shape resultShape = mkBox.Shape();
-		auto* topoActor = new Feature3D("BoxFeature", "Box");
+		auto* topoActor = new Feature("BoxFeature", "Box");
 		// Read by entity (feature/FeatureOps.h): the shape is a row, not a member of the actor.
 		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
 		topo.setShape(resultShape, false);

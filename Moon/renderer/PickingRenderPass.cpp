@@ -22,9 +22,9 @@ namespace
 {
 	// The picking target has 24 bits for the id pixel (the alpha channel is its flag), while an
 	// entity id is 32: the entity's *index* (17 bits, see Ecs::GetEntityIndex) plus one is what
-	// travels through the target - 0 stays "nothing was drawn here". Scene::GetActorByEntityIndex
-	// resolves the decoded token back to the editor object.
-	uint32_t PickToken(Core::ECS::Entity p_entity)
+	// travels through the target - 0 stays "nothing was drawn here". Scene::EntityOfEntityIndex
+	// resolves the decoded token back to the entity.
+	uint32_t PickToken(Ecs::Entity p_entity)
 	{
 		return ::Ecs::GetEntityIndex(p_entity) + 1u;
 	}
@@ -36,7 +36,7 @@ namespace
 	}
 
 	void PreparePickingMaterial(
-		Core::ECS::Entity p_entity,
+		Ecs::Entity p_entity,
 		Rendering::Data::MaterialInstance& p_material,
 		const std::string& p_uniformName = "_PickingColor"
 	)
@@ -123,9 +123,9 @@ Editor::Rendering::PickingRenderPass::PickingResult Editor::Rendering::PickingRe
 		uint32_t const token = (p_pixel[2] << 16) | (p_pixel[1] << 8) | (p_pixel[0] << 0);
 		// The token is the entity index: decoding gives the entity itself, so nothing of the pick
 		// path goes through an editor object (stage C of docs/FeatureRebuild.md).
-		::Core::ECS::Entity const entityUnderMouse = token != 0
+		::Ecs::Entity const entityUnderMouse = token != 0
 			? p_scene.EntityOfEntityIndex(PickTokenToIndex(token))
-			: ::Core::ECS::Entity{};
+			: ::Ecs::Entity{};
 
 		if (!entityUnderMouse.isNull())
 		{

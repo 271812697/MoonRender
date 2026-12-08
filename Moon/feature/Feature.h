@@ -2,10 +2,9 @@
 // A feature is one entity and its rows: the parameters, the links, the sub-shape references and
 // the preview shape in FeatureData (feature/FeatureData.h); the shape in the Moon-side
 // TopoShape manager; the pose in the scene's transform manager; the name and the visibility in
-// the scene's Ecs::EntityInfoManager. It is NOT an Actor - the actor behind the entity is only
-// how the shape is drawn (stage S4 of docs/FeatureRebuild.md): a plain anchor actor made with
-// the feature and deleted with it, so the ECS rewrite can delete Actor later without touching
-// what a feature is.
+// the scene's Ecs::EntityInfoManager. What is drawn is that shape, through the three render
+// anchors (AllFaces/AllEdges/AllVertices) hanging under the entity - there is no scene object
+// behind a feature any more (stage C of docs/FeatureRebuild.md deleted Actor).
 #include <Ecs/Entity.h>
 // The tool-shape cache below is a Part::TopoShape by value, so the complete type has to be
 // here rather than forward declared. FeatureData.h (the row that will hold it once the
@@ -16,7 +15,6 @@
 #include <vector>
 
 namespace Core::SceneSystem { class Scene; }
-namespace Core::ECS { class Actor; }
 
 namespace MOON { 
 	class SketcherObj;
@@ -142,8 +140,13 @@ namespace MOON {
 		 *
 		 * It belongs in setResultShape() rather than in the task panel: a document
 		 * that is read back rebuilds its chain with execute() alone, so a refinement
-		 * left to the panel made the saved model and the loaded one differ. */
-		virtual bool isRefineActive() const { return true; }
+		 * left to the panel made the saved model and the loaded one differ.
+		 *
+		 * A sketch is the exception: its shape is the face its wires make, and refining it
+		 * would rewrite the faces - and their mapped names - that everything built on the
+		 * sketch refers to. `SketcherFeature` used to say so with an override; the class is
+		 * gone, so the type in the row says it (see Feature.cpp). */
+		virtual bool isRefineActive() const;
 		/** Merges the faces and edges of the shape this feature holds that share one
 		 * geometry into single elements. Called when the result is committed (see
 		 * makeDone), not on every recompute: execute() also runs while a task panel
@@ -160,25 +163,17 @@ namespace MOON {
 		 * through here. The sketch the user is editing is used when nothing in the
 		 * chain has one. */
 		SketcherObj* findBaseSketch();
-		/** The material this feature added to, or removed from, the shape below it.
-		 *
-		 * A transform feature in its "feature" mode patterns this instead of the
-		 * whole body: the copies are fused or cut back onto the base, which is what
-		 * keeps the instances attached to one and the same body.
-		 *
-		 * Features that change the shape as a whole (thickness) or that build no
-		 * solid of their own (a sketch, a datum, the transform features themselves)
-		 * have no such material, and return a null shape - which is the default.
-		 *
-		 * The shape itself is the `toolShape` below: every feature that produces material
-		 * keeps it there, so the cache has one home instead of one per class (stage S5,
-		 * docs/FeatureRebuild.md - a class that is only its data cannot hold it). */
+		/** The shape this feature hands on to a pattern in its "feature" mode: the material the
+		 * operation added or removed, which the operations cache in `toolShape` below. A
+		 * feature with no operation of its own (an imported shape, a primitive) answers with
+		 * its whole shape; a sketch, a datum or a transform feature has none, and patterning
+		 * one is refused. */
 		virtual Part::TopoShape getToolShape();
 		/** True when the tool shape is material to take away from the base rather
 		 * than to add to it. */
 		virtual bool isToolSubtractive() const { return false; }
-		/** The material of the last build: a cache, not a parameter, which is why it is
-		 * here rather than in the feature's row. */
+		/** The material of the last build: a cache, not a parameter, which is why it is here
+		 * rather than in the feature's row. getToolShape() reads it. */
 		Part::TopoShape toolShape;
 		void makeDone();
 		/** The feature's own row (feature/FeatureData.h), made on demand.
@@ -239,7 +234,16 @@ namespace MOON {
 		 * once the profile grows a second curve. Remembering all of them keeps the
 		 * reference resolvable either way. */
 		std::vector<std::vector<std::string>> m_referenceNames;
+	public:
+		/** The file the shape was read from, empty for a shape that was made here: what a
+		 * shape on its own is shown by. A document cannot write a shape, so it writes where
+		 * the shape came from and the feature reads it again when the document is opened
+		 * (see execute). It used to be the only member of `Feature3D`; every feature is the
+		 * same class now, and only the imported ones ever carry a path. */
+		void SetSourcePath(const std::string& p_path) { m_sourcePath = p_path; }
+		const std::string& GetSourcePath() const { return m_sourcePath; }
 	private:
+		std::string m_sourcePath;
 		bool hasInTree = false;
 		/* The pimpl is gone: it held nothing but the preview shape, which is part of the
 		 * feature's row now (see feature/FeatureData.h). */
@@ -249,36 +253,5 @@ namespace MOON {
 		Core::SceneSystem::Scene* m_scene = nullptr;
 		// No editor object is kept: the feature is its entity and its rows, and the shape is the
 		// context's, keyed by that entity (stage C of docs/FeatureRebuild.md).
-	};
-	class Feature3D :public Feature {
-	public:
-		Feature3D(const std::string& p_name, const std::string& tag)
-			:Feature(p_name, tag)
-		{
-
-		}
-		virtual Part::TopoShape getToolShape()override;
-		virtual bool isToolSubtractive() const override { return false; }
-		/** The file the shape was read from, empty for a shape that was made here: what a
-		 * shape on its own is shown by. A document cannot write a shape, so it writes
-		 * where the shape came from and the feature reads it again when the document is
-		 * opened (see execute). */
-		void SetSourcePath(const std::string& p_path) { m_sourcePath = p_path; }
-		const std::string& GetSourcePath() const { return m_sourcePath; }
-		/** Reads the file again when there is no shape - which is what an opened document
-		 * finds, its imported shapes not being in the document at all - and leaves a
-		 * shape that is already there alone, so a recompute does not read the file again. */
-		virtual bool execute() override;
-	private:
-		std::string m_sourcePath;
-	};
-	class DatumFeature :public Feature
-	{
-	public:
-		DatumFeature(const std::string& p_name, const std::string& tag)
-			:Feature(p_name, tag)
-		{
-
-		}
 	};
 }

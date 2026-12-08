@@ -8,10 +8,6 @@
 class QEvent;
 class QWidget;
 
-namespace Core::ECS
-{
-	class Actor;
-}
 namespace Editor::Panels
 {
 	class SceneView;
