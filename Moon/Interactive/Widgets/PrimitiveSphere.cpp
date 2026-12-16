@@ -1,4 +1,4 @@
-#include "Interactive/Widgets/PrimitiveSphere.h"
+﻿#include "Interactive/Widgets/PrimitiveSphere.h"
 #include "Interactive/Im3DRenderer.h"
 
 #include "Interactive/MathUtil/MathUtil.h"
@@ -31,7 +31,7 @@ namespace MOON {
 		);
 		TopoDS_Shape ResultShape = mkSphere.Shape();
 	
-		auto topoActor = new Feature("SphereFeature", "Sphere");
+		auto topoActor = new Feature3D("SphereFeature", "Sphere");
 		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
 
 		topo.setShape(ResultShape,false);

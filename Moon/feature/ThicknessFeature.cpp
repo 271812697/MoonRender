@@ -1,96 +1,45 @@
-// The thickness feature, as an operation instead of a class.
-//
-// This is the first of the thirteen feature classes to be dissolved into data plus a
-// function (stage "S5 wrap-up" of docs/FeatureRebuild.md): the object in the chain is a plain
-// Feature whose row says "ThicknessFeature", and this file is what that type does. The body
-// below is the class's execute(), moved; the parameters it used to read through accessors on
-// the class are read once, off the row, at the top.
-
+﻿#include "renderer/SceneView.h"
+#include <Core/ResourceManagement/MaterialManager.h>
+#include "Core/ResourceManagement/ModelManager.h"
+#include "core/component/CTopoShape.h"
+#include <Core/Global/ServiceLocator.h>
 #include "TopoShape.h"
-
-#include "core/EcsContext.h"
+#include "ThicknessFeature.h"
 #include "core/log.h"
-#include "feature/Feature.h"
-#include "feature/FeatureData.h"
-#include "feature/FeatureOps.h"
-
-#include <BRepAdaptor_Curve.hxx>
-#include <BRepAlgo.hxx>
-#include <BRepCheck_Analyzer.hxx>
-#include <BRepClass3d_SolidClassifier.hxx>
-#include <BRepLProp_SLProps.hxx>
+#include <gp_Pln.hxx>
 #include <BRepTools.hxx>
-#include <BRep_Tool.hxx>
-#include <GeomAPI_ProjectPointOnSurf.hxx>
-#include <Precision.hxx>
-#include <ShapeAnalysis_Surface.hxx>
+#include <BRepAdaptor_Surface.hxx>
+#include <gp_Vec.hxx>
+#include <gp_Dir.hxx>
+#include <GeomAbs_Shape.hxx>
 #include <ShapeFix_ShapeTolerance.hxx>
 #include <ShapeFix_Solid.hxx>
 #include <TopoDS.hxx>
-#include <gp_Dir.hxx>
-#include <gp_Pln.hxx>
-#include <gp_Vec.hxx>
-
-#include <cmath>
+#include <BRepAlgo.hxx>
+#include <ShapeAnalysis_Surface.hxx>
+#include <BRepLProp_SLProps.hxx>
+#include <Precision.hxx>
+#include <BRepAdaptor_Curve.hxx>
+#include <BRep_Tool.hxx>
+#include <TopoDS.hxx>
+#include <GeomAPI_ProjectPointOnSurf.hxx>
+#include <BRepClass3d_SolidClassifier.hxx>
+#include <BRepCheck_Analyzer.hxx>
 #include <map>
 #include <vector>
 
-namespace MOON
-{
-	namespace FeatureOps
+namespace MOON {
+	ThicknessFeature::ThicknessFeature(const std::string& p_name) :Feature3D(p_name, "Thickness")
 	{
-		void CreateThickness(Feature& p_feature)
-		{
-			// The defaults are written into the row rather than kept in members, so what the
-			// feature builds with and what a document writes for it are the same numbers. A
-			// key that is already there is left alone: a document being read fills the row in
-			// right after the feature was created, and must not be overwritten by these (see
-			// MoonDocument::readParameters).
-			if (FeatureData* data = p_feature.Data()) {
-				const auto has = [data](const char* p_key) {
-					return data->parameters.find(p_key) != data->parameters.end();
-				};
-				if (!has("thickNessValue")) {
-					data->SetNumber("thickNessValue", 0.5);
-				}
-				if (!has("scale")) {
-					data->SetNumber("scale", 1.0);
-				}
-				if (!has("mode")) {
-					data->SetInteger("mode", 0);
-				}
-				if (!has("joinType")) {
-					data->SetInteger("joinType", 0);
-				}
-				if (!has("reverse")) {
-					data->SetFlag("reverse", false);
-				}
-				if (!has("intersection")) {
-					data->SetFlag("intersection", false);
-				}
-				// These two used to be uninitialized arrays that only the task panel ever
-				// wrote: a feature whose panel had not been open yet handed the dragger
-				// whatever was in memory. A direction that points nowhere is a better answer.
-				if (!has("dir")) {
-					data->SetVector("dir", Maths::FVector3(0.0f, 0.0f, 1.0f));
-				}
-				if (!has("midPoint")) {
-					data->SetVector("midPoint", Maths::FVector3(0.0f, 0.0f, 0.0f));
-				}
-			}
-		}
-
-	bool ExecuteThickness(Feature& p_feature)
+	}
+	ThicknessFeature::~ThicknessFeature()
 	{
-        // The parameters are read off the row once, not at every use: this runs on every
-        // recompute of the chain, and each read is a lookup in the feature's row.
-        FeatureData const* data = p_feature.Data();
-        const int mode = data != nullptr ? data->Integer("mode", 0) : 0;
-        const bool intersection = data != nullptr && data->Flag("intersection", false);
+	}
+	bool ThicknessFeature::execute()
+	{
         const double tol = Precision::Confusion();
-        const double thickness = (data != nullptr && data->Flag("reverse", false) ? -1.0 : 1.0)
-            * (data != nullptr ? data->Number("thickNessValue", 0.5) : 0.5);
-        int join = data != nullptr ? data->Integer("joinType", 0) : 0;
+        const double thickness = (reverse ? -1. : 1.) * thickNessValue;
+        int join = joinType;
         // We do not offer the tangent join type; the kernel has no such join for a
         // thickness. FreeCAD drops it the same way.
         if (join == 1) {
@@ -106,7 +55,7 @@ namespace MOON
             CORE_WARN(
                 "[Thickness] {0}: offset mode {1} is not implemented by the kernel; the "
                 "skin mode is used instead",
-                p_feature.GetName(),
+                GetName(),
                 offsetMode);
             offsetMode = 0;
         }
@@ -120,16 +69,16 @@ namespace MOON
         Part::TopoShape topShape;
         try
         {
-            topShape = p_feature.getBaseTopoShape();
+            topShape = getBaseTopoShape();
         }
         catch (Base::Exception& e)
         {
-            CORE_ERROR("[Thickness] {0}: {1}", p_feature.GetName(), e.what());
+            CORE_ERROR("[Thickness] {0}: {1}", GetName(), e.what());
             return false;
         }
         catch (Standard_Failure& e)
         {
-            CORE_ERROR("[Thickness] {0}: {1}", p_feature.GetName(), e.GetMessageString());
+            CORE_ERROR("[Thickness] {0}: {1}", GetName(), e.GetMessageString());
             return false;
         }
         if (topShape.isNull()) {
@@ -139,7 +88,7 @@ namespace MOON
             CORE_WARN(
                 "[Thickness] {0}: the shape it thickens is not there yet; this pass is "
                 "skipped",
-                p_feature.GetName());
+                GetName());
             return false;
         }
 
@@ -152,28 +101,27 @@ namespace MOON
         // says nothing about the real reason - a thickness is computed one solid at a
         // time, and each solid is given only the faces that belong to it.
         std::map<int, std::vector<Part::TopoShape>> closeFaces;
-        const std::vector<std::string>& subValues = p_feature.getSubValues();
         for (int i = 0; i < static_cast<int>(subValues.size()); ++i) {
             Part::TopoShape face;
             try
             {
-                face = p_feature.resolveBaseSubShape(i);
+                face = resolveBaseSubShape(i);
             }
             catch (Base::Exception& e)
             {
-                CORE_ERROR("[Thickness] {0}: {1}", p_feature.GetName(), e.what());
+                CORE_ERROR("[Thickness] {0}: {1}", GetName(), e.what());
                 return false;
             }
             catch (Standard_Failure& e)
             {
-                CORE_ERROR("[Thickness] {0}: {1}", p_feature.GetName(), e.GetMessageString());
+                CORE_ERROR("[Thickness] {0}: {1}", GetName(), e.GetMessageString());
                 return false;
             }
             if (face.isNull()) {
                 CORE_ERROR(
                     "[Thickness] {0}: the face '{1}' it opens is not in the shape below "
                     "any more",
-                    p_feature.GetName(),
+                    GetName(),
                     subValues[i]);
                 return false;
             }
@@ -182,7 +130,7 @@ namespace MOON
                 CORE_WARN(
                     "[Thickness] {0}: '{1}' is not a face of a solid of the shape below; "
                     "it is ignored",
-                    p_feature.GetName(),
+                    GetName(),
                     subValues[i]);
                 continue;
             }
@@ -191,7 +139,7 @@ namespace MOON
 
         const int solidCount = static_cast<int>(topShape.countSubShapes(TopAbs_SOLID));
         if (solidCount == 0) {
-            CORE_ERROR("[Thickness] {0}: the shape below has no solid to hollow out", p_feature.GetName());
+            CORE_ERROR("[Thickness] {0}: the shape below has no solid to hollow out", GetName());
             return false;
         }
 
@@ -251,7 +199,7 @@ namespace MOON
                             "[Thickness] {0}: the kernel came back with a hollowed solid "
                             "that is not valid, and it could not be repaired; every "
                             "feature built on it would silently come out empty",
-                            p_feature.GetName());
+                            GetName());
                         return false;
                     }
                     // Saying it out loud: a repaired solid carries no element names, so a
@@ -259,7 +207,7 @@ namespace MOON
                     CORE_WARN(
                         "[Thickness] {0}: its hollowed solid was repaired before it was "
                         "handed on (it came back invalid)",
-                        p_feature.GetName());
+                        GetName());
                 }
                 hollowed.push_back(hollow);
             }
@@ -302,8 +250,8 @@ namespace MOON
                 // the base feature itself was built on answers that without touching the
                 // model - only the answer is reported.
                 std::string cause = "the shape could not be traced further back";
-                Feature* base = p_feature.getBaseFeature();
-                Feature* belowFeature = base != nullptr ? base->getBaseFeature() : nullptr;
+                Feature* belowFeature = m_baseFeature != nullptr
+                    ? m_baseFeature->getBaseFeature() : nullptr;
                 if (belowFeature != nullptr)
                 {
                     Part::TopoShape below = belowFeature->getWorldTopoShape();
@@ -347,7 +295,7 @@ namespace MOON
                     "[Thickness] {0}: a thickness of {1} mm ({2} mode, {3} join) could not "
                     "be built on solid {4} of {5}, opening {6} face(s); the solid is {7}: "
                     "{8} - {9} ({10})",
-                    p_feature.GetName(),
+                    GetName(),
                     thickness,
                     mode,
                     join,
@@ -366,14 +314,14 @@ namespace MOON
             }
             catch (Base::Exception& e)
             {
-                CORE_ERROR("[Thickness] {0}: {1}", p_feature.GetName(), e.what());
+                CORE_ERROR("[Thickness] {0}: {1}", GetName(), e.what());
                 return false;
             }
             ++next;
         }
 
         if (hollowed.empty()) {
-            CORE_ERROR("[Thickness] {0}: nothing was hollowed out", p_feature.GetName());
+            CORE_ERROR("[Thickness] {0}: nothing was hollowed out", GetName());
             return false;
         }
 
@@ -387,9 +335,8 @@ namespace MOON
         }
         // As in the fillet and the chamfer: the element map has to travel with the
         // shape, or the references of whatever comes next are lost.
-        p_feature.setResultShape(result);
-        p_feature.getPreviewShape() = FeatureShape(p_feature);
+        setResultShape(result);
+        getPreviewShape() = GetTopoShape();
         return true;
-	}
 	}
 }

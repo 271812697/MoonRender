@@ -1,21 +1,25 @@
 ﻿#pragma once
 
-// The operations of the feature system, dispatched on the type name a document stores.
+// The operations of the feature system, as a facade over the restored Feature class hierarchy.
 //
-// docs/FeatureRebuild.md (stage S5, "FeatureOps") is where the Feature subclasses go: an
-// operation stops being a virtual method and becomes a function looked up by type. This is
-// the table it is looked up in, and it is deliberately the only place that knows the list of
-// types in both directions:
+// A feature is its concrete class again (feature/Feature.h and the headers next to it): its
+// parameters are public members of the class, and its behaviour is the virtual execute(). This
+// namespace is the thin accessor/dispatch layer the rest of the editor talks to, so a task panel
+// or the document can read and write a feature's parameters, links and shape without casting to
+// the concrete class at every call site:
 //
 //   type string  <->  the feature it creates      (Create / AllTypes / IsKnown)
-//   type string  -->  its operation               (Execute, below)
+//   type string  <->  its concrete class           (IsType / FeatureTypeOf)
+//   feature      -->  its operation                (Execute -> Feature::execute())
+//   feature      -->  its parameters and links     (the per-type accessors below)
 //
 // FeatureTypeOf() answers the other direction - the type of a feature that exists - because a
 // feature that is already built has to be written without being re-created first.
 //
-// Until the subclasses are gone, Execute and its neighbours forward to the virtual methods;
-// the point of going through here now is that the dispatch has one home to move into, and that
-// the call sites can stop caring which class they are talking to.
+// Create() is the only place that knows the list of types in both directions; the accessors are
+// implemented in FeatureOps.cpp by casting to the concrete class and reading its public
+// members. A helper called with a feature of another type answers with the same default the
+// old data-row accessors had.
 
 #include <Ecs/Entity.h>
 #include <Maths/FMatrix4.h>
@@ -45,9 +49,8 @@ namespace Core::ECS::Components
 
 namespace MOON
 {
-	class SketcherObj;
 	class Feature;
-	class FeatureData;
+	class SketcherObj;
 
 	namespace FeatureOps
 	{
@@ -69,49 +72,31 @@ namespace MOON
 		/// Whether a document that names this type can be read back.
 		bool IsKnown(const std::string& p_type);
 
-		/** Whether a feature is of this type - the type in its row.
+		/** Whether a feature is of this type - the type of its concrete class.
 		 *
-		 * This is what a call site that used to dynamic_cast to a class uses now that the
-		 * class is gone: a document writer, a task panel, the tree. */
+		 * This is what a call site that used to dynamic_cast to a class uses: a document
+		 * writer, a task panel, the tree. */
 		bool IsType(Feature const& p_feature, const char* p_type);
 
 		/** Whether the feature's material is taken away from the shape below rather than
 		 * added to it - a pocket, a groove, a loft cut, a fillet that cut in.
 		 *
-		 * A feature whose class is gone cannot answer this with a virtual method: the answer
-		 * is part of what the type means, so it is dispatched here (and, until every type is
-		 * data, the fallback asks the class). Every consumer that holds a `Feature*` - a
-		 * pattern asking whether its originals take material away, a transform building its
-		 * copies - goes through this rather than through the virtual. */
+		 * It asks the feature's own virtual isToolSubtractive(), so every consumer that
+		 * holds a `Feature*` - a pattern asking whether its originals take material away, a
+		 * transform building its copies - sees the answer the concrete type gives. */
 		bool IsToolSubtractive(Feature const& p_feature);
 
-		/// Runs the feature's operation.
+		/// Runs the feature's operation: the feature's own virtual execute().
 		///
-		/// It forwards to the feature's own execute() until the subclasses are gone, and it
-		/// is what a recompute, a document that is read back and a task panel's commit go
-		/// through, so that the switch is a change in this file alone.
+		/// This is what a recompute, a document that is read back and a task panel's commit
+		/// go through.
 		bool Execute(Feature& p_feature);
 
-		// ---------------------------------------------------------------- per type
+		// ------------------------------------------------------------ datum plane
 		//
-		// One pair per type whose class has been dissolved: the defaults the class's
-		// constructor used to write, and the operation its execute() used to be. The pair
-		// lives in its own file (FeatureOpsThickness.cpp, ...), so porting a type is that
-		// one file plus one line in the table in FeatureOps.cpp.
+		// The datum plane's nine parameters, read and written through the functions below;
+		// the modes themselves are feature/DatumPlaneMode.h.
 
-		/// The thickness feature: hollows the shape below, opening the faces it was given.
-		void CreateThickness(Feature& p_feature);
-		bool ExecuteThickness(Feature& p_feature);
-
-		/// The datum line: the display segment a helix or a mirror can use as an axis.
-		void CreateDatumLine(Feature& p_feature);
-		bool ExecuteDatumLine(Feature& p_feature);
-
-		/// The datum plane: a parametric reference plane, attached by its mode. The nine
-		/// parameters are read and written through the functions below; the modes themselves
-		/// are feature/DatumPlaneMode.h.
-		void CreateDatumPlane(Feature& p_feature);
-		bool ExecuteDatumPlane(Feature& p_feature);
 		DatumPlaneMapMode DatumPlaneMapModeOf(Feature const& p_feature);
 		void SetDatumPlaneMapMode(Feature& p_feature, DatumPlaneMapMode p_map_mode);
 		Maths::FVector3 DatumPlaneOffset(Feature const& p_feature);
@@ -131,17 +116,11 @@ namespace MOON
 		Maths::FVector3 DatumPlaneXAxis(Feature const& p_feature);
 		void SetDatumPlaneXAxis(Feature& p_feature, const Maths::FVector3& p_x_axis);
 
-		/// The loft: skins the sections, caps the ends and fuses or cuts the result. The
-		/// sub-type is an argument of its creation (an additive loft or a loft cut).
-		void CreateLoft(Feature& p_feature, int p_addSubType);
-		bool ExecuteLoft(Feature& p_feature);
-		bool LoftIsSubtractive(Feature const& p_feature);
+		// ---------------------------------------------------------------- fillet
+		//
+		// The fillet's eight parameters, read and written through the functions below, which
+		// the panels use as well.
 
-		/// The fillet: rounds the picked edges of the shape below. Its eight parameters are
-		/// read and written through the functions below, which the panels use as well.
-		void CreateFillet(Feature& p_feature);
-		bool ExecuteFillet(Feature& p_feature);
-		bool FilletIsSubtractive(Feature const& p_feature);
 		float FilletRadius(Feature const& p_feature);
 		void SetFilletRadius(Feature& p_feature, float p_radius);
 		float FilletLen(Feature const& p_feature);
@@ -159,11 +138,10 @@ namespace MOON
 		Maths::FVector3 FilletDir2(Feature const& p_feature);
 		void SetFilletDir2(Feature& p_feature, const Maths::FVector3& p_dir);
 
-		/// The chamfer: bevels the picked edges. Same arrangement as the fillet - twelve
-		/// parameters, read and written through the functions below.
-		void CreateChamfer(Feature& p_feature);
-		bool ExecuteChamfer(Feature& p_feature);
-		bool ChamferIsSubtractive(Feature const& p_feature);
+		// --------------------------------------------------------------- chamfer
+		//
+		// The chamfer's twelve parameters, read and written through the functions below.
+
 		int ChamferType(Feature const& p_feature);
 		void SetChamferType(Feature& p_feature, int p_chamfer_type);
 		float ChamferSize(Feature const& p_feature);
@@ -189,35 +167,32 @@ namespace MOON
 		Maths::FVector3 ChamferDir2(Feature const& p_feature);
 		void SetChamferDir2(Feature& p_feature, const Maths::FVector3& p_dir);
 
-		// ------------------------------------------------------------ geometry
+		// -------------------------------------------------------------- geometry
 		//
 		// What a type carries that is not a parameter: a direction, an axis or a plane, at
-		// double precision (feature/FeatureGeomData.h). Read through the row with the member
-		// as the fallback, like the links: while a class still owns one, the row follows it.
+		// double precision. They live on the feature's own class and are read/written here.
 
 		/// The direction a pad is extruded in (ExtrudeFeature::finalDir).
 		gp_Vec ExtrudeDirection(Feature const& p_feature);
 		void SetExtrudeDirection(Feature& p_feature, const gp_Vec& p_direction);
-		/// The axis a revolve sweeps around.
+		/// The axis a revolve sweeps around (RevolveFeature::axis).
 		gp_Ax1 RevolveAxis(Feature const& p_feature);
 		void SetRevolveAxis(Feature& p_feature, const gp_Ax1& p_axis);
-		/// The axis a circular pattern turns about.
+		/// The axis a circular pattern turns about (PolarPatternFeature::axis).
 		gp_Ax1 PolarAxis(Feature const& p_feature);
 		void SetPolarAxis(Feature& p_feature, const gp_Ax1& p_axis);
-		/** The plane a mirror reflects across. */
+		/// The plane a mirror reflects across (MirrorFeature::plane).
 		gp_Ax2 MirrorPlane(Feature const& p_feature);
 		void SetMirrorPlane(Feature& p_feature, const gp_Ax2& p_plane);
 
 		// Where a circular pattern's axis comes from - the four numbers a document stores
-		// (PolarPatternFeature::AxisType before the class goes away).
+		// (PolarPatternFeature::AxisType).
 		constexpr int PolarAxisSketchX = 0;      ///< the X axis of the sketch
 		constexpr int PolarAxisSketchY = 1;      ///< its Y axis
 		constexpr int PolarAxisSketchNormal = 2; ///< its normal (the default)
 		constexpr int PolarAxisPickedEdge = 3;   ///< an edge picked on the shape below
 
 		/// The circular pattern: repeats the material of its originals around an axis.
-		void CreatePolarPattern(Feature& p_feature);
-		bool ExecutePolarPattern(Feature& p_feature);
 		int PolarMode(Feature const& p_feature);
 		void SetPolarMode(Feature& p_feature, int p_mode);
 		int PolarAxisType(Feature const& p_feature);
@@ -233,7 +208,7 @@ namespace MOON
 		bool PolarApplySketchAxis(Feature& p_feature, int p_axis);
 
 		// Where a linear pattern's directions come from - the four numbers a document stores
-		// (LinearPatternFeature::DirectionType before the class goes away).
+		// (LinearPatternFeature::DirectionType).
 		constexpr int LinearDirectionSketchX = 0;      ///< the X axis of the sketch
 		constexpr int LinearDirectionSketchY = 1;      ///< its Y axis
 		constexpr int LinearDirectionSketchNormal = 2; ///< its normal (the default)
@@ -244,8 +219,6 @@ namespace MOON
 		constexpr int LinearDimensionSpacing = 1;
 
 		/// The linear pattern: repeats its originals along one or two directions.
-		void CreateLinearPattern(Feature& p_feature);
-		bool ExecuteLinearPattern(Feature& p_feature);
 		int LinearMode(Feature const& p_feature);
 		void SetLinearMode(Feature& p_feature, int p_mode);
 		int LinearDirectionType(Feature const& p_feature);
@@ -258,7 +231,7 @@ namespace MOON
 		void SetLinearLength(Feature& p_feature, float p_length);
 		bool LinearReverse(Feature const& p_feature);
 		void SetLinearReverse(Feature& p_feature, bool p_reverse);
-		// The same six for the second direction (the "2" keys the document writes).
+		// The same six for the second direction (the "2" members the document writes).
 		int LinearDirectionType2(Feature const& p_feature);
 		void SetLinearDirectionType2(Feature& p_feature, int p_direction_type2);
 		int LinearDimensionMode2(Feature const& p_feature);
@@ -278,11 +251,12 @@ namespace MOON
 		void SetLinearDirection(Feature& p_feature, int p_direction, const gp_Dir& p_direction_value);
 		gp_Vec LinearDirection(Feature const& p_feature, int p_direction);
 
-		/// The pad: extrudes a profile along its direction. Seven row parameters, read and
-		/// written through the functions below; the direction is the geometry row and the
-		/// "up to face" reference is the link row (UpToFaceData).
-		void CreateExtrude(Feature& p_feature, int p_addSubType);
-		bool ExecuteExtrude(Feature& p_feature);
+		// ------------------------------------------------------------------ pad
+		//
+		// The pad: extrudes a profile along its direction. Seven parameters read and written
+		// through the functions below; the direction is the geometry helper above and the
+		// "up to face" reference is kept on ExtrudeFeature itself.
+
 		float ExtrudeLengthForward(Feature const& p_feature);
 		void SetExtrudeLengthForward(Feature& p_feature, float p_length);
 		double ExtrudeAngleForward(Feature const& p_feature);
@@ -300,9 +274,6 @@ namespace MOON
 		/// 0 adds material (pad), 1 takes it away (pocket).
 		int ExtrudeAddSubType(Feature const& p_feature);
 		void SetExtrudeAddSubType(Feature& p_feature, int p_add_sub_type);
-		/** True for a pocket: what a pattern picks its cut/fuse from (see
-		 * TransformHelper::BuildFeatureModeResult). */
-		bool ExtrudeIsSubtractive(Feature const& p_feature);
 		Feature* ExtrudeUpToFaceFeature(Feature& p_feature);
 		std::string ExtrudeUpToFaceReference(Feature const& p_feature);
 		std::vector<std::string> ExtrudeUpToFaceNames(Feature const& p_feature);
@@ -320,14 +291,13 @@ namespace MOON
 			Feature* p_target,
 			const std::string& p_reference);
 
-		/// The helix: sweeps a profile along a spiral. Twelve row parameters, the modes from
-		/// feature/HelixMode.h, and the line its axis may come from in the link row.
-		void CreateHelix(Feature& p_feature, int p_addSubType);
-		bool ExecuteHelix(Feature& p_feature);
+		// ---------------------------------------------------------------- helix
+		//
+		// The helix: sweeps a profile along a spiral. Twelve parameters, the modes from
+		// feature/HelixMode.h, and the line its axis may come from on HelixFeature itself.
+
 		int HelixAddSubType(Feature const& p_feature);
 		void SetHelixAddSubType(Feature& p_feature, int p_add_sub_type);
-		/// True for a helix that cuts (AdditiveHelix vs SubtractiveHelix).
-		bool HelixIsSubtractive(Feature const& p_feature);
 		HelixMode HelixModeOf(Feature const& p_feature);
 		void SetHelixMode(Feature& p_feature, HelixMode p_mode);
 		HelixAxisMode HelixAxisModeOf(Feature const& p_feature);
@@ -352,41 +322,36 @@ namespace MOON
 		void SetHelixAxisBase(Feature& p_feature, const Maths::FVector3& p_axis_base);
 		Maths::FVector3 HelixAxisDirection(Feature const& p_feature);
 		void SetHelixAxisDirection(Feature& p_feature, const Maths::FVector3& p_axis_direction);
-		/// The line the axis comes from, read from the link row (nullptr when there is none).
+		/// The line the axis comes from (nullptr when there is none).
 		Feature* HelixAxisFeature(Feature& p_feature);
 		void SetHelixAxisFeature(Feature& p_feature, Feature* p_axis);
 
-		/// The pipe (additive or subtractive): sweeps a profile along a path. Its four
-		/// parameters are row values, read and written through the functions below; the modes
-		/// are feature/PipeMode.h and the path is the link row.
-		void CreatePipe(Feature& p_feature, int p_addSubType);
-		bool ExecutePipe(Feature& p_feature);
+		// ---------------------------------------------------------------- pipe
+		//
+		// The pipe (additive or subtractive): sweeps a profile along a path. Four parameters,
+		// the modes from feature/PipeMode.h, and the path on PipeFeature itself.
+
 		int PipeAddSubType(Feature const& p_feature);
 		void SetPipeAddSubType(Feature& p_feature, int p_add_sub_type);
-		/// True for a subtractive pipe (a groove).
-		bool PipeIsSubtractive(Feature const& p_feature);
 		PipeMode PipeModeOf(Feature const& p_feature);
 		void SetPipeMode(Feature& p_feature, PipeMode p_mode);
 		PipeTransition PipeTransitionOf(Feature const& p_feature);
 		void SetPipeTransition(Feature& p_feature, PipeTransition p_transition);
 		Maths::FVector3 PipeBinormal(Feature const& p_feature);
 		void SetPipeBinormal(Feature& p_feature, const Maths::FVector3& p_binormal);
-		/** The feature the path lives in, read from the link row (nullptr when it is empty or
-		 * the feature it names is gone). */
+		/// The feature the path lives in (nullptr when there is none).
 		Feature* PipeSpine(Feature& p_feature);
 		void SetPipeSpine(Feature& p_feature, Feature* p_spine);
 
 		// Where a mirror's plane comes from - the four numbers a document stores
-		// (MirrorFeature::PlaneType before the class goes away).
+		// (MirrorFeature::PlaneType).
 		constexpr int MirrorPlaneSketchNormal = 0;  ///< the plane of the sketch itself
 		constexpr int MirrorPlaneSketchX = 1;       ///< the plane that holds its X axis
 		constexpr int MirrorPlaneSketchY = 2;       ///< the plane that holds its Y axis
 		constexpr int MirrorPlanePickedFace = 3;    ///< a planar face picked below
 
 		/// The mirror: reflects the material of its originals (or the shape below) and keeps
-		/// both. The plane lives in the geometry row, at double precision.
-		void CreateMirror(Feature& p_feature);
-		bool ExecuteMirror(Feature& p_feature);
+		/// both. The plane lives on MirrorFeature, at double precision.
 		int MirrorMode(Feature const& p_feature);
 		void SetMirrorMode(Feature& p_feature, int p_mode);
 		int MirrorPlaneType(Feature const& p_feature);
@@ -398,13 +363,16 @@ namespace MOON
 		 * @return false when the face is missing or is not planar. */
 		bool MirrorApplyPlaneFromFace(Feature& p_feature, const Part::TopoShape& p_face);
 
-		/// The revolve: sweeps the profile around an axis (a groove sweeps it away).
+		// -------------------------------------------------------------- profile
+		//
+		// The profile-based features share the profile link and the base-solid walk; the
+		// restored base class owns them (FeatureBaseProfile).
+
 		/** The face a profile-based feature is built from: the sketch named by the profile
 		 * link, with its pose applied.
 		 *
 		 * A task panel needs it before the feature is built (to place its handle on the
-		 * centre of the profile), and a type whose class is gone cannot offer the method the
-		 * class used to have. */
+		 * centre of the profile). */
 		Part::TopoShape ProfileFace(Feature& p_feature);
 		/** The solid a profile-based feature is built on: the first shape down the base chain
 		 * that holds a solid.
@@ -417,33 +385,27 @@ namespace MOON
 		 * @return an empty shape when no feature below holds a solid (a first pad on a sketch
 		 *         that was drawn on a datum plane, say). */
 		Part::TopoShape BaseSolidShape(Feature& p_feature);
-		/** The feature a scene entity is, in any body - nullptr when it is not one.
-		 *
-		 * The lookup the editor needs when all it has is an entity (a picked actor's, a tree
-		 * row's): it does not go through the actor, so it keeps working while a feature is out
-		 * of the scene in a task panel's rollback, and after S4 takes Feature off the Actor
-		 * hierarchy (docs/FeatureRebuild.md §4b). */
+
+		/// The feature a scene entity is, in any body - nullptr when it is not one.
 		Feature* FeatureOfEntity(::Ecs::Entity p_entity);
 
 		// ---- the pose of a feature, read from its entity -------------------------------
 		// The transform rows live in the scene's Ecs::TransformManager, keyed by entity, so a
-		// feature's pose does not need an editor object at all (stage C of
-		// docs/FeatureRebuild.md: there is none any more).
+		// feature's pose does not need an editor object at all.
 		/// The feature's local matrix; identity when it has no scene or no transform row.
 		Maths::FMatrix4 FeatureLocalMatrix(Feature const& p_feature);
+
 		// ---- and the shape and the name, the same way ---------------------------------
-		// The shape already lives in a row keyed by entity (core/component/TopoShapeManager.h;
-		// CTopoShape is its handle), and the name and tag in Ecs::EntityInfoManager. Reading them
-		// by entity is what lets stage S4 take Feature off the Actor hierarchy.
+		// The shape lives on the feature's entity (its CTopoShape handle / TopoShapeManager
+		// row), and the name and tag in Ecs::EntityInfoManager.
 		/** The feature's shape, read by its entity.
 		 *
 		 * This is the call site's replacement for the actor-side accessor (TopoActor::
-		 * GetTopoShape): while the feature is in a scene it hands back the very row that
-		 * accessor resolved to, so swapping the two is behaviour-preserving. A feature that is
-		 * out of the scene - a task panel has rolled it back, or it is on its way to being
-		 * deleted - has no row, and the answer then is the staging copy its CTopoShape keeps
-		 * (core/component/CTopoShape.h), which is what the actor-side accessor returned as well.
-		 * When neither exists the row is made, empty, on demand. */
+		 * GetTopoShape): while the feature is in a scene it hands back the row that
+		 * accessor resolved to, so swapping the two is behaviour-preserving. A feature that
+		 * is out of the scene has no row, and the answer then is the staging copy its
+		 * CTopoShape keeps (core/component/CTopoShape.h), which is what the actor-side
+		 * accessor returned as well. When neither exists the row is made, empty, on demand. */
 		Part::TopoShape& FeatureShape(Feature& p_feature);
 		/// The feature's editor-facing name and tag, read by its entity.
 		std::string FeatureName(Feature const& p_feature);
@@ -453,24 +415,18 @@ namespace MOON
 		 * The write side of the two above, and a call site's replacement for Actor::SetName /
 		 * SetTag: it writes the same row - the scene's Ecs::EntityInfoManager, keyed by the
 		 * entity, which is what the tree shows and what a document saves. A feature that is out
-		 * of the scene has no row there, and the actor keeps the copy, exactly as before.
-		 *
-		 * There is no name in the feature's own row (FeatureData) on purpose: a copy there would
-		 * be a second truth a rename leaves stale, which is what docs/FeatureRebuild.md §4b.4
-		 * settled for the visibility flag as well. */
+		 * of the scene has no row there. */
 		void SetFeatureName(Feature& p_feature, const std::string& p_name);
 		void SetFeatureTag(Feature& p_feature, const std::string& p_tag);
 		/** The render handle of the feature's entity: the CTopoShape that draws and picks it.
 		 *
-		 * That component belongs to the entity, not to a class: today it sits on the feature
-		 * itself, and after stage S4 it sits on the anchor actor the entity is drawn through
-		 * (docs/FeatureRebuild.md §4b). So this is the by-entity form of the
-		 * `GetComponent<CTopoShape>()` calls, and the call sites that write a shape into the
-		 * feature - a task panel does that on every preview - ask for the handle here instead of
-		 * reaching for the actor. nullptr when the entity is not in a scene.
+		 * That component belongs to the entity, not to a class. So this is the by-entity form
+		 * of the `GetComponent<CTopoShape>()` calls, and the call sites that write a shape into
+		 * the feature - a task panel does that on every preview - ask for the handle here
+		 * instead of reaching for the actor. nullptr when the entity is not in a scene.
 		 *
-		 * Do not call this to read the shape: that is FeatureShape, which answers with the row or
-		 * its staging copy even for a feature that is out of the scene. */
+		 * Do not call this to read the shape: that is FeatureShape, which answers with the row
+		 * or its staging copy even for a feature that is out of the scene. */
 		Core::ECS::Components::CTopoShape* FeatureShapeHandle(Feature const& p_feature);
 		/** Rebuilds the meshes the shape is drawn with - what a panel calls after it wrote a new
 		 * shape into the feature, so the change reaches the screen. Does nothing when the entity
@@ -494,33 +450,27 @@ namespace MOON
 			const Maths::FVector3& p_position,
 			const Maths::FQuaternion& p_rotation,
 			const Maths::FVector3& p_scale);
-		/** The actor the entity is drawn through: the render object of this feature.
-		 *
-		 * The render side is the only thing left that is an actor (docs/FeatureRebuild.md §4b):
-		 * the tree's eye, the hidden children a document records and the topology actors all hang
-		 * under it. nullptr when the entity is not in a scene. */
 
-		/** The sketch object of a sketch feature, out of its own row (SketchData).
+		// --------------------------------------------------------------- sketch
+		/** The sketch object of a sketch feature (SketcherFeature::getSketcherObj()).
 		 *
-		 * nullptr for a feature that is not a sketch. This is the accessor the code that used to
-		 * hold a SketcherFeature* moves to: the object is the geometry, and the row is where it
-		 * lives.
-		 * @param p_feature any feature; only a sketch answers with an object. */
+		 * nullptr for a feature that is not a sketch. This is the accessor the code that used
+		 * to hold a SketcherFeature* moves to: the object is the geometry the sketch feature
+		 * owns. */
 		SketcherObj* SketcherObjectOf(Feature& p_feature);
 		/** p_feature when it is a sketch, nullptr otherwise. The panels that used to write
 		 * `dynamic_cast<SketcherFeature*>(ViewTool::getSelectedFeature())` use this. */
 		Feature* AsSketch(Feature* p_feature);
-		/// The sketch: creates its row and the sketch object in it, and builds its shape.
-		void CreateSketch(Feature& p_feature);
-		bool ExecuteSketch(Feature& p_feature);
 		/** The feature's sketch object, whatever kind of feature it is: a sketch is itself, and
 		 * a feature built from one reports the sketch it was built from (the profile link). */
 		SketcherObj* SketchObjectUnder(Feature& p_feature);
-		/// The profile link itself (FeatureData::profile), for the code that used to call
-		/// setProfile() on a class that is gone.
-		void SetProfile(Feature& p_feature, Feature* p_profile);		void CreateRevolve(Feature& p_feature, int p_addSubType);
-		bool ExecuteRevolve(Feature& p_feature);
-		bool RevolveIsSubtractive(Feature const& p_feature);
+		/// Sets the profile link of a profile-based feature.
+		void SetProfile(Feature& p_feature, Feature* p_profile);
+
+		// -------------------------------------------------------------- revolve
+		//
+		// The revolve: sweeps the profile around an axis (a groove sweeps it away).
+
 		float RevolveAngle(Feature const& p_feature);
 		void SetRevolveAngle(Feature& p_feature, float p_angle);
 		int RevolveAddSubType(Feature const& p_feature);

@@ -1,4 +1,4 @@
-#include "editor/UI/TaskPanel/TaskViewWidget.h"
+﻿#include "editor/UI/TaskPanel/TaskViewWidget.h"
 #include "editor/Language.h"
 #include "Core/Global/ServiceLocator.h"
 #include "editor/UI/TaskPanel/ExtrudeTaskDialog.h"
@@ -11,7 +11,7 @@
 #include "editor/UI/TaskPanel/PipeTask.h"
 #include "editor/UI/TaskPanel/LoftTask.h"
 #include "editor/UI/TaskPanel/HelixTask.h"
-#include "feature/FeatureData.h"
+#include "feature/LoftFeature.h"
 #include "TopoShape.h"
 #include "feature/Feature.h"
 #include "feature/FeatureOps.h"
@@ -111,14 +111,13 @@ namespace MOON {
         // The loft and the helix are edited in their own panels, the same way every other
         // feature is: without a case here, double clicking one of their rows in the tree
         // found nothing to open.
-        // The loft has no class of its own any more: its type is in the row, and the
-        // add-or-subtract flag is a parameter of it (see feature/FeatureOpsLoft.cpp).
+        // The loft's add-or-subtract flag is a member of LoftFeature.
         if (FeatureOps::IsType(*feature, "LoftFeature")) {
-            FeatureData* data = feature->Data();
+            LoftFeature* loft = dynamic_cast<LoftFeature*>(feature);
             return new LoftTask(
-                nullptr, data != nullptr ? data->Integer("addSubType", 0) : 0, feature);
+                nullptr, loft != nullptr ? loft->addSubType : 0, feature);
         }
-        // The helix has no class of its own any more: type and add/cut are in the row.
+        // The helix's type and add/cut flag are members of HelixFeature.
         if (FeatureOps::IsType(*feature, "HelixFeature")) {
             return new HelixTask(
                 nullptr, FeatureOps::HelixAddSubType(*feature), feature);

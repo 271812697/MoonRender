@@ -1,4 +1,4 @@
-#include "editor/UI/TaskPanel/PadInteraction.h"
+﻿#include "editor/UI/TaskPanel/PadInteraction.h"
 
 #include <algorithm>
 
@@ -335,8 +335,8 @@ namespace MOON
 		}
 		const gp_Dir& normal = m_plane.Axis().Direction();
 		const double baseSign = m_type == ExtrudeType::Additive ? 1.0 : -1.0;
-		// Through the type's accessor: the direction is kept at double precision in the
-		// feature's geometry row (feature/FeatureGeomData.h), not as a float vector.
+		// Through the type's accessor: the direction is ExtrudeFeature::finalDir, kept at
+		// double precision (gp_Vec), not as a float vector.
 		FeatureOps::SetExtrudeDirection(*m_feature,
 			gp_Vec(baseSign * normal.X(), baseSign * normal.Y(), baseSign * normal.Z()));
 

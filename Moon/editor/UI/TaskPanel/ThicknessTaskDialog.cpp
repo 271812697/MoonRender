@@ -7,9 +7,9 @@
 #include "core/log.h"
 #include "Interactive/Widgets/AxisTranslationWidget.h"
 #include "feature/Feature.h"
-#include "feature/FeatureData.h"
 #include "feature/FeatureOps.h"
 #include "feature/FeatureType.h"
+#include "feature/ThicknessFeature.h"
 #include "App/GizmoHelper.h"
 #include "base/BoundBox.h"
 #include <GeomAbs_Shape.hxx>
@@ -19,115 +19,114 @@
 namespace MOON {
 	namespace
 	{
-		/** The parameters of a thickness, read and written where they live.
-		 *
-		 * The feature has no class of its own any more (feature/FeatureOpsThickness.cpp):
-		 * it is a plain feature whose row carries the parameters, so this is what the panel
-		 * uses instead of the accessors that used to be on the class. The names and defaults
-		 * are the ones the class had. */
+		/** The parameters of a thickness, read from and written to the ThicknessFeature. */
 		struct ThicknessParams
 		{
-			static FeatureData* Row(Feature* p_feature)
+			static ThicknessFeature* As(Feature* p_feature)
 			{
-				return p_feature != nullptr ? p_feature->Data() : nullptr;
+				return dynamic_cast<ThicknessFeature*>(p_feature);
 			}
 			static float Value(Feature* f)
 			{
-				FeatureData* d = Row(f);
-				return static_cast<float>(d != nullptr ? d->Number("thickNessValue", 0.5) : 0.5);
+				ThicknessFeature* p = As(f);
+				return p != nullptr ? p->thickNessValue : 0.5f;
 			}
 			static void SetValue(Feature* f, float v)
 			{
-				if (FeatureData* d = Row(f)) {
-					d->SetNumber("thickNessValue", static_cast<double>(v));
+				if (ThicknessFeature* p = As(f)) {
+					p->thickNessValue = v;
 				}
 			}
 			static float Scale(Feature* f)
 			{
-				FeatureData* d = Row(f);
-				return static_cast<float>(d != nullptr ? d->Number("scale", 1.0) : 1.0);
+				ThicknessFeature* p = As(f);
+				return p != nullptr ? p->scale : 1.0f;
 			}
 			static void SetScale(Feature* f, float v)
 			{
-				if (FeatureData* d = Row(f)) {
-					d->SetNumber("scale", static_cast<double>(v));
+				if (ThicknessFeature* p = As(f)) {
+					p->scale = v;
 				}
 			}
 			static int Mode(Feature* f)
 			{
-				FeatureData* d = Row(f);
-				return d != nullptr ? d->Integer("mode", 0) : 0;
+				ThicknessFeature* p = As(f);
+				return p != nullptr ? p->mode : 0;
 			}
 			static void SetMode(Feature* f, int v)
 			{
-				if (FeatureData* d = Row(f)) {
-					d->SetInteger("mode", v);
+				if (ThicknessFeature* p = As(f)) {
+					p->mode = v;
 				}
 			}
 			static int JoinType(Feature* f)
 			{
-				FeatureData* d = Row(f);
-				return d != nullptr ? d->Integer("joinType", 0) : 0;
+				ThicknessFeature* p = As(f);
+				return p != nullptr ? p->joinType : 0;
 			}
 			static void SetJoinType(Feature* f, int v)
 			{
-				if (FeatureData* d = Row(f)) {
-					d->SetInteger("joinType", v);
+				if (ThicknessFeature* p = As(f)) {
+					p->joinType = v;
 				}
 			}
 			static bool Reverse(Feature* f)
 			{
-				FeatureData* d = Row(f);
-				return d != nullptr && d->Flag("reverse", false);
+				ThicknessFeature* p = As(f);
+				return p != nullptr && p->reverse;
 			}
 			static void SetReverse(Feature* f, bool v)
 			{
-				if (FeatureData* d = Row(f)) {
-					d->SetFlag("reverse", v);
+				if (ThicknessFeature* p = As(f)) {
+					p->reverse = v;
 				}
 			}
 			static bool Intersection(Feature* f)
 			{
-				FeatureData* d = Row(f);
-				return d != nullptr && d->Flag("intersection", false);
+				ThicknessFeature* p = As(f);
+				return p != nullptr && p->intersection;
 			}
 			static void SetIntersection(Feature* f, bool v)
 			{
-				if (FeatureData* d = Row(f)) {
-					d->SetFlag("intersection", v);
+				if (ThicknessFeature* p = As(f)) {
+					p->intersection = v;
 				}
 			}
 			static Maths::FVector3 Dir(Feature* f)
 			{
-				FeatureData* d = Row(f);
-				return d != nullptr ? d->Vector("dir", Maths::FVector3(0.0f, 0.0f, 1.0f))
+				ThicknessFeature* p = As(f);
+				return p != nullptr ? Maths::FVector3(p->dir[0], p->dir[1], p->dir[2])
 					: Maths::FVector3(0.0f, 0.0f, 1.0f);
 			}
 			static void SetDir(Feature* f, const Maths::FVector3& v)
 			{
-				if (FeatureData* d = Row(f)) {
-					d->SetVector("dir", v);
+				if (ThicknessFeature* p = As(f)) {
+					p->dir[0] = v.x;
+					p->dir[1] = v.y;
+					p->dir[2] = v.z;
 				}
 			}
 			static Maths::FVector3 MidPoint(Feature* f)
 			{
-				FeatureData* d = Row(f);
-				return d != nullptr ? d->Vector("midPoint", Maths::FVector3(0.0f, 0.0f, 0.0f))
+				ThicknessFeature* p = As(f);
+				return p != nullptr
+					? Maths::FVector3(p->midPoint[0], p->midPoint[1], p->midPoint[2])
 					: Maths::FVector3(0.0f, 0.0f, 0.0f);
 			}
 			static void SetMidPoint(Feature* f, const Maths::FVector3& v)
 			{
-				if (FeatureData* d = Row(f)) {
-					d->SetVector("midPoint", v);
+				if (ThicknessFeature* p = As(f)) {
+					p->midPoint[0] = v.x;
+					p->midPoint[1] = v.y;
+					p->midPoint[2] = v.z;
 				}
 			}
 		};
 
-		/// True when a feature in the scene is a thickness (the type is in its row).
+		/// True when a feature in the scene is a thickness.
 		bool IsThickness(Feature* p_feature)
 		{
-			const char* type = FeatureTypeOf(p_feature);
-			return type != nullptr && std::string(type) == "ThicknessFeature";
+			return dynamic_cast<ThicknessFeature*>(p_feature) != nullptr;
 		}
 	}
 

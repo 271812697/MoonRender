@@ -42,7 +42,12 @@ namespace MOON
 		// removal from the scene (the engine cannot know about a Moon-side handle). Idempotent, so
 		// every ensure can set it.
 		p_engine.SetEntityRemovedHook(
-			[](::Ecs::Entity p_removed) { EcsContext::Instance().ReleaseTopoShape(p_removed); });
+			[](::Ecs::Entity p_removed)
+			{
+				EcsContext& context = EcsContext::Instance();
+				context.ReleaseTopoShape(p_removed);
+				context.GetFeatureManager().Detach(p_removed);
+			});
 		// The three render anchors the shape is drawn through (AllFaces / AllEdges / AllVertices).
 		TopoRenderAnchor::EnsureForEntity(p_engine, p_scene, p_entity, p_name);
 		return raw;

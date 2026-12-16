@@ -3,9 +3,9 @@
 #include "editor/UI/PropertyPanel/Collapsiblegroupboxwidget.h"
 #include "feature/Feature.h"
 #include "feature/FeatureBody.h"
-#include "feature/FeatureData.h"
 #include "feature/FeatureLinks.h"
 #include "feature/FeatureOps.h"
+#include "feature/LoftFeature.h"
 #include "Sketcher/SketcherObjManager.h"
 #include "core/SelectionManager.h"
 #include "core/ViewTool.h"
@@ -30,33 +30,33 @@ namespace MOON
 {
 	namespace
 	{
-		/** The parameters of a loft, read and written where they live.
-		 *
-		 * The feature has no class of its own any more (feature/FeatureOpsLoft.cpp): its row
-		 * carries the parameters, and this is what the panel uses instead of the accessors
-		 * that used to be on the class. The keys and defaults are the ones the class had. */
+		/** The parameters of a loft, read from and written to the LoftFeature. */
 		struct LoftParams
 		{
+			static LoftFeature* As(Feature* p_feature)
+			{
+				return dynamic_cast<LoftFeature*>(p_feature);
+			}
 			static bool Ruled(Feature* p_feature)
 			{
-				FeatureData* data = p_feature != nullptr ? p_feature->Data() : nullptr;
-				return data != nullptr && data->Flag("ruled", false);
+				LoftFeature* p = As(p_feature);
+				return p != nullptr && p->ruled;
 			}
 			static void SetRuled(Feature* p_feature, bool p_ruled)
 			{
-				if (FeatureData* data = p_feature != nullptr ? p_feature->Data() : nullptr) {
-					data->SetFlag("ruled", p_ruled);
+				if (LoftFeature* p = As(p_feature)) {
+					p->ruled = p_ruled;
 				}
 			}
 			static bool Closed(Feature* p_feature)
 			{
-				FeatureData* data = p_feature != nullptr ? p_feature->Data() : nullptr;
-				return data != nullptr && data->Flag("closed", false);
+				LoftFeature* p = As(p_feature);
+				return p != nullptr && p->closed;
 			}
 			static void SetClosed(Feature* p_feature, bool p_closed)
 			{
-				if (FeatureData* data = p_feature != nullptr ? p_feature->Data() : nullptr) {
-					data->SetFlag("closed", p_closed);
+				if (LoftFeature* p = As(p_feature)) {
+					p->closed = p_closed;
 				}
 			}
 		};

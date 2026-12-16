@@ -1,11 +1,11 @@
-#pragma once
+﻿#pragma once
 
 // The vocabulary of a datum plane: how it finds its place, and the names a document and a
 // panel use for each mode.
 //
-// It used to be an enum inside the DatumPlaneFeature class. The class is gone (the feature is
-// a plain one whose row carries the parameters - see FeatureOpsDatumPlane.cpp), but the modes
-// are still what a document stores and a panel lists, so they live here, on their own.
+// DatumPlaneFeature carries its own MapMode; these helpers are the vocabulary the task panel
+// and the document use, and FeatureOps converts between the two. They were moved out of the
+// class during the feature-data experiment and are kept here so those call sites stay put.
 //
 // The identifier - not the label - is what a document stores, and it matches FreeCAD's name
 // for the same mode; an old file therefore reads the same way it always did.

@@ -26,12 +26,16 @@ add_executable(scene_bench scene_bench.cpp)
 # The new ECS layer (Ecs::Entity/Scene/managers).
 add_executable(ecs2_test ecs2_test.cpp)
 add_executable(ecs2_bench ecs2_bench.cpp)
-# The Moon-side manager template the feature rebuild uses (Moon/core/EcsManager.h).
-add_executable(moon_ecs_test moon_ecs_test.cpp)
+# The Moon-side managers: the generic EcsManager template (Moon/core/EcsManager.h) and the
+# FeatureManager that maps an entity to its Feature* (Moon/feature/FeatureManager.h).
+add_executable(moon_ecs_test
+    moon_ecs_test.cpp
+    "${MOON_ROOT}/Moon/feature/FeatureManager.cpp"
+)
 
-# OpenCASCADE, for the tests that carry a pose at double precision (feature/FeatureGeomData.h
-# holds gp_Vec / gp_Ax1 / gp_Ax2). The paths come from the main build's own OCCT setup, written
-# there when the project was configured.
+# OpenCASCADE, still linked below because the main libraries and include paths are shared.
+# The paths come from the main build's own OCCT setup, written there when the project was
+# configured.
 include("${BLD}/OpenCascadeWin_env.cmake" OPTIONAL)
 
 foreach(target ${TEST_TARGETS})
@@ -67,7 +71,6 @@ foreach(target ${TEST_TARGETS})
         dbghelp.lib)
 endforeach()
 
-# These tests link TKernel/TKMath (the geometry rows of feature/FeatureGeomData.h carry a gp_Vec,
-# a gp_Ax1 and a gp_Ax2), so they need the kernel's DLLs at run time. Those are exactly the ones
-# the main build leaves beside Moon.exe - run the tests with Build\bin\Release on PATH, the same
-# way Moon.exe is started from a shell.
+# The tests link TKernel/TKMath through the shared test setup, so they need the kernel's DLLs at
+# run time. Those are exactly the ones the main build leaves beside Moon.exe - run the tests with
+# Build\bin\Release on PATH, the same way Moon.exe is started from a shell.

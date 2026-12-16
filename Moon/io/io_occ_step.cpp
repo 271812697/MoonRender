@@ -139,7 +139,7 @@ namespace MOON {
         void ReadSTEP(const char* filePath, Core::Engine& engine, Ecs::Scene* scene) {
             (void)engine;
             (void)scene;
-            auto topoActor = new Feature("Feature", "Feature");
+            auto topoActor = new Feature3D("Feature", "Feature");
             // Where the shape came from is what a document writes for it: a shape on its
             // own is not something a document can hold, so the file is kept on the
             // feature and it is read again when the document is opened.

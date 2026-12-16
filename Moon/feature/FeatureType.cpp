@@ -1,31 +1,73 @@
-#include "feature/FeatureType.h"
+﻿#include "feature/FeatureType.h"
 
-#include "core/EcsContext.h"
-#include "feature/Feature.h"
-#include "feature/FeatureData.h"
+#include "feature/ChamferFeature.h"
+#include "feature/DatumLineFeature.h"
+#include "feature/DatumPlaneFeature.h"
+#include "feature/ExtrudeFeature.h"
+#include "feature/FilletFeature.h"
+#include "feature/HelixFeature.h"
+#include "feature/LinearPatternFeature.h"
+#include "feature/LoftFeature.h"
+#include "feature/MirrorFeature.h"
+#include "feature/PipeFeature.h"
+#include "feature/PolarPatternFeature.h"
+#include "feature/RevolveFeature.h"
+#include "feature/SketcherFeature.h"
+#include "feature/ThicknessFeature.h"
 
 namespace MOON
 {
 	const char* FeatureTypeOf(Feature const* p_feature)
 	{
-		if (p_feature == nullptr) {
+		if (p_feature == nullptr)
+		{
 			return nullptr;
 		}
-		// The type is data now (FeatureData::type): a feature whose class is gone - it is only
-		// its row - says which type it is from there. The classes below are the ones that
-		// still have an implementation of their own; stage S5 is moving them one at a time.
-		if (FeatureData const* data
-			= GetEcsContext.GetFeatureManager().Find(p_feature->GetEntity())) {
-			if (!data->type.empty()) {
-				return data->type.c_str();
-			}
+		if (dynamic_cast<SketcherFeature const*>(p_feature) != nullptr) {
+			return "SketcherFeature";
 		}
-
-		// A shape on its own - an imported one, or a primitive - is what is left when nothing
-		// more specific matched: without a type of its own an imported shape was left out of
-		// the document, and every feature built on it - a pad on one of its faces - came back
-		// pointing at the wrong place in the chain. (There is one class for every feature now;
-		// what makes this one a "Feature3D" is that its row carries no more specific type.)
-		return "Feature3D";
+		if (dynamic_cast<ExtrudeFeature const*>(p_feature) != nullptr) {
+			return "ExtrudeFeature";
+		}
+		if (dynamic_cast<RevolveFeature const*>(p_feature) != nullptr) {
+			return "RevolveFeature";
+		}
+		if (dynamic_cast<FilletFeature const*>(p_feature) != nullptr) {
+			return "FilletFeature";
+		}
+		if (dynamic_cast<ChamferFeature const*>(p_feature) != nullptr) {
+			return "ChamferFeature";
+		}
+		if (dynamic_cast<ThicknessFeature const*>(p_feature) != nullptr) {
+			return "ThicknessFeature";
+		}
+		if (dynamic_cast<DatumLineFeature const*>(p_feature) != nullptr) {
+			return "DatumLineFeature";
+		}
+		if (dynamic_cast<DatumPlaneFeature const*>(p_feature) != nullptr) {
+			return "DatumPlaneFeature";
+		}
+		if (dynamic_cast<PipeFeature const*>(p_feature) != nullptr) {
+			return "PipeFeature";
+		}
+		if (dynamic_cast<PolarPatternFeature const*>(p_feature) != nullptr) {
+			return "PolarPatternFeature";
+		}
+		if (dynamic_cast<LinearPatternFeature const*>(p_feature) != nullptr) {
+			return "LinearPatternFeature";
+		}
+		if (dynamic_cast<MirrorFeature const*>(p_feature) != nullptr) {
+			return "MirrorFeature";
+		}
+		if (dynamic_cast<LoftFeature const*>(p_feature) != nullptr) {
+			return "LoftFeature";
+		}
+		if (dynamic_cast<HelixFeature const*>(p_feature) != nullptr) {
+			return "HelixFeature";
+		}
+		if (dynamic_cast<Feature3D const*>(p_feature) != nullptr) {
+			return "Feature3D";
+		}
+		return nullptr;
 	}
 }

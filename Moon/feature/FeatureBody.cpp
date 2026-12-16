@@ -1,16 +1,23 @@
 ﻿
 #include "feature/FeatureBody.h"
-#include "feature/FeatureLinks.h"
-#include "feature/Feature.h"
-#include "feature/FeatureOps.h"
+#include "feature/FeatureBaseProfile.h"
+#include "feature/ExtrudeFeature.h"
+#include "feature/LinearPatternFeature.h"
+#include "feature/LoftFeature.h"
+#include "feature/HelixFeature.h"
+#include "feature/MirrorFeature.h"
+#include "feature/PipeFeature.h"
+#include "feature/PolarPatternFeature.h"
+#include "feature/SketcherFeature.h"
 #include "core/log.h"
 #include "core/callbackManager.h"
-#include "core/EcsContext.h"
 #include "TopoShape.h"
+#include <Core/Engine.h>
 #include "Core/Global/ServiceLocator.h"
 #include "editor/UI/TreeViewPanel/treesync.h"
 #include "renderer/Context.h"
 #include <Ecs/Scene.h>
+#include <Ecs/EntityInfoManager.h>
 #include <algorithm>
 #include <Standard_Failure.hxx>
 
@@ -34,42 +41,41 @@ namespace
 			}
 		};
 		add(p_feature->getBaseFeature());
-		// The profile is a link of the row: a feature that is no longer a
-		// FeatureBaseProfile subclass (every type ported in stage S5) still has one.
-		add(MOON::GetProfile(*p_feature));
-		if (MOON::FeatureOps::IsType(*p_feature, "PipeFeature")) {
-			add(MOON::FeatureOps::PipeSpine(*p_feature));
+		if (auto* profile = dynamic_cast<MOON::FeatureBaseProfile*>(p_feature)) {
+			add(profile->getProfile());
 		}
-		if (MOON::FeatureOps::IsType(*p_feature, "ExtrudeFeature")) {
-			add(MOON::FeatureOps::ExtrudeUpToFaceFeature(*p_feature));
+		if (auto* pipe = dynamic_cast<MOON::PipeFeature*>(p_feature)) {
+			add(pipe->spineFeature);
 		}
-		if (MOON::FeatureOps::IsType(*p_feature, "PolarPatternFeature")) {
-			for (MOON::Feature* original : MOON::GetOriginals(*p_feature)) {
+		if (auto* extrude = dynamic_cast<MOON::ExtrudeFeature*>(p_feature)) {
+			add(extrude->upToFaceFeature);
+		}
+		if (auto* pattern = dynamic_cast<MOON::PolarPatternFeature*>(p_feature)) {
+			for (MOON::Feature* original : pattern->originals) {
 				add(original);
 			}
 		}
-		if (MOON::FeatureOps::IsType(*p_feature, "LinearPatternFeature")) {
-			for (MOON::Feature* original : MOON::GetOriginals(*p_feature)) {
+		if (auto* pattern = dynamic_cast<MOON::LinearPatternFeature*>(p_feature)) {
+			for (MOON::Feature* original : pattern->originals) {
 				add(original);
 			}
 		}
-		if (MOON::FeatureOps::IsType(*p_feature, "MirrorFeature")) {
-			for (MOON::Feature* original : MOON::GetOriginals(*p_feature)) {
+		if (auto* mirror = dynamic_cast<MOON::MirrorFeature*>(p_feature)) {
+			for (MOON::Feature* original : mirror->originals) {
 				add(original);
 			}
 		}
 		// A loft is built through every section it was given, not only through the profile
-		// it takes as the first one: editing one of those sketches has to reach it. The
-		// sections are a link in the feature's row now (FeatureLinks), not a member.
-		if (MOON::FeatureOps::IsType(*p_feature, "LoftFeature")) {
-			for (MOON::Feature* section : MOON::GetSections(*p_feature)) {
+		// it takes as the first one: editing one of those sketches has to reach it.
+		if (auto* loft = dynamic_cast<MOON::LoftFeature*>(p_feature)) {
+			for (MOON::Feature* section : loft->sections) {
 				add(section);
 			}
 		}
 		// A helix winds around its axis, so a datum line that moves it is a dependency as
 		// well.
-		if (MOON::FeatureOps::IsType(*p_feature, "HelixFeature")) {
-			add(MOON::FeatureOps::HelixAxisFeature(*p_feature));
+		if (auto* helix = dynamic_cast<MOON::HelixFeature*>(p_feature)) {
+			add(helix->axisFeature);
 		}
 		return dependencies;
 	}
@@ -107,24 +113,13 @@ namespace MOON {
 	FeatureBody::FeatureBody(const std::string& p_name) :mInternal(new Internal(this))
 		, m_name(p_name)
 	{
-		// The anchor is the body's node in the scene: the tree shows the body by it, and
-		// the features of the body hang under it. A body made before there is a scene
-		// simply has none yet.
-		//
-		// "New Project" is the case that matters here: it makes the first body the moment
-		// the workspace is asked for, which is before the viewport that owns the scene has
-		// come up - and asking for the service the scene lives in by then throws (that is
-		// what used to take the application down on the way into a new project). The node
-		// is made from the queue the viewport drains on its first frame instead, so the
-		// body is there at once and its node joins the tree a frame later.
+		// The body's node in the scene: the tree shows the body by it, and its features
+		// hang under it. A body made before there is a scene simply has none yet.
 		if (Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>()) {
 			auto& context = GetService(Editor::Core::Context);
 			if (auto* scene = context.sceneManager.GetCurrentScene()) {
-				// The body's own entity is its node's: the row in BodyManager is keyed by it
-				// (see docs/FeatureRebuild.md), so there is no separate actor pointer.
 				m_entity = context.engine.CreateEntity(p_name, "Body");
 				scene->AddEntity(m_entity);
-				MirrorToBodyData();
 				return;
 			}
 		}
@@ -141,9 +136,6 @@ namespace MOON {
 					if (auto* scene = context.sceneManager.GetCurrentScene()) {
 						body->m_entity = context.engine.CreateEntity(body->m_name, "Body");
 						scene->AddEntity(body->m_entity);
-						body->MirrorToBodyData();
-						// It joins the tree here rather than where the body was made: the
-						// tree shows a body by its node, and until now there was none.
 						GetTreeViewSync.Refresh();
 					}
 				}
@@ -154,108 +146,23 @@ namespace MOON {
 	FeatureBody::~FeatureBody()
 	{
 		// The features should be gone by now: a body is taken apart by the document
-		// (MoonDocument::close, and open when it replaces one), and that takes every
-		// feature out of the scene with it. This is the net under a body that is dropped
-		// while it still lists features: they are actors of the scene and would go on
-		// living in it, and a feature left pointing at a body that is gone takes the
-		// process down when it goes itself (see Feature::~Feature). The list is walked
-		// rather than modified: forgetting is only about the feature's own pointer.
+		// (MoonDocument::close, and open when it replaces one). This is the net under a
+		// body that is dropped while it still lists features: a feature left pointing at a
+		// body that is gone would outlive it.
 		for (Feature* feature : mInternal->featureList) {
 			if (feature != nullptr) {
 				feature->forgetBody();
 			}
 		}
-		// A body is destroyed while its scene is still up: that is how the document takes
-		// its bodies apart, closing one and replacing one alike. The node is the body's own
-		// entity (m_entity). The context is asked only when it is still there: a body held
-		// by the static list dies during static teardown, after the editor's services may
-		// already be gone.
-		if (Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>()) {
+		if (!m_entity.isNull() && Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>()) {
 			auto& context = GetService(Editor::Core::Context);
 			if (auto* scene = context.sceneManager.GetCurrentScene()) {
-				if (!m_entity.isNull() && scene->HasEntity(m_entity)) {
-					// Deferred: the node and everything under it goes on the engine's next tick.
+				if (scene->HasEntity(m_entity)) {
 					context.engine.DelayDestroyEntity(m_entity);
 				}
 			}
 		}
-		// The row is the manager's and holds no pointer into this object: it is released by
-		// Gc or when the manager goes. It is not destroyed here on purpose - these
-		// destructors run during static teardown, where the EcsContext singleton's own
-		// destruction order is not specified.
 		delete mInternal;
-	}
-
-	BodyData* FeatureBody::Row() const
-	{
-		if (m_entity.isNull()) {
-			return nullptr;
-		}
-		return GetEcsContext.GetBodyManager().Find(m_entity);
-	}
-
-	Feature* FeatureBody::FeatureOfEntity(::Ecs::Entity p_entity) const
-	{
-		if (p_entity.isNull()) {
-			return nullptr;
-		}
-		// The chain is the truth, by entity: a feature is its entity and its rows, not the actor
-		// that used to carry it (docs/FeatureRebuild.md §4b). A feature that is out of the scene
-		// - a task panel rolls its own back while it is open - is in this list all the same, and
-		// dropping it here would shorten the visible chain under the user's hands.
-		for (Feature* feature : mInternal->featureList) {
-			if (feature != nullptr && feature->GetEntity() == p_entity) {
-				return feature;
-			}
-		}
-		return nullptr;
-	}
-
-	const std::string& FeatureBody::GetName() const
-	{
-		if (BodyData const* row = Row()) {
-			return row->name;
-		}
-		return m_name;
-	}
-
-	::Ecs::Scene* FeatureBody::GetScene() const
-	{
-		return Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>()
-			? GetService(Editor::Core::Context).sceneManager.GetCurrentScene()
-			: nullptr;
-	}
-
-	bool FeatureBody::EnsureBodyRow()
-	{
-		MOON::EcsManager<BodyData>& bodies = GetEcsContext.GetBodyManager();
-		if (m_entity.isNull()) {
-			// A body made before the scene exists ("New Project") has no node yet; it gets
-			// its entity - and with it its row - when the node is made.
-			return false;
-		}
-		if (!bodies.HasComponent(m_entity)) {
-			bodies.Create(m_entity);
-		}
-		return true;
-	}
-
-	void FeatureBody::MirrorToBodyData()
-	{
-		MOON::EcsManager<BodyData>& bodies = GetEcsContext.GetBodyManager();
-		if (!EnsureBodyRow()) {
-			return;
-		}
-		BodyData& data = bodies.GetData(bodies.GetInstance(m_entity));
-		data.name = m_name;
-		data.anchor = m_entity;
-		data.chain.clear();
-		data.chain.reserve(mInternal->featureList.size());
-		for (Feature* feature : mInternal->featureList) {
-			if (feature != nullptr) {
-				data.chain.push_back(feature->GetEntity());
-			}
-		}
 	}
 
 	const std::vector<FeatureBody*>& FeatureBody::All()
@@ -298,13 +205,23 @@ namespace MOON {
 	void FeatureBody::SetName(const std::string& p_name)
 	{
 		m_name = p_name;
-		// The node is how the body appears in the scene and in the tree, so it is renamed along
-		// with the body: its name is the scene's info-manager row (stage C of
-		// docs/FeatureRebuild.md).
-		if (Ecs::Scene* scene = GetScene(); scene != nullptr && !m_entity.isNull()) {
-			scene->GetManagers().GetEntityInfoManager().SetName(m_entity, p_name);
+		// The scene node is how the body appears in the tree, so it is renamed with it.
+		if (Ecs::Scene* scene = GetScene())
+		{
+			::Ecs::EntityInfoManager& infos = scene->GetManagers().GetEntityInfoManager();
+			if (infos.HasComponent(m_entity))
+			{
+				infos.SetName(m_entity, p_name);
+			}
 		}
-		MirrorToBodyData();
+	}
+
+	Ecs::Scene* FeatureBody::GetScene() const
+	{
+		if (!Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>()) {
+			return nullptr;
+		}
+		return GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
 	}
 
 	std::string FeatureBody::UniqueName(const std::string& p_base)
@@ -336,10 +253,18 @@ namespace MOON {
 			return nullptr;
 		}
 		for (const std::unique_ptr<FeatureBody>& body : Bodies()) {
-			// Compared by entity, not by pointer: the node can be re-made, and the id is
-			// what the body is (see BodyData).
-			if (!body->m_entity.isNull() && body->m_entity == p_entity) {
+			if (body->m_entity == p_entity) {
 				return body.get();
+			}
+		}
+		return nullptr;
+	}
+
+	Feature* FeatureBody::FeatureOfEntity(::Ecs::Entity p_entity) const
+	{
+		for (Feature* feature : mInternal->featureList) {
+			if (feature != nullptr && feature->GetEntity() == p_entity) {
+				return feature;
 			}
 		}
 		return nullptr;
@@ -363,9 +288,6 @@ namespace MOON {
 	{
 		if (feature) {
 			mInternal->featureList.push_back(feature);
-			// The chain of the row is what getFeatures() - and so a save - reads: a feature
-			// listed here without being mirrored would be left out of the document.
-			MirrorToBodyData();
 		}
 	}
 
@@ -384,7 +306,6 @@ namespace MOON {
 					mInternal->featureList[i]->setBaseFeature(nullptr);
 				}
 			}
-			MirrorToBodyData();
 		}
 		return false;
 	}
@@ -443,9 +364,7 @@ namespace MOON {
 		// say), which is not a Standard_Failure - and a feature that is asked to build
 		// before its own input exists runs into one of them while a document is read.
 		try {
-			// Through the operation table (feature/FeatureOps.h): this is the recompute of a
-			// chain, the path every build of a document goes through.
-			if (!FeatureOps::Execute(*p_feature)) {
+			if (!p_feature->execute()) {
 				CORE_ERROR("[FeatureBody] {0} could not be built", p_feature->GetName());
 			}
 		}
@@ -495,12 +414,12 @@ namespace MOON {
 		{
 			Feature* previous3D = nullptr;
 			for (Feature* candidate : mInternal->featureList) {
-				// Every feature is the same class now (the per-type classes are gone, stage
-				// S5): what makes one "3D" is that the next feature was built on it.
-				if (previous3D != nullptr && candidate->getBaseFeature() == previous3D) {
-					stackedOnTheChain.push_back(candidate);
+				if (dynamic_cast<Feature3D*>(candidate) != nullptr) {
+					if (previous3D != nullptr && candidate->getBaseFeature() == previous3D) {
+						stackedOnTheChain.push_back(candidate);
+					}
+					previous3D = candidate;
 				}
-				previous3D = candidate;
 			}
 		}
 
@@ -526,9 +445,6 @@ namespace MOON {
 		}
 
 		mInternal->featureList = order;
-		// The chain of the row is the chain: a reorder that is not mirrored is one the
-		// document (and the tree) would not see.
-		MirrorToBodyData();
 
 		// The chain is the order, so the bases are re-derived from the new places: a
 		// feature sits on the 3D feature before it, and one that ends up first in the
@@ -566,9 +482,8 @@ namespace MOON {
 			for (int i = mInternal->featureList.size()-1;i>=0;i--) {
 				if (mInternal->featureList[i] == target) {
 					for (int k = i - 1; k >= 0; k--) {
-						// Every feature is a 3D one now (one class, stage S5): the previous
-						// entry of the chain is the shape this one is built on.
-						if (mInternal->featureList[k] != nullptr) {
+						Feature3D* feature = dynamic_cast<Feature3D*>(mInternal->featureList[k]);
+						if (feature) {
 							return mInternal->featureList[k];
 						}
 					}
@@ -588,35 +503,13 @@ namespace MOON {
 		}
 		return false;
 	}
-	std::vector<Feature*> FeatureBody::getFeatures() const
+	const std::vector<Feature*>& FeatureBody::getFeatures() const
 	{
-		// The chain is the row's (entities, see docs/FeatureRebuild.md); everything above
-		// this works with editor objects, so they are resolved here. A body without a row
-		// yet (made before its scene) falls back to the list, which is still written
-		// alongside.
-		BodyData const* row = Row();
-		if (row == nullptr) {
-			return mInternal->featureList;
-		}
-		std::vector<Feature*> features;
-		features.reserve(row->chain.size());
-		for (::Ecs::Entity const entity : row->chain) {
-			if (Feature* feature = FeatureOfEntity(entity)) {
-				features.push_back(feature);
-			}
-		}
-		// A row that came back shorter than the list means an entry could not be resolved
-		// (or the row is stale): the list is the wider answer, and a document must never be
-		// written with features silently left out of its chain.
-		if (features.size() != mInternal->featureList.size()) {
-			return mInternal->featureList;
-		}
-		return features;
+		return mInternal->featureList;
 	}
 	void FeatureBody::setFeatures(const std::vector<Feature*>& p_features)
 	{
 		mInternal->featureList = p_features;
-		MirrorToBodyData();
 	}
 	void FeatureBody::clear()
 	{
@@ -634,6 +527,5 @@ namespace MOON {
 			delete feature;
 		}
 		mInternal->featureList.clear();
-		MirrorToBodyData();
 	}
 }

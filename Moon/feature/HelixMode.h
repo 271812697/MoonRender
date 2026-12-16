@@ -1,11 +1,10 @@
-#pragma once
+﻿#pragma once
 
 // The vocabulary of a helix: which three of its five parameters are given, and which line it
 // winds around - plus the names a document and a panel use for each.
 //
-// It used to be two enums inside the HelixFeature class. The class is on its way out (stage S5
-// of docs/FeatureRebuild.md: a feature becomes data plus free functions), but these choices are
-// still what a document stores and a panel lists, so they live here, on their own.
+// HelixFeature carries its own Mode/AxisMode; these helpers are the vocabulary the task panel
+// and the document use, and FeatureOps converts between the two.
 //
 // The identifier - not the label - is what a document stores; the mode names are the ones
 // FreeCAD's helix mode enum carries, so an old file reads the same way it always did.

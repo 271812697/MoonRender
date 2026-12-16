@@ -1,4 +1,4 @@
-#include "Interactive/Widgets/PrimitiveCone.h"
+﻿#include "Interactive/Widgets/PrimitiveCone.h"
 #include "Interactive/Im3DRenderer.h"
 #include <ThirdParty/imgui/imgui/imgui.h>
 
@@ -46,7 +46,7 @@ namespace MOON {
 			BRepPrimAPI_MakeCone mkCone(radiusBottom, radiusTop, height);
 			ResultShape = mkCone.Shape();
 		}
-		auto topoActor = new Feature("ConeFeature", "Cone");
+		auto topoActor = new Feature3D("ConeFeature", "Cone");
 		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
 
 		topo.setShape(ResultShape, false);

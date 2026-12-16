@@ -1,7 +1,6 @@
-#include "TransformHelper.h"
+﻿#include "TransformHelper.h"
 
 #include "Feature.h"
-#include "FeatureOps.h"
 #include "TopoShape.h"
 #include "ElementNamingUtils.h"
 #include "core/log.h"
@@ -71,7 +70,7 @@ namespace MOON
 				preview.push_back(operands.back());
 			}
 
-			if (FeatureOps::IsToolSubtractive(*original)) {
+			if (original->isToolSubtractive()) {
 				result.makeElementCut(operands);
 			}
 			else {

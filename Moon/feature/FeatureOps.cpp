@@ -1,24 +1,34 @@
 ﻿#include "feature/FeatureOps.h"
 
-// The feature headers below carry a Part::TopoShape by value (their tool shape), so the
+// The restored feature headers carry a Part::TopoShape by value (their tool shape), so the
 // complete type has to come first - the same order the other feature sources use.
 #include "TopoShape.h"
 
 #include "Sketcher/SketcherObj.h"
-#include "feature/Feature.h"
-#include "feature/FeatureBody.h"
-#include "feature/FeatureLinks.h"
-#include "feature/FeatureData.h"
-#include "feature/FeatureGeomData.h"
-#include "feature/FeatureLinkData.h"
-#include "feature/FeatureType.h"
 #include "core/EcsContext.h"
 #include "core/component/CTopoShape.h"
-#include "core/component/TopoShapeManager.h"
+#include "feature/ChamferFeature.h"
+#include "feature/DatumLineFeature.h"
+#include "feature/DatumPlaneFeature.h"
+#include "feature/ExtrudeFeature.h"
+#include "feature/Feature.h"
+#include "feature/FeatureBaseProfile.h"
+#include "feature/FeatureManager.h"
+#include "feature/FeatureType.h"
+#include "feature/FilletFeature.h"
+#include "feature/HelixFeature.h"
+#include "feature/LinearPatternFeature.h"
+#include "feature/LoftFeature.h"
+#include "feature/MirrorFeature.h"
+#include "feature/PipeFeature.h"
+#include "feature/PolarPatternFeature.h"
+#include "feature/RevolveFeature.h"
+#include "feature/SketcherFeature.h"
+#include "feature/ThicknessFeature.h"
+#include "feature/TransformMode.h"
+
 #include <Ecs/Scene.h>
-#include <Ecs/EntityInfoManager.h>
 #include <Ecs/TransformManager.h>
-#include "core/log.h"
 
 #include <TopAbs.hxx>
 
@@ -47,99 +57,89 @@ namespace MOON
 				CreateFn create;
 			};
 
-			/** A feature that is only its data: there is no class per type any more, so every
-			 * feature in the chain is this one object, and the type in its row is what says
-			 * which operations it has. The tag stays the one the old class used, because that
-			 * is what the tree and the panels key their icons on. */
-			Feature* MakeDataOnly(
-				const std::string& p_name,
-				const std::string& p_tag,
-				const char* p_type)
+			/// Writes one of the raw float[3] members (FilletFeature::origin1, ...).
+			void SetVector(float (&p_values)[3], float p_x, float p_y, float p_z)
 			{
-				Feature* feature = new Feature(p_name, p_tag);
-				if (FeatureData* data = feature->Data()) {
-					data->type = p_type;
-				}
-				return feature;
+				p_values[0] = p_x;
+				p_values[1] = p_y;
+				p_values[2] = p_z;
 			}
 
-			// The one list. Adding a feature type means adding a line here and nothing else:
+			/// Zeroes one of the raw float[3] members.
+			void ClearVector(float (&p_values)[3])
+			{
+				SetVector(p_values, 0.0f, 0.0f, 0.0f);
+			}
+
+			Maths::FVector3 VectorFrom(float const (&p_values)[3])
+			{
+				return Maths::FVector3(p_values[0], p_values[1], p_values[2]);
+			}
+
+			/// The one list. Adding a feature type means adding a line here and nothing else:
 			// the document reads, FeatureOps::IsKnown and AllTypes() all come from it.
 			const Entry kEntries[] =
 			{
-				{ "SketcherFeature", [](const std::string& n, const std::string&, int) {
-					Feature* feature = MakeDataOnly(n, "Sketcher", "SketcherFeature");
-					CreateSketch(*feature);
+				{ "SketcherFeature", [](const std::string& n, const std::string&, int) -> Feature* {
+					// The sketch object is made by SketcherFeature's own constructor.
+					return new SketcherFeature(n); } },
+				{ "ExtrudeFeature", [](const std::string& n, const std::string&, int add) -> Feature* {
+					auto* feature = new ExtrudeFeature(n, add);
+					// The class leaves its direction to be set; the old default was +Z.
+					feature->finalDir = gp_Vec(0.0, 0.0, 1.0);
 					return feature; } },
-				{ "ExtrudeFeature", [](const std::string& n, const std::string&, int add) {
-					Feature* feature = MakeDataOnly(
-						n, add == 0 ? "Pad" : "Pocket", "ExtrudeFeature");
-					CreateExtrude(*feature, add);
+				{ "RevolveFeature", [](const std::string& n, const std::string&, int add) -> Feature* {
+					auto* feature = new RevolveFeature(n, add);
+					// The class leaves its origin array uninitialised; it starts at the origin.
+					ClearVector(feature->origin);
 					return feature; } },
-				{ "RevolveFeature", [](const std::string& n, const std::string&, int add) {
-					Feature* feature = MakeDataOnly(
-						n, add == 0 ? "Revolve" : "Groove", "RevolveFeature");
-					CreateRevolve(*feature, add);
+				{ "FilletFeature", [](const std::string& n, const std::string&, int) -> Feature* {
+					auto* feature = new FilletFeature(n);
+					// The four handle vectors start at the origin, not at whatever was in memory.
+					ClearVector(feature->origin1);
+					ClearVector(feature->origin2);
+					ClearVector(feature->dir1);
+					ClearVector(feature->dir2);
 					return feature; } },
-				{ "FilletFeature", [](const std::string& n, const std::string&, int) {
-					Feature* feature = MakeDataOnly(n, "Fillet", "FilletFeature");
-					CreateFillet(*feature);
+				{ "ChamferFeature", [](const std::string& n, const std::string&, int) -> Feature* {
+					auto* feature = new ChamferFeature(n);
+					ClearVector(feature->origin1);
+					ClearVector(feature->origin2);
+					ClearVector(feature->dir1);
+					ClearVector(feature->dir2);
 					return feature; } },
-				{ "ChamferFeature", [](const std::string& n, const std::string&, int) {
-					Feature* feature = MakeDataOnly(n, "Chamfer", "ChamferFeature");
-					CreateChamfer(*feature);
+				{ "ThicknessFeature", [](const std::string& n, const std::string&, int) -> Feature* {
+					auto* feature = new ThicknessFeature(n);
+					// The two raw arrays are uninitialised in the class; the old defaults were
+					// +Z for the direction and the origin for the handle point.
+					SetVector(feature->dir, 0.0f, 0.0f, 1.0f);
+					ClearVector(feature->midPoint);
 					return feature; } },
-				// It has no class of its own any more: the type in its row is what says
-				// which operations it has, and they live in FeatureOpsThickness.cpp.
-				{ "ThicknessFeature", [](const std::string& n, const std::string&, int) {
-					Feature* feature = MakeDataOnly(n, "Thickness", "ThicknessFeature");
-					CreateThickness(*feature);
-					return feature; } },
-				{ "DatumLineFeature", [](const std::string& n, const std::string&, int) {
-					Feature* feature = MakeDataOnly(n, "DatumLine", "DatumLineFeature");
-					CreateDatumLine(*feature);
-					return feature; } },
-				{ "DatumPlaneFeature", [](const std::string& n, const std::string&, int) {
-					Feature* feature = MakeDataOnly(n, "DatumPlane", "DatumPlaneFeature");
-					CreateDatumPlane(*feature);
-					return feature; } },
-				{ "PipeFeature", [](const std::string& n, const std::string&, int add) {
-					Feature* feature = MakeDataOnly(
-						n, add == 0 ? "Pipe" : "PipeCut", "PipeFeature");
-					CreatePipe(*feature, add);
-					return feature; } },
-				{ "PolarPatternFeature", [](const std::string& n, const std::string&, int) {
-					Feature* feature = MakeDataOnly(n, "PolarPattern", "PolarPatternFeature");
-					CreatePolarPattern(*feature);
-					return feature; } },
-				{ "LinearPatternFeature", [](const std::string& n, const std::string&, int) {
-					Feature* feature = MakeDataOnly(
-						n, "LinearPattern", "LinearPatternFeature");
-					CreateLinearPattern(*feature);
-					return feature; } },
-				{ "MirrorFeature", [](const std::string& n, const std::string&, int) {
-					Feature* feature = MakeDataOnly(n, "Mirror", "MirrorFeature");
-					CreateMirror(*feature);
-					return feature; } },
-				{ "LoftFeature", [](const std::string& n, const std::string&, int add) {
-					Feature* feature = MakeDataOnly(
-						n, add == 0 ? "Loft" : "LoftCut", "LoftFeature");
-					CreateLoft(*feature, add);
-					return feature; } },
-				{ "HelixFeature", [](const std::string& n, const std::string&, int add) {
-					Feature* feature = MakeDataOnly(
-						n, add == 0 ? "Helix" : "HelixCut", "HelixFeature");
-					CreateHelix(*feature, add);
-					return feature; } },
-				// A shape on its own: an imported one, or a primitive. It is the same class as
-				// every other feature; only the type in its row tells it apart.
-				{ "Feature3D", [](const std::string& n, const std::string& tag, int) {
-					return static_cast<Feature*>(new Feature(n, tag)); } },
+				{ "DatumLineFeature", [](const std::string& n, const std::string&, int) -> Feature* {
+					return new DatumLineFeature(n); } },
+				{ "DatumPlaneFeature", [](const std::string& n, const std::string&, int) -> Feature* {
+					return new DatumPlaneFeature(n); } },
+				{ "PipeFeature", [](const std::string& n, const std::string&, int add) -> Feature* {
+					return new PipeFeature(n, add); } },
+				{ "PolarPatternFeature", [](const std::string& n, const std::string&, int) -> Feature* {
+					return new PolarPatternFeature(n); } },
+				{ "LinearPatternFeature", [](const std::string& n, const std::string&, int) -> Feature* {
+					return new LinearPatternFeature(n); } },
+				{ "MirrorFeature", [](const std::string& n, const std::string&, int) -> Feature* {
+					return new MirrorFeature(n); } },
+				{ "LoftFeature", [](const std::string& n, const std::string&, int add) -> Feature* {
+					return new LoftFeature(n, add); } },
+				{ "HelixFeature", [](const std::string& n, const std::string&, int add) -> Feature* {
+					return new HelixFeature(n, add); } },
+				// A shape on its own: an imported one, or a primitive. It is a Feature3D so
+				// FeatureTypeOf() answers "Feature3D" for it, and it takes the tag it was given.
+				{ "Feature3D", [](const std::string& n, const std::string& tag, int) -> Feature* {
+					return new Feature3D(n, tag); } },
 			};
 
-			const Entry* Find(std::string const& p_type)
+			Entry const* FindCreateEntry(std::string const& p_type)
 			{
-				for (const Entry& entry : kEntries) {
+				for (Entry const& entry : kEntries) {
 					if (p_type == entry.name) {
 						return &entry;
 					}
@@ -154,15 +154,17 @@ namespace MOON
 			const std::string& p_tag,
 			int p_addSubType)
 		{
-			const Entry* entry = Find(p_type);
-			return entry != nullptr ? entry->create(p_name, p_tag, p_addSubType) : nullptr;
+			Entry const* entry = FindCreateEntry(p_type);
+			return entry != nullptr
+				? entry->create(p_name, p_tag, p_addSubType)
+				: nullptr;
 		}
 
 		std::vector<const char*> AllTypes()
 		{
 			std::vector<const char*> types;
 			types.reserve(std::size(kEntries));
-			for (const Entry& entry : kEntries) {
+			for (Entry const& entry : kEntries) {
 				types.push_back(entry.name);
 			}
 			return types;
@@ -170,7 +172,7 @@ namespace MOON
 
 		bool IsKnown(const std::string& p_type)
 		{
-			return Find(p_type) != nullptr;
+			return FindCreateEntry(p_type) != nullptr;
 		}
 
 		bool IsType(Feature const& p_feature, const char* p_type)
@@ -179,102 +181,1362 @@ namespace MOON
 			return type != nullptr && p_type != nullptr && std::strcmp(type, p_type) == 0;
 		}
 
-		namespace
-		{
-			/** What a feature type does: its shape operation, and whether what it produces takes
-			 * material away. One row per type, so adding a type is one line here instead of three
-			 * chains of `if (strcmp)`.
-			 *
-			 * `isSubtractive` must answer what the type's old class answered, because a pattern
-			 * in its "feature" mode picks fuse or cut from it (TransformHelper): the five types
-			 * that carry an add/subtract flag answer with it (a pocket, a groove, a cut helix
-			 * takes material away just like a cut revolve or a cut loft), and Chamfer/Fillet
-			 * answer with the flag their execute() computes. A nullptr would silently fuse a
-			 * pocket's pattern in instead of cutting it out. */
-			struct Operation
-			{
-				const char* type;
-				bool (*execute)(Feature&);
-				bool (*isSubtractive)(Feature const&);
-			};
-
-			constexpr Operation kOperations[] = {
-				{ "ThicknessFeature", ExecuteThickness, nullptr },
-				{ "DatumLineFeature", ExecuteDatumLine, nullptr },
-				{ "DatumPlaneFeature", ExecuteDatumPlane, nullptr },
-				{ "ExtrudeFeature", ExecuteExtrude, ExtrudeIsSubtractive },
-				{ "PipeFeature", ExecutePipe, PipeIsSubtractive },
-				{ "HelixFeature", ExecuteHelix, HelixIsSubtractive },
-				{ "SketcherFeature", ExecuteSketch, nullptr },
-				{ "LoftFeature", ExecuteLoft, LoftIsSubtractive },
-				{ "FilletFeature", ExecuteFillet, FilletIsSubtractive },
-				{ "ChamferFeature", ExecuteChamfer, ChamferIsSubtractive },
-				{ "RevolveFeature", ExecuteRevolve, RevolveIsSubtractive },
-				{ "MirrorFeature", ExecuteMirror, nullptr },
-				{ "PolarPatternFeature", ExecutePolarPattern, nullptr },
-				{ "LinearPatternFeature", ExecuteLinearPattern, nullptr },
-			};
-
-			/// The row of the table a feature's type names, or nullptr for a type that is not in
-			/// it (a feature class that still builds itself, an unknown type from an old file).
-			Operation const* OperationOf(Feature const& p_feature)
-			{
-				const char* type = FeatureTypeOf(&p_feature);
-				if (type == nullptr) {
-					return nullptr;
-				}
-				for (Operation const& operation : kOperations) {
-					if (std::strcmp(type, operation.type) == 0) {
-						return &operation;
-					}
-				}
-				return nullptr;
-			}
-		}
-
 		bool IsToolSubtractive(Feature const& p_feature)
 		{
-			// Everything the table knows answers here; a feature that is still a class of its own
-			// (none of the modelled types are, but a shape feature may be) answers with its own
-			// virtual.
-			Operation const* operation = OperationOf(p_feature);
-			if (operation != nullptr) {
-				return operation->isSubtractive != nullptr
-					? operation->isSubtractive(p_feature)
-					: false;
-			}
+			// The concrete class answers this itself (a pocket, a groove, a cut helix, and a
+			// fillet/chamfer whose removed material was computed).
 			return p_feature.isToolSubtractive();
 		}
 
 		bool Execute(Feature& p_feature)
 		{
-			// The operation each type is, in one place (see kOperations above).
-			Operation const* operation = OperationOf(p_feature);
-			if (operation != nullptr) {
-				return operation->execute(p_feature);
-			}
+			// The operation each type is lives in its own virtual execute().
 			return p_feature.execute();
 		}
 
+		// ------------------------------------------------------------ datum plane
+
+		DatumPlaneMapMode DatumPlaneMapModeOf(Feature const& p_feature)
+		{
+			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
+				return static_cast<DatumPlaneMapMode>(static_cast<int>(plane->mapMode));
+			}
+			return DatumPlaneMapMode::ObjectXY;
+		}
+
+		void SetDatumPlaneMapMode(Feature& p_feature, DatumPlaneMapMode p_map_mode)
+		{
+			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
+				plane->mapMode = static_cast<DatumPlaneFeature::MapMode>(
+					static_cast<int>(p_map_mode));
+			}
+		}
+
+		Maths::FVector3 DatumPlaneOffset(Feature const& p_feature)
+		{
+			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
+				return plane->offset;
+			}
+			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+		}
+
+		void SetDatumPlaneOffset(Feature& p_feature, const Maths::FVector3& p_offset)
+		{
+			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
+				plane->offset = p_offset;
+			}
+		}
+
+		float DatumPlaneRotation(Feature const& p_feature)
+		{
+			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
+				return plane->rotation;
+			}
+			return 0.0f;
+		}
+
+		void SetDatumPlaneRotation(Feature& p_feature, float p_rotation)
+		{
+			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
+				plane->rotation = p_rotation;
+			}
+		}
+
+		bool DatumPlaneAutomaticSize(Feature const& p_feature)
+		{
+			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
+				return plane->automaticSize;
+			}
+			// An automatic size is the default a plain feature behaves as.
+			return true;
+		}
+
+		void SetDatumPlaneAutomaticSize(Feature& p_feature, bool p_automatic_size)
+		{
+			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
+				plane->automaticSize = p_automatic_size;
+			}
+		}
+
+		float DatumPlaneLength(Feature const& p_feature)
+		{
+			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
+				return plane->length;
+			}
+			return 40.0f;
+		}
+
+		void SetDatumPlaneLength(Feature& p_feature, float p_length)
+		{
+			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
+				plane->length = p_length;
+			}
+		}
+
+		float DatumPlaneWidth(Feature const& p_feature)
+		{
+			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
+				return plane->width;
+			}
+			return 40.0f;
+		}
+
+		void SetDatumPlaneWidth(Feature& p_feature, float p_width)
+		{
+			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
+				plane->width = p_width;
+			}
+		}
+
+		Maths::FVector3 DatumPlaneOrigin(Feature const& p_feature)
+		{
+			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
+				return plane->origin;
+			}
+			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+		}
+
+		void SetDatumPlaneOrigin(Feature& p_feature, const Maths::FVector3& p_origin)
+		{
+			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
+				plane->origin = p_origin;
+			}
+		}
+
+		Maths::FVector3 DatumPlaneNormal(Feature const& p_feature)
+		{
+			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
+				return plane->normal;
+			}
+			return Maths::FVector3(0.0f, 0.0f, 1.0f);
+		}
+
+		void SetDatumPlaneNormal(Feature& p_feature, const Maths::FVector3& p_normal)
+		{
+			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
+				plane->normal = p_normal;
+			}
+		}
+
+		Maths::FVector3 DatumPlaneXAxis(Feature const& p_feature)
+		{
+			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
+				return plane->xAxis;
+			}
+			return Maths::FVector3(1.0f, 0.0f, 0.0f);
+		}
+
+		void SetDatumPlaneXAxis(Feature& p_feature, const Maths::FVector3& p_x_axis)
+		{
+			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
+				plane->xAxis = p_x_axis;
+			}
+		}
+
+		// ---------------------------------------------------------------- fillet
+
+		float FilletRadius(Feature const& p_feature)
+		{
+			if (auto const* fillet = dynamic_cast<FilletFeature const*>(&p_feature)) {
+				return fillet->radius;
+			}
+			return 0.5f;
+		}
+
+		void SetFilletRadius(Feature& p_feature, float p_radius)
+		{
+			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
+				fillet->radius = p_radius;
+			}
+		}
+
+		float FilletLen(Feature const& p_feature)
+		{
+			if (auto const* fillet = dynamic_cast<FilletFeature const*>(&p_feature)) {
+				return fillet->len;
+			}
+			return 0.0f;
+		}
+
+		void SetFilletLen(Feature& p_feature, float p_len)
+		{
+			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
+				fillet->len = p_len;
+			}
+		}
+
+		bool FilletUseAllEdges(Feature const& p_feature)
+		{
+			if (auto const* fillet = dynamic_cast<FilletFeature const*>(&p_feature)) {
+				return fillet->useAllEdges;
+			}
+			return false;
+		}
+
+		void SetFilletUseAllEdges(Feature& p_feature, bool p_use_all_edges)
+		{
+			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
+				fillet->useAllEdges = p_use_all_edges;
+			}
+		}
+
+		bool FilletToolSubtractive(Feature const& p_feature)
+		{
+			if (auto const* fillet = dynamic_cast<FilletFeature const*>(&p_feature)) {
+				return fillet->toolSubtractive;
+			}
+			// A convex edge is the default, and it removes material.
+			return true;
+		}
+
+		void SetFilletToolSubtractive(Feature& p_feature, bool p_tool_subtractive)
+		{
+			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
+				fillet->toolSubtractive = p_tool_subtractive;
+			}
+		}
+
+		Maths::FVector3 FilletOrigin1(Feature const& p_feature)
+		{
+			if (auto const* fillet = dynamic_cast<FilletFeature const*>(&p_feature)) {
+				return VectorFrom(fillet->origin1);
+			}
+			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+		}
+
+		void SetFilletOrigin1(Feature& p_feature, const Maths::FVector3& p_origin)
+		{
+			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
+				fillet->origin1[0] = p_origin.x;
+				fillet->origin1[1] = p_origin.y;
+				fillet->origin1[2] = p_origin.z;
+			}
+		}
+
+		Maths::FVector3 FilletDir1(Feature const& p_feature)
+		{
+			if (auto const* fillet = dynamic_cast<FilletFeature const*>(&p_feature)) {
+				return VectorFrom(fillet->dir1);
+			}
+			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+		}
+
+		void SetFilletDir1(Feature& p_feature, const Maths::FVector3& p_dir)
+		{
+			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
+				fillet->dir1[0] = p_dir.x;
+				fillet->dir1[1] = p_dir.y;
+				fillet->dir1[2] = p_dir.z;
+			}
+		}
+
+		Maths::FVector3 FilletOrigin2(Feature const& p_feature)
+		{
+			if (auto const* fillet = dynamic_cast<FilletFeature const*>(&p_feature)) {
+				return VectorFrom(fillet->origin2);
+			}
+			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+		}
+
+		void SetFilletOrigin2(Feature& p_feature, const Maths::FVector3& p_origin)
+		{
+			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
+				fillet->origin2[0] = p_origin.x;
+				fillet->origin2[1] = p_origin.y;
+				fillet->origin2[2] = p_origin.z;
+			}
+		}
+
+		Maths::FVector3 FilletDir2(Feature const& p_feature)
+		{
+			if (auto const* fillet = dynamic_cast<FilletFeature const*>(&p_feature)) {
+				return VectorFrom(fillet->dir2);
+			}
+			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+		}
+
+		void SetFilletDir2(Feature& p_feature, const Maths::FVector3& p_dir)
+		{
+			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
+				fillet->dir2[0] = p_dir.x;
+				fillet->dir2[1] = p_dir.y;
+				fillet->dir2[2] = p_dir.z;
+			}
+		}
+
+		// --------------------------------------------------------------- chamfer
+
+		int ChamferType(Feature const& p_feature)
+		{
+			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
+				return chamfer->chamferType;
+			}
+			return 0;
+		}
+
+		void SetChamferType(Feature& p_feature, int p_chamfer_type)
+		{
+			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
+				chamfer->chamferType = p_chamfer_type;
+			}
+		}
+
+		float ChamferSize(Feature const& p_feature)
+		{
+			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
+				return chamfer->size;
+			}
+			return 0.5f;
+		}
+
+		void SetChamferSize(Feature& p_feature, float p_size)
+		{
+			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
+				chamfer->size = p_size;
+			}
+		}
+
+		float ChamferSize2(Feature const& p_feature)
+		{
+			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
+				return chamfer->size2;
+			}
+			return 0.5f;
+		}
+
+		void SetChamferSize2(Feature& p_feature, float p_size2)
+		{
+			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
+				chamfer->size2 = p_size2;
+			}
+		}
+
+		float ChamferAngle(Feature const& p_feature)
+		{
+			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
+				return chamfer->angle;
+			}
+			return 45.0f;
+		}
+
+		void SetChamferAngle(Feature& p_feature, float p_angle)
+		{
+			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
+				chamfer->angle = p_angle;
+			}
+		}
+
+		float ChamferLen(Feature const& p_feature)
+		{
+			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
+				return chamfer->len;
+			}
+			return 0.0f;
+		}
+
+		void SetChamferLen(Feature& p_feature, float p_len)
+		{
+			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
+				chamfer->len = p_len;
+			}
+		}
+
+		bool ChamferFlipDirection(Feature const& p_feature)
+		{
+			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
+				return chamfer->flipDirection;
+			}
+			return false;
+		}
+
+		void SetChamferFlipDirection(Feature& p_feature, bool p_flip_direction)
+		{
+			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
+				chamfer->flipDirection = p_flip_direction;
+			}
+		}
+
+		bool ChamferUseAllEdges(Feature const& p_feature)
+		{
+			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
+				return chamfer->useAllEdges;
+			}
+			return false;
+		}
+
+		void SetChamferUseAllEdges(Feature& p_feature, bool p_use_all_edges)
+		{
+			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
+				chamfer->useAllEdges = p_use_all_edges;
+			}
+		}
+
+		bool ChamferToolSubtractive(Feature const& p_feature)
+		{
+			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
+				return chamfer->toolSubtractive;
+			}
+			// A convex edge is the default, and it removes material.
+			return true;
+		}
+
+		void SetChamferToolSubtractive(Feature& p_feature, bool p_tool_subtractive)
+		{
+			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
+				chamfer->toolSubtractive = p_tool_subtractive;
+			}
+		}
+
+		Maths::FVector3 ChamferOrigin1(Feature const& p_feature)
+		{
+			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
+				return VectorFrom(chamfer->origin1);
+			}
+			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+		}
+
+		void SetChamferOrigin1(Feature& p_feature, const Maths::FVector3& p_origin)
+		{
+			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
+				chamfer->origin1[0] = p_origin.x;
+				chamfer->origin1[1] = p_origin.y;
+				chamfer->origin1[2] = p_origin.z;
+			}
+		}
+
+		Maths::FVector3 ChamferDir1(Feature const& p_feature)
+		{
+			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
+				return VectorFrom(chamfer->dir1);
+			}
+			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+		}
+
+		void SetChamferDir1(Feature& p_feature, const Maths::FVector3& p_dir)
+		{
+			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
+				chamfer->dir1[0] = p_dir.x;
+				chamfer->dir1[1] = p_dir.y;
+				chamfer->dir1[2] = p_dir.z;
+			}
+		}
+
+		Maths::FVector3 ChamferOrigin2(Feature const& p_feature)
+		{
+			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
+				return VectorFrom(chamfer->origin2);
+			}
+			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+		}
+
+		void SetChamferOrigin2(Feature& p_feature, const Maths::FVector3& p_origin)
+		{
+			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
+				chamfer->origin2[0] = p_origin.x;
+				chamfer->origin2[1] = p_origin.y;
+				chamfer->origin2[2] = p_origin.z;
+			}
+		}
+
+		Maths::FVector3 ChamferDir2(Feature const& p_feature)
+		{
+			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
+				return VectorFrom(chamfer->dir2);
+			}
+			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+		}
+
+		void SetChamferDir2(Feature& p_feature, const Maths::FVector3& p_dir)
+		{
+			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
+				chamfer->dir2[0] = p_dir.x;
+				chamfer->dir2[1] = p_dir.y;
+				chamfer->dir2[2] = p_dir.z;
+			}
+		}
+
 		// -------------------------------------------------------------- geometry
+
+		gp_Vec ExtrudeDirection(Feature const& p_feature)
+		{
+			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
+				return extrude->finalDir;
+			}
+			return gp_Vec(0.0, 0.0, 1.0);
+		}
+
+		void SetExtrudeDirection(Feature& p_feature, const gp_Vec& p_direction)
+		{
+			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
+				extrude->finalDir = p_direction;
+			}
+		}
+
+		gp_Ax1 RevolveAxis(Feature const& p_feature)
+		{
+			if (auto const* revolve = dynamic_cast<RevolveFeature const*>(&p_feature)) {
+				return revolve->axis;
+			}
+			return gp_Ax1();
+		}
+
+		void SetRevolveAxis(Feature& p_feature, const gp_Ax1& p_axis)
+		{
+			if (auto* revolve = dynamic_cast<RevolveFeature*>(&p_feature)) {
+				revolve->axis = p_axis;
+			}
+		}
+
+		gp_Ax1 PolarAxis(Feature const& p_feature)
+		{
+			if (auto const* polar = dynamic_cast<PolarPatternFeature const*>(&p_feature)) {
+				return polar->axis;
+			}
+			return gp_Ax1();
+		}
+
+		void SetPolarAxis(Feature& p_feature, const gp_Ax1& p_axis)
+		{
+			if (auto* polar = dynamic_cast<PolarPatternFeature*>(&p_feature)) {
+				polar->axis = p_axis;
+			}
+		}
+
+		gp_Ax2 MirrorPlane(Feature const& p_feature)
+		{
+			if (auto const* mirror = dynamic_cast<MirrorFeature const*>(&p_feature)) {
+				return mirror->plane;
+			}
+			return gp_Ax2();
+		}
+
+		void SetMirrorPlane(Feature& p_feature, const gp_Ax2& p_plane)
+		{
+			if (auto* mirror = dynamic_cast<MirrorFeature*>(&p_feature)) {
+				mirror->plane = p_plane;
+			}
+		}
+
+		// -------------------------------------------------------- polar pattern
+
+		int PolarMode(Feature const& p_feature)
+		{
+			if (auto const* polar = dynamic_cast<PolarPatternFeature const*>(&p_feature)) {
+				return polar->mode;
+			}
+			return static_cast<int>(TransformMode::Feature);
+		}
+
+		void SetPolarMode(Feature& p_feature, int p_mode)
+		{
+			if (auto* polar = dynamic_cast<PolarPatternFeature*>(&p_feature)) {
+				polar->mode = p_mode;
+			}
+		}
+
+		int PolarAxisType(Feature const& p_feature)
+		{
+			if (auto const* polar = dynamic_cast<PolarPatternFeature const*>(&p_feature)) {
+				return polar->axisType;
+			}
+			return PolarAxisSketchNormal;
+		}
+
+		void SetPolarAxisType(Feature& p_feature, int p_axis_type)
+		{
+			if (auto* polar = dynamic_cast<PolarPatternFeature*>(&p_feature)) {
+				polar->axisType = p_axis_type;
+			}
+		}
+
+		int PolarOccurrences(Feature const& p_feature)
+		{
+			if (auto const* polar = dynamic_cast<PolarPatternFeature const*>(&p_feature)) {
+				return polar->occurrences;
+			}
+			return 4;
+		}
+
+		void SetPolarOccurrences(Feature& p_feature, int p_occurrences)
+		{
+			if (auto* polar = dynamic_cast<PolarPatternFeature*>(&p_feature)) {
+				polar->occurrences = p_occurrences;
+			}
+		}
+
+		float PolarAngle(Feature const& p_feature)
+		{
+			if (auto const* polar = dynamic_cast<PolarPatternFeature const*>(&p_feature)) {
+				return polar->angle;
+			}
+			return 360.0f;
+		}
+
+		void SetPolarAngle(Feature& p_feature, float p_angle)
+		{
+			if (auto* polar = dynamic_cast<PolarPatternFeature*>(&p_feature)) {
+				polar->angle = p_angle;
+			}
+		}
+
+		bool PolarReverse(Feature const& p_feature)
+		{
+			if (auto const* polar = dynamic_cast<PolarPatternFeature const*>(&p_feature)) {
+				return polar->reverse;
+			}
+			return false;
+		}
+
+		void SetPolarReverse(Feature& p_feature, bool p_reverse)
+		{
+			if (auto* polar = dynamic_cast<PolarPatternFeature*>(&p_feature)) {
+				polar->reverse = p_reverse;
+			}
+		}
+
+		bool PolarApplySketchAxis(Feature& p_feature, int p_axis)
+		{
+			if (auto* polar = dynamic_cast<PolarPatternFeature*>(&p_feature)) {
+				return polar->applySketchAxis(p_axis);
+			}
+			return false;
+		}
+
+		// ------------------------------------------------------- linear pattern
+
+		int LinearMode(Feature const& p_feature)
+		{
+			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
+				return linear->mode;
+			}
+			return static_cast<int>(TransformMode::Feature);
+		}
+
+		void SetLinearMode(Feature& p_feature, int p_mode)
+		{
+			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
+				linear->mode = p_mode;
+			}
+		}
+
+		int LinearDirectionType(Feature const& p_feature)
+		{
+			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
+				return linear->directionType;
+			}
+			return LinearDirectionSketchX;
+		}
+
+		void SetLinearDirectionType(Feature& p_feature, int p_direction_type)
+		{
+			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
+				linear->directionType = p_direction_type;
+			}
+		}
+
+		int LinearDimensionMode(Feature const& p_feature)
+		{
+			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
+				return linear->dimensionMode;
+			}
+			return LinearDimensionExtent;
+		}
+
+		void SetLinearDimensionMode(Feature& p_feature, int p_dimension_mode)
+		{
+			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
+				linear->dimensionMode = p_dimension_mode;
+			}
+		}
+
+		int LinearOccurrences(Feature const& p_feature)
+		{
+			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
+				return linear->occurrences;
+			}
+			return 2;
+		}
+
+		void SetLinearOccurrences(Feature& p_feature, int p_occurrences)
+		{
+			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
+				linear->occurrences = p_occurrences;
+			}
+		}
+
+		float LinearLength(Feature const& p_feature)
+		{
+			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
+				return linear->length;
+			}
+			return 10.0f;
+		}
+
+		void SetLinearLength(Feature& p_feature, float p_length)
+		{
+			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
+				linear->length = p_length;
+			}
+		}
+
+		bool LinearReverse(Feature const& p_feature)
+		{
+			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
+				return linear->reverse;
+			}
+			return false;
+		}
+
+		void SetLinearReverse(Feature& p_feature, bool p_reverse)
+		{
+			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
+				linear->reverse = p_reverse;
+			}
+		}
+
+		int LinearDirectionType2(Feature const& p_feature)
+		{
+			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
+				return linear->directionType2;
+			}
+			return LinearDirectionSketchY;
+		}
+
+		void SetLinearDirectionType2(Feature& p_feature, int p_direction_type2)
+		{
+			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
+				linear->directionType2 = p_direction_type2;
+			}
+		}
+
+		int LinearDimensionMode2(Feature const& p_feature)
+		{
+			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
+				return linear->dimensionMode2;
+			}
+			return LinearDimensionExtent;
+		}
+
+		void SetLinearDimensionMode2(Feature& p_feature, int p_dimension_mode2)
+		{
+			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
+				linear->dimensionMode2 = p_dimension_mode2;
+			}
+		}
+
+		int LinearOccurrences2(Feature const& p_feature)
+		{
+			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
+				return linear->occurrences2;
+			}
+			return 1;
+		}
+
+		void SetLinearOccurrences2(Feature& p_feature, int p_occurrences2)
+		{
+			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
+				linear->occurrences2 = p_occurrences2;
+			}
+		}
+
+		float LinearLength2(Feature const& p_feature)
+		{
+			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
+				return linear->length2;
+			}
+			return 10.0f;
+		}
+
+		void SetLinearLength2(Feature& p_feature, float p_length2)
+		{
+			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
+				linear->length2 = p_length2;
+			}
+		}
+
+		bool LinearReverse2(Feature const& p_feature)
+		{
+			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
+				return linear->reverse2;
+			}
+			return false;
+		}
+
+		void SetLinearReverse2(Feature& p_feature, bool p_reverse2)
+		{
+			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
+				linear->reverse2 = p_reverse2;
+			}
+		}
+
+		bool LinearApplySketchDirection(Feature& p_feature, int p_direction, int p_axis)
+		{
+			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
+				return linear->applySketchDirection(p_direction, p_axis);
+			}
+			return false;
+		}
+
+		void SetLinearDirection(
+			Feature& p_feature, int p_direction, const gp_Dir& p_direction_value)
+		{
+			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
+				if (p_direction == 2) {
+					linear->direction2 = p_direction_value;
+				}
+				else {
+					linear->direction = p_direction_value;
+				}
+			}
+		}
+
+		gp_Vec LinearDirection(Feature const& p_feature, int p_direction)
+		{
+			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
+				return p_direction == 2
+					? gp_Vec(linear->direction2)
+					: gp_Vec(linear->direction);
+			}
+			return p_direction == 2
+				? gp_Vec(0.0, 1.0, 0.0)
+				: gp_Vec(0.0, 0.0, 1.0);
+		}
+
+		// ------------------------------------------------------------------ pad
+
+		float ExtrudeLengthForward(Feature const& p_feature)
+		{
+			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
+				return extrude->lengthForward;
+			}
+			return 10.0f;
+		}
+
+		void SetExtrudeLengthForward(Feature& p_feature, float p_length)
+		{
+			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
+				extrude->lengthForward = p_length;
+			}
+		}
+
+		double ExtrudeAngleForward(Feature const& p_feature)
+		{
+			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
+				return extrude->angleForward;
+			}
+			return 0.0;
+		}
+
+		void SetExtrudeAngleForward(Feature& p_feature, double p_angle)
+		{
+			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
+				extrude->angleForward = p_angle;
+			}
+		}
+
+		double ExtrudeLengthRev(Feature const& p_feature)
+		{
+			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
+				return extrude->lengthRev;
+			}
+			return 10.0;
+		}
+
+		void SetExtrudeLengthRev(Feature& p_feature, double p_length)
+		{
+			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
+				extrude->lengthRev = p_length;
+			}
+		}
+
+		double ExtrudeAngleRev(Feature const& p_feature)
+		{
+			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
+				return extrude->angleRev;
+			}
+			return 0.0;
+		}
+
+		void SetExtrudeAngleRev(Feature& p_feature, double p_angle)
+		{
+			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
+				extrude->angleRev = p_angle;
+			}
+		}
+
+		int ExtrudeDirType(Feature const& p_feature)
+		{
+			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
+				return extrude->dirType;
+			}
+			return 0;
+		}
+
+		void SetExtrudeDirType(Feature& p_feature, int p_dir_type)
+		{
+			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
+				extrude->dirType = p_dir_type;
+			}
+		}
+
+		int ExtrudeTypeOf(Feature const& p_feature)
+		{
+			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
+				return extrude->extrudeType;
+			}
+			return 0;
+		}
+
+		void SetExtrudeTypeOf(Feature& p_feature, int p_extrude_type)
+		{
+			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
+				extrude->extrudeType = p_extrude_type;
+			}
+		}
+
+		int ExtrudeAddSubType(Feature const& p_feature)
+		{
+			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
+				return extrude->addSubType;
+			}
+			return 0;
+		}
+
+		void SetExtrudeAddSubType(Feature& p_feature, int p_add_sub_type)
+		{
+			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
+				extrude->addSubType = p_add_sub_type;
+			}
+		}
+
+		Feature* ExtrudeUpToFaceFeature(Feature& p_feature)
+		{
+			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
+				return extrude->upToFaceFeature;
+			}
+			return nullptr;
+		}
+
+		std::string ExtrudeUpToFaceReference(Feature const& p_feature)
+		{
+			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
+				return extrude->upToFaceRef;
+			}
+			return std::string();
+		}
+
+		std::vector<std::string> ExtrudeUpToFaceNames(Feature const& p_feature)
+		{
+			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
+				return extrude->upToFaceNames;
+			}
+			return {};
+		}
+
+		void SetExtrudeUpToFaceTarget(
+			Feature& p_feature,
+			Feature* p_target,
+			const std::string& p_reference,
+			const std::vector<std::string>& p_names)
+		{
+			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
+				extrude->upToFaceFeature = p_target;
+				extrude->upToFaceRef = p_reference;
+				extrude->upToFaceNames = p_names;
+				// The face snapshot belongs to the reference it was taken from; the next
+				// execute() resolves the new one (and falls back to the length when there is
+				// no reference, the way the old row-based operation did).
+				extrude->upToFace = Part::TopoShape();
+			}
+		}
+
+		void ApplyExtrudeUpToFace(
+			Feature& p_feature,
+			const Part::TopoShape& p_picked,
+			Feature* p_target,
+			const std::string& p_reference)
+		{
+			auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature);
+			if (extrude == nullptr) {
+				return;
+			}
+			if (p_reference.empty()) {
+				SetExtrudeUpToFaceTarget(p_feature, nullptr, std::string(), {});
+				return;
+			}
+			// Records the picked face and resolves the reference once: the preview has a
+			// face to extrude to, and the mapped names of the face are known.
+			extrude->setUpToFaceReference(p_picked, p_target, p_reference);
+		}
+
+		// ---------------------------------------------------------------- helix
+
+		int HelixAddSubType(Feature const& p_feature)
+		{
+			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
+				return helix->addSubType;
+			}
+			return 0;
+		}
+
+		void SetHelixAddSubType(Feature& p_feature, int p_add_sub_type)
+		{
+			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
+				helix->addSubType = p_add_sub_type;
+			}
+		}
+
+		HelixMode HelixModeOf(Feature const& p_feature)
+		{
+			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
+				return static_cast<HelixMode>(static_cast<int>(helix->mode));
+			}
+			return HelixMode::PitchHeightAngle;
+		}
+
+		void SetHelixMode(Feature& p_feature, HelixMode p_mode)
+		{
+			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
+				helix->mode = static_cast<HelixFeature::Mode>(static_cast<int>(p_mode));
+			}
+		}
+
+		HelixAxisMode HelixAxisModeOf(Feature const& p_feature)
+		{
+			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
+				return static_cast<HelixAxisMode>(static_cast<int>(helix->axisMode));
+			}
+			return HelixAxisMode::Vertical;
+		}
+
+		void SetHelixAxisMode(Feature& p_feature, HelixAxisMode p_axis_mode)
+		{
+			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
+				helix->axisMode = static_cast<HelixFeature::AxisMode>(
+					static_cast<int>(p_axis_mode));
+			}
+		}
+
+		double HelixPitch(Feature const& p_feature)
+		{
+			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
+				return helix->pitch;
+			}
+			return 10.0;
+		}
+
+		void SetHelixPitch(Feature& p_feature, double p_pitch)
+		{
+			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
+				helix->pitch = p_pitch;
+			}
+		}
+
+		double HelixHeight(Feature const& p_feature)
+		{
+			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
+				return helix->height;
+			}
+			return 10.0;
+		}
+
+		void SetHelixHeight(Feature& p_feature, double p_height)
+		{
+			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
+				helix->height = p_height;
+			}
+		}
+
+		double HelixTurns(Feature const& p_feature)
+		{
+			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
+				return helix->turns;
+			}
+			return 1.0;
+		}
+
+		void SetHelixTurns(Feature& p_feature, double p_turns)
+		{
+			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
+				helix->turns = p_turns;
+			}
+		}
+
+		double HelixAngle(Feature const& p_feature)
+		{
+			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
+				return helix->angle;
+			}
+			return 0.0;
+		}
+
+		void SetHelixAngle(Feature& p_feature, double p_angle)
+		{
+			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
+				helix->angle = p_angle;
+			}
+		}
+
+		double HelixGrowth(Feature const& p_feature)
+		{
+			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
+				return helix->growth;
+			}
+			return 0.0;
+		}
+
+		void SetHelixGrowth(Feature& p_feature, double p_growth)
+		{
+			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
+				helix->growth = p_growth;
+			}
+		}
+
+		bool HelixLeftHanded(Feature const& p_feature)
+		{
+			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
+				return helix->leftHanded;
+			}
+			return false;
+		}
+
+		void SetHelixLeftHanded(Feature& p_feature, bool p_left_handed)
+		{
+			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
+				helix->leftHanded = p_left_handed;
+			}
+		}
+
+		bool HelixReversed(Feature const& p_feature)
+		{
+			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
+				return helix->reversed;
+			}
+			return false;
+		}
+
+		void SetHelixReversed(Feature& p_feature, bool p_reversed)
+		{
+			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
+				helix->reversed = p_reversed;
+			}
+		}
+
+		Maths::FVector3 HelixAxisBase(Feature const& p_feature)
+		{
+			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
+				return helix->axisBase;
+			}
+			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+		}
+
+		void SetHelixAxisBase(Feature& p_feature, const Maths::FVector3& p_axis_base)
+		{
+			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
+				helix->axisBase = p_axis_base;
+			}
+		}
+
+		Maths::FVector3 HelixAxisDirection(Feature const& p_feature)
+		{
+			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
+				return helix->axisDirection;
+			}
+			return Maths::FVector3(0.0f, 0.0f, 1.0f);
+		}
+
+		void SetHelixAxisDirection(
+			Feature& p_feature, const Maths::FVector3& p_axis_direction)
+		{
+			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
+				helix->axisDirection = p_axis_direction;
+			}
+		}
+
+		Feature* HelixAxisFeature(Feature& p_feature)
+		{
+			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
+				return helix->axisFeature;
+			}
+			return nullptr;
+		}
+
+		void SetHelixAxisFeature(Feature& p_feature, Feature* p_axis)
+		{
+			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
+				helix->axisFeature = p_axis;
+			}
+		}
+
+		// ---------------------------------------------------------------- pipe
+
+		int PipeAddSubType(Feature const& p_feature)
+		{
+			if (auto const* pipe = dynamic_cast<PipeFeature const*>(&p_feature)) {
+				return pipe->addSubType;
+			}
+			return 0;
+		}
+
+		void SetPipeAddSubType(Feature& p_feature, int p_add_sub_type)
+		{
+			if (auto* pipe = dynamic_cast<PipeFeature*>(&p_feature)) {
+				pipe->addSubType = p_add_sub_type;
+			}
+		}
+
+		PipeMode PipeModeOf(Feature const& p_feature)
+		{
+			if (auto const* pipe = dynamic_cast<PipeFeature const*>(&p_feature)) {
+				return static_cast<PipeMode>(static_cast<int>(pipe->mode));
+			}
+			return PipeMode::Standard;
+		}
+
+		void SetPipeMode(Feature& p_feature, PipeMode p_mode)
+		{
+			if (auto* pipe = dynamic_cast<PipeFeature*>(&p_feature)) {
+				pipe->mode = static_cast<PipeFeature::Mode>(static_cast<int>(p_mode));
+			}
+		}
+
+		PipeTransition PipeTransitionOf(Feature const& p_feature)
+		{
+			if (auto const* pipe = dynamic_cast<PipeFeature const*>(&p_feature)) {
+				return static_cast<PipeTransition>(static_cast<int>(pipe->transition));
+			}
+			return PipeTransition::Transformed;
+		}
+
+		void SetPipeTransition(Feature& p_feature, PipeTransition p_transition)
+		{
+			if (auto* pipe = dynamic_cast<PipeFeature*>(&p_feature)) {
+				pipe->transition = static_cast<PipeFeature::Transition>(
+					static_cast<int>(p_transition));
+			}
+		}
+
+		Maths::FVector3 PipeBinormal(Feature const& p_feature)
+		{
+			if (auto const* pipe = dynamic_cast<PipeFeature const*>(&p_feature)) {
+				return pipe->binormal;
+			}
+			return Maths::FVector3(0.0f, 0.0f, 1.0f);
+		}
+
+		void SetPipeBinormal(Feature& p_feature, const Maths::FVector3& p_binormal)
+		{
+			if (auto* pipe = dynamic_cast<PipeFeature*>(&p_feature)) {
+				pipe->binormal = p_binormal;
+			}
+		}
+
+		Feature* PipeSpine(Feature& p_feature)
+		{
+			if (auto* pipe = dynamic_cast<PipeFeature*>(&p_feature)) {
+				return pipe->spineFeature;
+			}
+			return nullptr;
+		}
+
+		void SetPipeSpine(Feature& p_feature, Feature* p_spine)
+		{
+			if (auto* pipe = dynamic_cast<PipeFeature*>(&p_feature)) {
+				pipe->spineFeature = p_spine;
+			}
+		}
+
+		// -------------------------------------------------------------- mirror
+
+		int MirrorMode(Feature const& p_feature)
+		{
+			if (auto const* mirror = dynamic_cast<MirrorFeature const*>(&p_feature)) {
+				return mirror->mode;
+			}
+			return static_cast<int>(TransformMode::Feature);
+		}
+
+		void SetMirrorMode(Feature& p_feature, int p_mode)
+		{
+			if (auto* mirror = dynamic_cast<MirrorFeature*>(&p_feature)) {
+				mirror->mode = p_mode;
+			}
+		}
+
+		int MirrorPlaneType(Feature const& p_feature)
+		{
+			if (auto const* mirror = dynamic_cast<MirrorFeature const*>(&p_feature)) {
+				return mirror->planeType;
+			}
+			return MirrorPlaneSketchNormal;
+		}
+
+		void SetMirrorPlaneType(Feature& p_feature, int p_plane_type)
+		{
+			if (auto* mirror = dynamic_cast<MirrorFeature*>(&p_feature)) {
+				mirror->planeType = p_plane_type;
+			}
+		}
+
+		bool MirrorApplySketchPlane(Feature& p_feature, int p_plane)
+		{
+			if (auto* mirror = dynamic_cast<MirrorFeature*>(&p_feature)) {
+				return mirror->applySketchPlane(p_plane);
+			}
+			return false;
+		}
+
+		bool MirrorApplyPlaneFromFace(Feature& p_feature, const Part::TopoShape& p_face)
+		{
+			if (auto* mirror = dynamic_cast<MirrorFeature*>(&p_feature)) {
+				return mirror->applyPlaneFromFace(p_face);
+			}
+			return false;
+		}
+
+		// -------------------------------------------------------------- profile
+
+		Part::TopoShape ProfileFace(Feature& p_feature)
+		{
+			// Profile-based features are FeatureBaseProfile: the sketch-or-sub-shape lookup
+			// lives in its getProfileFace().
+			if (auto* profile = dynamic_cast<FeatureBaseProfile*>(&p_feature)) {
+				return profile->getProfileFace();
+			}
+			return Part::TopoShape();
+		}
+
+		Part::TopoShape BaseSolidShape(Feature& p_feature)
+		{
+			// Walk down the base chain: the feature a pad/pocket/... is built on is normally the
+			// body itself (a face of it was picked), and then the first step answers. When the
+			// base is the profile sketch - a feature made from a sketch, which is how a sketch
+			// drawn on a face is used - its shape is a face, and the body is what that sketch
+			// sits on. Nothing below holds a solid for a first pad on a sketch on a datum plane,
+			// and that is the empty answer (the pad is then its own shape).
+			for (Feature* base = p_feature.getBaseFeature(); base != nullptr;
+				base = base->getBaseFeature()) {
+				Part::TopoShape shape = base->getWorldTopoShape();
+				if (shape.isNull()) {
+					continue;
+				}
+				if (shape.countSubShapes(TopAbs_SOLID) > 0) {
+					return shape;
+				}
+			}
+			return Part::TopoShape();
+		}
 
 		Feature* FeatureOfEntity(::Ecs::Entity p_entity)
 		{
 			if (p_entity.isNull()) {
 				return nullptr;
 			}
-			// Every body answers for the features in it; the first one that knows the entity owns
-			// it (a feature belongs to exactly one chain).
-			for (FeatureBody* body : FeatureBody::All()) {
-				if (body == nullptr) {
-					continue;
-				}
-				if (Feature* feature = body->FeatureOfEntity(p_entity)) {
-					return feature;
-				}
-			}
-			return nullptr;
+			// The FeatureManager maps an entity to the Feature object it is.
+			return GetEcsContext.GetFeatureManager().Find(p_entity);
 		}
+
+		// --------------------------------------------------- pose, shape and name
 
 		namespace
 		{
@@ -316,96 +1578,39 @@ namespace MOON
 
 		Part::TopoShape& FeatureShape(Feature& p_feature)
 		{
-			// The row the CTopoShape handle reads through; made on demand, so a feature that has
-			// not been drawn yet still has somewhere to keep its shape.
-			Part::TopoShapeManager& shapes = GetEcsContext.GetTopoShapeManager();
-			const ::Ecs::Entity entity = p_feature.GetEntity();
-			if (shapes.HasComponent(entity)) {
-				return shapes.GetData(shapes.GetInstance(entity)).mTopoShape;
-			}
-			// No row: the feature is out of the scene, and its handle keeps the state in the
-			// staging copy instead (core/component/CTopoShape.h). Asking it first is what makes
-			// this accessor interchangeable with the actor-side GetTopoShape(): making an empty
-			// row here would silently drop the shape of a feature a panel has rolled back.
-			// The handle is the entity's (it sits on the anchor actor the entity is drawn
-			// through), so it is asked by entity like everything else here.
-			if (auto* handle = FeatureShapeHandle(p_feature)) {
-				return handle->GetTopoShape();
-			}
-			shapes.Create(entity, Part::TopoShapeData());
-			return shapes.GetData(shapes.GetInstance(entity)).mTopoShape;
+			// Feature::GetTopoShape() is where the shape of an entity lives: the row the
+			// CTopoShape handle reads through, its staging copy while the feature is out of
+			// the scene, and on-demand creation when neither exists.
+			return p_feature.GetTopoShape();
 		}
 
 		std::string FeatureName(Feature const& p_feature)
 		{
-			Ecs::Scene* scene = p_feature.GetScene();
-			if (scene != nullptr) {
-				Ecs::EntityInfoManager& infos = scene->GetManagers().GetEntityInfoManager();
-				if (infos.HasComponent(p_feature.GetEntity())) {
-					return infos.Get(infos.GetInstance(p_feature.GetEntity())).name;
-				}
-			}
-			// No row: the feature is out of the scene, and the actor keeps the copy - which is
-			// what a call site used to get from GetName(). Answering with it keeps this accessor
-			// and the actor interchangeable in every state, like FeatureShape.
+			// Feature::GetName() reads the scene's EntityInfoManager row (the tree and the
+			// document's source of truth) and answers empty while the feature is out of it.
 			return p_feature.GetName();
 		}
 
 		std::string FeatureTag(Feature const& p_feature)
 		{
-			Ecs::Scene* scene = p_feature.GetScene();
-			if (scene != nullptr) {
-				Ecs::EntityInfoManager& infos = scene->GetManagers().GetEntityInfoManager();
-				if (infos.HasComponent(p_feature.GetEntity())) {
-					return infos.Get(infos.GetInstance(p_feature.GetEntity())).tag;
-				}
-			}
 			return p_feature.GetTag();
-		}
-
-		namespace
-		{
-			/** Writes one half of a feature's identity - the write side of FeatureName/FeatureTag.
-			 *
-			 * The scene's row (Ecs::EntityInfoManager) is what the tree shows and what a document
-			 * saves. It is the only place the identity is kept: a feature holds no copy of its own,
-			 * so a feature that is out of the scene simply has no name until it comes back - the
-			 * rows of an entity are the scene's, and a feature keeps nothing besides its entity.
-			 */
-			void WriteIdentity(Feature& p_feature, std::string const& p_value, bool p_isTag)
-			{
-				Ecs::Scene* scene = p_feature.GetScene();
-				if (scene == nullptr) {
-					return;
-				}
-				Ecs::EntityInfoManager& infos = scene->GetManagers().GetEntityInfoManager();
-				if (!infos.HasComponent(p_feature.GetEntity())) {
-					return;
-				}
-				if (p_isTag) {
-					infos.SetTag(p_feature.GetEntity(), p_value);
-				}
-				else {
-					infos.SetName(p_feature.GetEntity(), p_value);
-				}
-			}
 		}
 
 		void SetFeatureName(Feature& p_feature, const std::string& p_name)
 		{
-			WriteIdentity(p_feature, p_name, /*isTag*/ false);
+			p_feature.SetName(p_name);
 		}
 
 		void SetFeatureTag(Feature& p_feature, const std::string& p_tag)
 		{
-			WriteIdentity(p_feature, p_tag, /*isTag*/ true);
+			p_feature.SetTag(p_tag);
 		}
 
 		Core::ECS::Components::CTopoShape* FeatureShapeHandle(Feature const& p_feature)
 		{
 			// The handle is a component of the entity, in the scene's per-type store: asking for
 			// it by entity is what keeps working once the actor a feature was is gone and the
-			// entity is drawn through an anchor actor instead (stage S4).
+			// entity is drawn through an anchor actor instead.
 			Ecs::Scene* scene = p_feature.GetScene();
 			if (scene == nullptr) {
 				return nullptr;
@@ -463,7 +1668,7 @@ namespace MOON
 			manager.SetLocalScale(instance, p_scale);
 		}
 
-				Maths::FVector3 FeatureWorldPosition(Feature const& p_feature)
+		Maths::FVector3 FeatureWorldPosition(Feature const& p_feature)
 		{
 			Ecs::TransformManager const* manager = nullptr;
 			Ecs::TransformManager::Instance instance = 0;
@@ -489,240 +1694,122 @@ namespace MOON
 			}
 		}
 
-		Part::TopoShape ProfileFace(Feature& p_feature)
-		{
-			Feature* profile = GetProfile(p_feature);
-			if (profile != nullptr) {
-				if (SketcherObj* sketch = SketcherObjectOf(*profile)) {
-					// The sketch keeps the face it produced, carrying the placement of its
-					// plane; the pose of the sketch feature is applied on top of it.
-					Part::TopoShape face = sketch->getDoneFaceShape();
-					if (face.isNull()) {
-						// Without this the prism below only reports a null input, which says
-						// nothing about which sketch it came from.
-						CORE_ERROR(
-							"{0}: the profile sketch '{1}' has no face to build on",
-							p_feature.GetName(),
-							profile->GetName());
-					}
-					Feature::applyWorldTransform(*profile, face);
-					return face;
-				}
-			}
-			// No sketch: the profile is a face or an edge picked on the shape below - which is
-			// what a pad built on the body is - and the feature stores it as a sub-shape
-			// reference (subValues[0]). That lookup used to live in
-			// FeatureBaseProfile::getProfileFace() and was dropped when the profile classes went
-			// away (stage S5 of docs/FeatureRebuild.md): without it a pad on a picked face had no
-			// profile at all and came out empty.
-			Part::TopoShape subShape = p_feature.getBaseTopoFaceShape();
-			if (subShape.isNull()) {
-				CORE_ERROR(
-					"{0}: it has no profile: neither a sketch nor a sub-shape that can be "
-					"resolved on the shape below",
-					p_feature.GetName());
-				return subShape;
-			}
-			// A vertex is a point, so there is nothing to sweep: it can be *referenced* (that
-			// is what the reference is kept for) but it is not a profile, and saying so beats
-			// handing the face maker a point and letting it fail.
-			if (subShape.getShape().ShapeType() == TopAbs_VERTEX) {
-				CORE_ERROR(
-					"{0}: the profile is a vertex; pick a face or a closed edge of the shape "
-					"below",
-					p_feature.GetName());
-				return Part::TopoShape();
-			}
-			CORE_INFO(
-				"{0}: the profile is the sub-shape '{1}' of the shape below",
-				p_feature.GetName(),
-				p_feature.getSubValues().empty() ? std::string("<none>")
-					: p_feature.getSubValues().front());
-			return subShape;
-		}
-
-		Part::TopoShape BaseSolidShape(Feature& p_feature)
-		{
-			// Walk down the base chain: the feature a pad/pocket/... is built on is normally the
-			// body itself (a face of it was picked), and then the first step answers. When the
-			// base is the profile sketch - a feature made from a sketch, which is how a sketch
-			// drawn on a face is used - its shape is a face, and the body is what that sketch
-			// sits on. Nothing below holds a solid for a first pad on a sketch on a datum plane,
-			// and that is the empty answer (the pad is then its own shape).
-			for (Feature* base = p_feature.getBaseFeature(); base != nullptr;
-				base = base->getBaseFeature()) {
-				Part::TopoShape shape = base->getWorldTopoShape();
-				if (shape.isNull()) {
-					continue;
-				}
-				if (shape.countSubShapes(TopAbs_SOLID) > 0) {
-					return shape;
-				}
-			}
-			return Part::TopoShape();
-		}
+		// --------------------------------------------------------------- sketch
 
 		SketcherObj* SketcherObjectOf(Feature& p_feature)
 		{
-			// The row first: it is where the object lives (feature/FeatureLinkData.h). The
-			// class is still here, so a feature whose row has not been filled in yet falls back
-			// to it.
-			if (SketchData* row
-				= GetEcsContext.GetSketchManager().Find(p_feature.GetEntity())) {
-				if (row->object) {
-					return row->object.get();
+			// The sketch object belongs to the SketcherFeature itself; only a sketch has one.
+			if (auto* sketch = dynamic_cast<SketcherFeature*>(&p_feature)) {
+				return sketch->getSketcherObj();
+			}
+			return nullptr;
+		}
+
+		Feature* AsSketch(Feature* p_feature)
+		{
+			return dynamic_cast<SketcherFeature*>(p_feature) != nullptr
+				? p_feature
+				: nullptr;
+		}
+
+		SketcherObj* SketchObjectUnder(Feature& p_feature)
+		{
+			// A sketch is its own object; a profile-based feature reports the sketch its profile
+			// link names.
+			if (auto* sketch = dynamic_cast<SketcherFeature*>(&p_feature)) {
+				return sketch->getSketcherObj();
+			}
+			if (auto* profile = dynamic_cast<FeatureBaseProfile*>(&p_feature)) {
+				if (SketcherFeature* sketch = profile->getProfile()) {
+					return sketch->getSketcherObj();
 				}
 			}
 			return nullptr;
 		}
 
-		void CreateSketch(Feature& p_feature)
-		{
-			// The sketch object is the feature's geometry, so it lives in the feature's row
-			// (SketchData) rather than in a class. A key that is already there is left alone: a
-			// document being read fills it in right after the feature was created.
-			EcsManager<SketchData>& manager = GetEcsContext.GetSketchManager();
-			if (!manager.HasComponent(p_feature.GetEntity())) {
-				manager.Create(p_feature.GetEntity());
-			}
-			if (SketchData* row = manager.Find(p_feature.GetEntity())) {
-				if (!row->object) {
-					row->object = std::make_shared<SketcherObj>();
-					// The sketch writes its own name into the messages it logs.
-					row->object->setName(p_feature.GetName());
-				}
-			}
-		}
-
-		bool ExecuteSketch(Feature& p_feature)
-		{
-			SketcherObj* sketcher = SketcherObjectOf(p_feature);
-			if (sketcher == nullptr) {
-				return false;
-			}
-			// The faces, with the wires inside them drilled out as holes, are the sketch
-			// object's: that is where the face maker runs (see SketcherObj::makeDone). What the
-			// faces do not cover - the curves that enclose no region - is the rest of what the
-			// user drew, and goes into the same shape beside them: the sketch is one thing on
-			// screen and in the tree, and a reference to any of its curves resolves against the
-			// same shape.
-			std::vector<Part::TopoShape> parts;
-			const Part::TopoShape faces = sketcher->getDoneFaceShape();
-			if (!faces.isNull()) {
-				for (Part::TopoShape& face : faces.getSubTopoShapes(TopAbs_FACE)) {
-					parts.push_back(face);
-				}
-			}
-			for (const Part::TopoShape& freeWire : sketcher->getDoneFreeWires()) {
-				parts.push_back(freeWire);
-			}
-
-			Part::TopoShape shape;
-			if (!parts.empty()) {
-				// One part is the shape itself: a sketch of a single closed outline is its
-				// face, which is what the features above want to be handed.
-				shape.makeElementCompound(
-					parts,
-					nullptr,
-					Part::TopoShape::SingleShapeCompoundCreationPolicy::returnShape);
-			}
-			p_feature.setResultShape(shape);
-			CORE_INFO("[Sketcher] {0}: built", p_feature.GetName());
-			return true;
-		}
-
-		Feature* AsSketch(Feature* p_feature)
-		{
-			if (p_feature == nullptr || !IsType(*p_feature, "SketcherFeature")) {
-				return nullptr;
-			}
-			return p_feature;
-		}
-
-		SketcherObj* SketchObjectUnder(Feature& p_feature)
-		{
-			if (SketcherObj* own = SketcherObjectOf(p_feature)) {
-				return own;
-			}
-			Feature* profile = GetProfile(p_feature);
-			return profile != nullptr ? SketcherObjectOf(*profile) : nullptr;
-		}
-
 		void SetProfile(Feature& p_feature, Feature* p_profile)
 		{
-			MOON::SetProfile(p_feature, p_profile);
-		}
-
-		gp_Vec ExtrudeDirection(Feature const& p_feature)
-		{
-			// The pad has no class of its own any more, so its direction is the row only; a
-			// linear pattern keeps two directions in the same row type.
-			if (DirectionData* row
-				= GetEcsContext.GetDirectionManager().Find(p_feature.GetEntity())) {
-				return row->direction;
-			}
-			return gp_Vec(0.0, 0.0, 1.0);
-		}
-
-		void SetExtrudeDirection(Feature& p_feature, const gp_Vec& p_direction)
-		{
-			EcsManager<DirectionData>& manager = GetEcsContext.GetDirectionManager();
-			if (!manager.HasComponent(p_feature.GetEntity())) {
-				manager.Create(p_feature.GetEntity());
-			}
-			if (DirectionData* row = manager.Find(p_feature.GetEntity())) {
-				row->direction = p_direction;
+			if (auto* profile = dynamic_cast<FeatureBaseProfile*>(&p_feature)) {
+				profile->setProfile(dynamic_cast<SketcherFeature*>(p_profile));
 			}
 		}
 
-		gp_Ax1 RevolveAxis(Feature const& p_feature)
+		// -------------------------------------------------------------- revolve
+
+		float RevolveAngle(Feature const& p_feature)
 		{
-			// A revolve and a circular pattern each have an axis in their row; one row type
-			// serves both, and only one of them can apply to a feature.
-			if (AxisData* row = GetEcsContext.GetAxisManager().Find(p_feature.GetEntity())) {
-				return row->axis;
+			if (auto const* revolve = dynamic_cast<RevolveFeature const*>(&p_feature)) {
+				return revolve->angle;
 			}
-			return gp_Ax1();
+			return 90.0f;
 		}
 
-		void SetRevolveAxis(Feature& p_feature, const gp_Ax1& p_axis)
+		void SetRevolveAngle(Feature& p_feature, float p_angle)
 		{
-			EcsManager<AxisData>& manager = GetEcsContext.GetAxisManager();
-			if (!manager.HasComponent(p_feature.GetEntity())) {
-				manager.Create(p_feature.GetEntity());
-			}
-			if (AxisData* row = manager.Find(p_feature.GetEntity())) {
-				row->axis = p_axis;
+			if (auto* revolve = dynamic_cast<RevolveFeature*>(&p_feature)) {
+				revolve->angle = p_angle;
 			}
 		}
 
-		gp_Ax1 PolarAxis(Feature const& p_feature)
+		int RevolveAddSubType(Feature const& p_feature)
 		{
-			return RevolveAxis(p_feature);
-		}
-
-		void SetPolarAxis(Feature& p_feature, const gp_Ax1& p_axis)
-		{
-			SetRevolveAxis(p_feature, p_axis);
-		}
-
-		gp_Ax2 MirrorPlane(Feature const& p_feature)
-		{
-			// The mirror has no class of its own any more, so its plane is the row only.
-			if (PlaneData* row = GetEcsContext.GetPlaneManager().Find(p_feature.GetEntity())) {
-				return row->plane;
+			if (auto const* revolve = dynamic_cast<RevolveFeature const*>(&p_feature)) {
+				return revolve->addSubType;
 			}
-			return gp_Ax2();
+			return 0;
 		}
 
-		void SetMirrorPlane(Feature& p_feature, const gp_Ax2& p_plane)
+		void SetRevolveAddSubType(Feature& p_feature, int p_add_sub_type)
 		{
-			EcsManager<PlaneData>& manager = GetEcsContext.GetPlaneManager();
-			if (!manager.HasComponent(p_feature.GetEntity())) {
-				manager.Create(p_feature.GetEntity());
+			if (auto* revolve = dynamic_cast<RevolveFeature*>(&p_feature)) {
+				revolve->addSubType = p_add_sub_type;
 			}
-			if (PlaneData* row = manager.Find(p_feature.GetEntity())) {
-				row->plane = p_plane;
+		}
+
+		int RevolveAxisType(Feature const& p_feature)
+		{
+			if (auto const* revolve = dynamic_cast<RevolveFeature const*>(&p_feature)) {
+				return revolve->axisType;
+			}
+			return 0;
+		}
+
+		void SetRevolveAxisType(Feature& p_feature, int p_axis_type)
+		{
+			if (auto* revolve = dynamic_cast<RevolveFeature*>(&p_feature)) {
+				revolve->axisType = p_axis_type;
+			}
+		}
+
+		bool RevolveReverse(Feature const& p_feature)
+		{
+			if (auto const* revolve = dynamic_cast<RevolveFeature const*>(&p_feature)) {
+				return revolve->reverse;
+			}
+			return false;
+		}
+
+		void SetRevolveReverse(Feature& p_feature, bool p_reverse)
+		{
+			if (auto* revolve = dynamic_cast<RevolveFeature*>(&p_feature)) {
+				revolve->reverse = p_reverse;
+			}
+		}
+
+		Maths::FVector3 RevolveOrigin(Feature const& p_feature)
+		{
+			if (auto const* revolve = dynamic_cast<RevolveFeature const*>(&p_feature)) {
+				return VectorFrom(revolve->origin);
+			}
+			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+		}
+
+		void SetRevolveOrigin(Feature& p_feature, const Maths::FVector3& p_origin)
+		{
+			if (auto* revolve = dynamic_cast<RevolveFeature*>(&p_feature)) {
+				revolve->origin[0] = p_origin.x;
+				revolve->origin[1] = p_origin.y;
+				revolve->origin[2] = p_origin.z;
 			}
 		}
 	}

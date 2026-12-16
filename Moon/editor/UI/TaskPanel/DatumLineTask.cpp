@@ -2,7 +2,7 @@
 #include "Widgets/SliderFloatProperty.h"
 #include "Widgets/FVec3Property.h"
 #include "feature/Feature.h"
-#include "feature/FeatureData.h"
+#include "feature/DatumLineFeature.h"
 #include "feature/FeatureOps.h"
 #include "feature/FeatureType.h"
 #include "core/EcsContext.h"
@@ -22,59 +22,52 @@ namespace MOON
 {
 	namespace
 	{
-		/** The parameters of a datum line, read and written where they live.
-		 *
-		 * The feature has no class of its own any more (feature/FeatureOpsDatumLine.cpp): the
-		 * row carries the parameters, and this is what the panel uses instead of the accessors
-		 * that used to be on the class. The names and defaults are the ones the class had. */
+		/** The parameters of a datum line, read from and written to the DatumLineFeature. */
 		struct DatumLineParams
 		{
-			static FeatureData* Row(Feature* p_feature)
+			static DatumLineFeature* As(Feature* p_feature)
 			{
-				return p_feature != nullptr ? p_feature->Data() : nullptr;
+				return dynamic_cast<DatumLineFeature*>(p_feature);
 			}
 			static Maths::FVector3 Origin(Feature* f)
 			{
-				FeatureData* d = Row(f);
-				return d != nullptr ? d->Vector("origin", Maths::FVector3(0.0f, 0.0f, 0.0f))
-					: Maths::FVector3(0.0f, 0.0f, 0.0f);
+				DatumLineFeature* p = As(f);
+				return p != nullptr ? p->origin : Maths::FVector3(0.0f, 0.0f, 0.0f);
 			}
 			static void SetOrigin(Feature* f, const Maths::FVector3& v)
 			{
-				if (FeatureData* d = Row(f)) {
-					d->SetVector("origin", v);
+				if (DatumLineFeature* p = As(f)) {
+					p->origin = v;
 				}
 			}
 			static Maths::FVector3 Direction(Feature* f)
 			{
-				FeatureData* d = Row(f);
-				return d != nullptr
-					? d->Vector("direction", Maths::FVector3(0.0f, 0.0f, 1.0f))
-					: Maths::FVector3(0.0f, 0.0f, 1.0f);
+				DatumLineFeature* p = As(f);
+				return p != nullptr ? p->direction : Maths::FVector3(0.0f, 0.0f, 1.0f);
 			}
 			static void SetDirection(Feature* f, const Maths::FVector3& v)
 			{
-				if (FeatureData* d = Row(f)) {
-					d->SetVector("direction", v);
+				if (DatumLineFeature* p = As(f)) {
+					p->direction = v;
 				}
 			}
 			static float Length(Feature* f)
 			{
-				FeatureData* d = Row(f);
-				return static_cast<float>(d != nullptr ? d->Number("length", 10.0) : 10.0);
+				DatumLineFeature* p = As(f);
+				return p != nullptr ? p->length : 10.0f;
 			}
 			static void SetLength(Feature* f, float v)
 			{
-				if (FeatureData* d = Row(f)) {
-					d->SetNumber("length", static_cast<double>(v));
+				if (DatumLineFeature* p = As(f)) {
+					p->length = v;
 				}
 			}
 		};
 
-		/// True when a feature is a datum line (its type is in its row).
+		/// True when a feature is a datum line.
 		bool IsDatumLine(Feature* p_feature)
 		{
-			return p_feature != nullptr && FeatureOps::IsType(*p_feature, "DatumLineFeature");
+			return dynamic_cast<DatumLineFeature*>(p_feature) != nullptr;
 		}
 	}
 
