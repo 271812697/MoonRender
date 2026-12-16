@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "treeViewpanel.h"
+#include "core/FeatureEntity.h"
 #include "editor/Language.h"
 #include "editor/UI/TreeViewPanel/EntityTreeModel.h"
 #include "editor/UI/TreeViewPanel/EntityTreeStyle.h"
@@ -453,7 +454,7 @@ namespace MOON {
 			// actor a row might be drawn through (see EntityTreeModel::setData).
 			::Ecs::Entity renameTarget;
 			if (named != nullptr) {
-				renameTarget = named->GetEntity();
+				renameTarget = FeatureEntity::EntityOf(*named);
 			}
 			else if (clickedBody != nullptr && !clickedBody->GetEntity().isNull()) {
 				renameTarget = clickedBody->GetEntity();
@@ -610,8 +611,7 @@ namespace MOON {
 			}
 		}
 		for (Feature* feature : victims) {
-			feature->RemoveFromScene();
-			GetTreeViewSync.Remove(feature->GetEntity());
+			FeatureEntity::RemoveFromScene(*feature);
 		}
 		// From the top of the chain down, so a feature never outlives the one it was
 		// built on.
@@ -626,9 +626,9 @@ namespace MOON {
 			Feature* tip = remaining.back();
 			for (Feature* feature : remaining) {
 				const bool visible = feature == tip;
-				if (feature->IsActive() != visible) {
-					feature->SetActive(visible);
-					GetTreeViewSync.Update(feature->GetEntity());
+				if (FeatureEntity::IsActive(*feature) != visible) {
+					FeatureEntity::SetActive(*feature, visible);
+					GetTreeViewSync.Update(FeatureEntity::EntityOf(*feature));
 				}
 			}
 		}

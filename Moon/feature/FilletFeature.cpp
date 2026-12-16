@@ -1,10 +1,5 @@
-﻿#include "renderer/SceneView.h"
-#include "TopoShapeOpCode.h"
+﻿#include "TopoShapeOpCode.h"
 #include "core/TopoNameDebug.h"
-#include <Core/ResourceManagement/MaterialManager.h>
-#include "Core/ResourceManagement/ModelManager.h"
-#include "core/component/CTopoShape.h"
-#include <Core/Global/ServiceLocator.h>
 #include "TopoShape.h"
 #include "FilletFeature.h"
 #include "core/log.h"

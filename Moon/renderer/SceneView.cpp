@@ -13,7 +13,8 @@
 #include "SceneView.h"
 #include "editor/parsescene.h"   // EnsureViewportLights
 #include "Settings/DebugSetting.h"
-#include "core/EcsContext.h"
+#include "core/FeatureEntity.h"
+#include "core/component/TopoShapePresentation.h"
 #include "renderer/GizmoRenderPass.h"
 #include "Interactive/Widgets/ClipPlane.h"
 #include "Interactive/Screen/ScreenOverlayRegistry.h"
@@ -99,16 +100,17 @@ void Editor::Panels::SceneView::Update(float p_deltaTime)
 	// closed): there is no scene to tick then, and nothing below has one to work on either.
 	::Ecs::Scene* const scene = GetScene();
 	if (scene == nullptr) {
-		::MOON::EcsContext::Instance().UpdateTopoShapes(p_deltaTime);
+		::MOON::TopoShapePresentation::Instance().Update(p_deltaTime);
 		return;
 	}
 	GetService(Editor::Core::Context).engine.Update(p_deltaTime);
 	// The engine only owns the rows; drop the members whose id the deferred destroy took.
 	scene->Gc();
-	// The topology shapes are Moon-side handles, so the engine's per-actor update cannot reach
-	// them: they are ticked here, by entity, while the scene ticks its actors (stage C of
-	// docs/FeatureRebuild.md - this is what lets TopoActor go).
-	::MOON::EcsContext::Instance().UpdateTopoShapes(p_deltaTime);
+	// The feature pose cache and the topology presentation are Moon-side, so the engine's
+	// update cannot reach them: refresh the poses that modelling reads, then tick the shape
+	// handles (mesh rebuilds, domain colours, hover/selection overlays) here.
+	::MOON::FeatureEntity::SyncAllPoses();
+	::MOON::TopoShapePresentation::Instance().Update(p_deltaTime);
 	// The rig is part of what a viewport needs, not of how the scene was loaded: a .moon document
 	// is built by MoonDocument::open, which never went through the scene parser that used to be
 	// the only place creating it, so those documents were drawn with the directional light alone.

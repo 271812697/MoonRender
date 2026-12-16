@@ -1,55 +1,76 @@
 ﻿#pragma once
 
-// The feature class hierarchy. A feature is its own object again: the parameters, the links,
-// the sub-shape references and the behaviour live here (in the derived classes), not in ECS
-// component rows. The ECS knows a feature only through its entity and the FeatureManager
-// (feature/FeatureManager.h): Entity -> Feature*.
+// The feature class hierarchy.
 //
-// The entity still carries the feature's presentation in the scene: its pose is the entity's
-// TransformManager row, its name/tag the EntityInfoManager row, and its shape the
-// CTopoShape handle EcsContext keeps for the entity. Those are scene facts; the feature system
-// reads and writes them through this base class, the same way the old Feature did through
-// TopoActor/Actor.
-
-#include <Ecs/Entity.h>
+// A feature is the model of one modelling step: its parameters, the links to the features it
+// is built from, the sub-shape references and the Part::TopoShape it produced all live here.
+// It knows nothing about entities, scenes, rendering or picking: the ECS relates an entity to
+// its feature through FeatureManager (feature/FeatureManager.h), and the presentation layer
+// (core/component/TopoShapePresentation.h) discretizes the feature's shape and owns the
+// topology entities. That keeps the feature system independent of the way the editor stores
+// and draws entities.
+//
+// The name/tag and the pose cache are plain model values here. They are filled and kept in
+// step with the entity's rows by the external bridge (core/FeatureEntity.h), never by reading
+// ECS rows from this class.
 
 #include <Maths/FMatrix4.h>
 #include <Maths/FQuaternion.h>
 #include <Maths/FVector3.h>
-
 #include "TopoShape.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
-
-namespace Core { class Engine; }
-namespace Ecs { class Scene; }
 
 namespace MOON
 {
 	class SketcherObj;
 	class FeatureBody;
-	class Feature;
 
-	/** A non-owning view of a feature's entity pose, in the shape the feature classes used to
-	 * get from Actor::transform. It resolves the transform row on every access, by entity. */
+	/** The pose of a feature, as a value. It is a cache of the entity's transform rows filled
+	 * by the external FeatureEntity bridge; the feature classes only read it (DatumPlane and
+	 * Helix use it, and Feature::applyWorldTransform applies it to a shape handed on). */
 	class FeatureTransform
 	{
 	public:
 		FeatureTransform() noexcept = default;
-		explicit FeatureTransform(Feature* p_owner) noexcept : m_owner(p_owner) {}
 
-		void Bind(Feature* p_owner) noexcept { m_owner = p_owner; }
+		void SetLocalMatrix(const Maths::FMatrix4& p_local_matrix) noexcept
+		{
+			m_localMatrix = p_local_matrix;
+		}
+		void SetLocalPosition(const Maths::FVector3& p_local_position) noexcept
+		{
+			m_localPosition = p_local_position;
+		}
+		void SetWorldPose(
+			const Maths::FVector3& p_position,
+			const Maths::FVector3& p_forward,
+			const Maths::FVector3& p_right,
+			const Maths::FVector3& p_up) noexcept
+		{
+			m_worldPosition = p_position;
+			m_worldForward = p_forward;
+			m_worldRight = p_right;
+			m_worldUp = p_up;
+		}
+		void Reset() noexcept;
 
-		Maths::FMatrix4 GetLocalMatrix() const;
-		Maths::FVector3 GetLocalPosition() const;
-		Maths::FVector3 GetWorldPosition() const;
-		Maths::FVector3 GetWorldForward() const;
-		Maths::FVector3 GetWorldRight() const;
-		Maths::FVector3 GetWorldUp() const;
+		const Maths::FMatrix4& GetLocalMatrix() const noexcept { return m_localMatrix; }
+		const Maths::FVector3& GetLocalPosition() const noexcept { return m_localPosition; }
+		const Maths::FVector3& GetWorldPosition() const noexcept { return m_worldPosition; }
+		const Maths::FVector3& GetWorldForward() const noexcept { return m_worldForward; }
+		const Maths::FVector3& GetWorldRight() const noexcept { return m_worldRight; }
+		const Maths::FVector3& GetWorldUp() const noexcept { return m_worldUp; }
 
 	private:
-		Feature* m_owner = nullptr;
+		Maths::FMatrix4 m_localMatrix = Maths::FMatrix4::Identity;
+		Maths::FVector3 m_localPosition{ 0.0f, 0.0f, 0.0f };
+		Maths::FVector3 m_worldPosition{ 0.0f, 0.0f, 0.0f };
+		Maths::FVector3 m_worldForward{ 0.0f, 0.0f, -1.0f };
+		Maths::FVector3 m_worldRight{ 1.0f, 0.0f, 0.0f };
+		Maths::FVector3 m_worldUp{ 0.0f, 1.0f, 0.0f };
 	};
 
 	class Feature
@@ -59,22 +80,15 @@ namespace MOON
 		virtual ~Feature();
 		virtual bool execute();
 
-		// ---- the entity and what the scene says about it ---------------------------------
-		::Ecs::Entity GetEntity() const { return m_entity; }
-		Ecs::Scene* GetScene() const { return m_scene; }
-		Core::Engine* GetEngine() const { return m_engine; }
-		const std::string& GetName() const;
-		const std::string& GetTag() const;
-		void SetName(const std::string& p_name);
-		void SetTag(const std::string& p_tag);
-		bool IsSelfActive() const;
-		bool IsActive() const;
-		void SetActive(bool p_active);
-		/** Takes the render object out of the scene (its render anchors and topology entities
-		 * go with it). The feature object itself is not deleted here. */
-		void RemoveFromScene();
+		// ---- identity ----------------------------------------------------------------
+		// The model's name/tag. The external bridge mirrors them to the entity's info row;
+		// the tree and the document read the same values.
+		const std::string& GetName() const { return m_name; }
+		const std::string& GetTag() const { return m_tag; }
+		void SetName(const std::string& p_name) { m_name = p_name; }
+		void SetTag(const std::string& p_tag) { m_tag = p_tag; }
 
-		// ---- the feature's own state -----------------------------------------------------
+		// ---- the feature's own state --------------------------------------------------
 		void setBaseFeature(Feature* f) { m_baseFeature = f; }
 		Feature* getBaseFeature() { return m_baseFeature; }
 		Feature* getBaseFeature() const { return m_baseFeature; }
@@ -93,11 +107,16 @@ namespace MOON
 		const FeatureBody* getBody() const { return m_body; }
 		void forgetBody();
 
-		// ---- the shape --------------------------------------------------------------------
-		/** The shape of the feature's entity (the CTopoShape handle / TopoShapeManager row). */
-		Part::TopoShape& GetTopoShape();
-		Part::TopoShape const& GetTopoShape() const;
+		// ---- the shape ---------------------------------------------------------------
+		// The feature owns its Part::TopoShape. execute() may rewrite it as often as a task
+		// panel drags its parameters; makeDone() is the commit point and bumps the revision,
+		// which is how the external presentation layer notices that the displayed mesh is
+		// stale. MarkShapeChanged() lets a caller that writes the shape directly commit it.
+		Part::TopoShape& GetTopoShape() { return m_topoShape; }
+		Part::TopoShape const& GetTopoShape() const { return m_topoShape; }
 		void setTopoShape(Part::TopoShape shape);
+		void MarkShapeChanged() noexcept { ++m_shapeRevision; }
+		std::uint64_t ShapeRevision() const noexcept { return m_shapeRevision; }
 
 		Part::TopoShape getWorldTopoShape();
 		static void applyWorldTransform(Feature& p_feature, Part::TopoShape& p_shape);
@@ -115,9 +134,12 @@ namespace MOON
 		SketcherObj* findBaseSketch();
 		virtual Part::TopoShape getToolShape();
 		virtual bool isToolSubtractive() const { return false; }
+		/** Commits a computed result: refines the shape and rebuilds what depends on it.
+		 * Display discretization is not part of it - the external presentation layer picks
+		 * the new shape up from ShapeRevision(). */
 		void makeDone();
 
-		/** The entity's pose, in the shape the old Actor::transform had. */
+		/** The feature's pose cache, filled by the external bridge. */
 		FeatureTransform transform;
 
 	protected:
@@ -129,11 +151,11 @@ namespace MOON
 		std::vector<std::vector<std::string>> m_referenceNames;
 
 	private:
-		bool hasInTree = false;
+		std::string m_name;
+		std::string m_tag;
+		Part::TopoShape m_topoShape;
 		Part::TopoShape m_previewShape;
-		::Ecs::Entity m_entity;
-		Core::Engine* m_engine = nullptr;
-		Ecs::Scene* m_scene = nullptr;
+		std::uint64_t m_shapeRevision = 0;
 	};
 
 	class Feature3D : public Feature
@@ -159,8 +181,8 @@ namespace MOON
 	class DatumFeature : public Feature
 	{
 	public:
-		DatumFeature(const std::string& p_name, const std::string& tag)
-			: Feature(p_name, tag)
+		DatumFeature(const std::string& p_name, const std::string& p_tag)
+			: Feature(p_name, p_tag)
 		{
 		}
 	};
@@ -168,8 +190,8 @@ namespace MOON
 	class ProfileFeature : public Feature
 	{
 	public:
-		ProfileFeature(const std::string& p_name, const std::string& tag)
-			: Feature(p_name, tag)
+		ProfileFeature(const std::string& p_name, const std::string& p_tag)
+			: Feature(p_name, p_tag)
 		{
 		}
 	};

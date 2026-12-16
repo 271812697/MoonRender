@@ -3,6 +3,7 @@
 #include "GizmoBehaviour.h"
 
 #include <Ecs/TransformManager.h>
+#include "core/FeatureEntity.h"
 //#include "Editor/Core/EditorActions.h"
 //#include "Editor/Settings/EditorSettings.h"
 
@@ -310,6 +311,9 @@ void Editor::Core::GizmoBehaviour::ApplyOperation(const Maths::FMatrix4& p_viewM
 		ApplyScale(p_viewMatrix, p_projectionMatrix, p_cameraPosition, p_viewSize);
 		break;
 	}
+	// The drag changed entity transform rows: refresh the modelling-side pose caches the
+	// features read when they hand shapes to each other.
+	MOON::FeatureEntity::SyncAllPoses();
 }
 
 void Editor::Core::GizmoBehaviour::SetCurrentMouse(const Maths::FVector2& p_mousePosition)

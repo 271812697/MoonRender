@@ -1,4 +1,5 @@
-#include "editor/UI/TaskPanel/ChamferInteraction.h"
+﻿#include "editor/UI/TaskPanel/ChamferInteraction.h"
+#include "core/FeatureEntity.h"
 
 #include <algorithm>
 #include <exception>
@@ -291,7 +292,7 @@ namespace MOON
 			clearPreviewShape();
 			if (m_createdFeature)
 			{
-				m_feature->RemoveFromScene();
+				FeatureEntity::RemoveFromScene(*m_feature);
 				setFeature(nullptr);
 				delete m_feature;
 				m_createdFeature = false;

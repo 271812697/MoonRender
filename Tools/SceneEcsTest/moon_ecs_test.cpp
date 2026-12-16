@@ -117,22 +117,27 @@ int main()
 	CHECK(features.HasComponent(featureEntity));
 	CHECK(features.GetComponentCount() == 1);
 	CHECK(features.Find(featureEntity) == featureA);
+	CHECK(features.FindEntity(featureA) == featureEntity);
+	CHECK(features.FindEntity(featureB).isNull());
 	CHECK(features.Get(features.GetInstance(featureEntity)) == featureA);
 	CHECK(features.GetEntity(features.GetInstance(featureEntity)) == featureEntity);
 	CHECK(features.GetEntities() != nullptr);
 
 	features.Attach(otherFeatureEntity, featureB);
 	CHECK(features.GetComponentCount() == 2);
+	CHECK(features.FindEntity(featureB) == otherFeatureEntity);
 
 	// Attaching to an entity that already has a feature replaces it; it does not add a row.
 	features.Attach(featureEntity, featureB);
 	CHECK(features.GetComponentCount() == 2);
 	CHECK(features.Find(featureEntity) == featureB);
+	CHECK(features.FindEntity(featureA).isNull());
 
 	// Detaching drops only the map entry: the pointer itself is not touched.
 	features.Detach(featureEntity);
 	CHECK(!features.HasComponent(featureEntity));
 	CHECK(features.GetComponentCount() == 1);
+	CHECK(features.FindEntity(featureB) == otherFeatureEntity);
 	features.Detach(featureEntity);   // detaching twice is a no-op
 
 	// Gc drops the rows of entities that died behind the manager's back.
@@ -144,6 +149,7 @@ int main()
 	features.Gc(Ecs::GetEntityManager());
 	CHECK(features.GetComponentCount() == 1);
 	CHECK(features.Find(deadFeatureEntity) == nullptr);
+	CHECK(features.FindEntity(featureA).isNull());
 	CHECK(features.Find(otherFeatureEntity) == featureB);
 
 	std::printf("OK\n");

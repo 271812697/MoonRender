@@ -7,8 +7,9 @@
 #include <algorithm>
 #include <cmath>
 #include "core/component/CTopoShape.h"
-#include "core/component/TopoShapeManager.h"
 #include "core/EcsContext.h"
+#include "feature/Feature.h"
+#include "feature/FeatureManager.h"
 #include <Ecs/RenderableOps.h>
 #include <Core/Global/ServiceLocator.h>
 #include <Core/ResourceManagement/MaterialManager.h>
@@ -85,9 +86,8 @@ namespace Core::ECS::Components
 	}
 
 	CTopoShape::CTopoShape(::Ecs::Entity p_entity, Core::Engine* p_engine, Ecs::Scene* p_scene)
-		: m_entity(p_entity), m_engine(p_engine), m_scene(p_scene), m_staging(std::make_unique<Part::TopoShapeData>())
+		: m_entity(p_entity), m_engine(p_engine), m_scene(p_scene)
 	{
-        //switchHighLightMode(HighLightOption::Mode mode)
 	}
 
 	std::string CTopoShape::GetName() const
@@ -109,59 +109,35 @@ namespace Core::ECS::Components
 
 	CTopoShape::~CTopoShape()
 	{
-		// The row belongs to the manager: give it back before the entity goes (the same
-		// thing CCamera does in its destructor).
-		OnDetachFromScene();
 	}
 
-	Part::TopoShapeData& CTopoShape::D()
+	Part::TopoShapeViewData& CTopoShape::D()
 	{
-		if (m_manager != nullptr && m_instance != 0) {
-			return m_manager->GetData(m_instance);
-		}
-		return *m_staging;
+		return m_data;
 	}
 
-	Part::TopoShapeData const& CTopoShape::D() const
+	Part::TopoShapeViewData const& CTopoShape::D() const
 	{
-		if (m_manager != nullptr && m_instance != 0) {
-			return m_manager->GetData(m_instance);
-		}
-		return *m_staging;
+		return m_data;
 	}
 
-	void CTopoShape::OnAttachToScene(Ecs::Scene& p_scene)
+	void CTopoShape::SyncShape()
 	{
-		// The Moon-side manager is process-level (see core/EcsContext.h): it does not need the
-		// scene, which is only a set of entities (the engine's ManagerSet is where the scene
-		// lives).
-		(void)p_scene;
-		Part::TopoShapeManager& manager = ::MOON::EcsContext::Instance().GetTopoShapeManager();
-		if (m_manager == &manager && m_instance != 0) {
-			return;   // already there
-		}
-
-		// Whatever it was attached to keeps its state in the staging copy.
-		OnDetachFromScene();
-
-		m_manager = &manager;
-		m_instance = m_manager->Create(m_entity, *m_staging);
-		if (m_instance == 0) {
-			m_manager = nullptr;
-		}
-	}
-
-	void CTopoShape::OnDetachFromScene()
-	{
-		if (m_manager == nullptr || m_instance == 0) {
+		// Only a feature-backed entity has an authoritative shape that can change behind the
+		// presentation's back. A loose shape (a preview) is written and discretized by the
+		// caller that owns it.
+		MOON::Feature* const feature
+			= ::MOON::EcsContext::Instance().GetFeatureManager().Find(m_entity);
+		if (feature == nullptr)
+		{
 			return;
 		}
-		// The state goes back to the staging copy first, then the row is released: the row is
-		// the manager's, and the component has to be able to answer for it after the detach.
-		*m_staging = m_manager->GetData(m_instance);
-		m_manager->Destroy(m_entity);
-		m_manager = nullptr;
-		m_instance = 0;
+		const std::uint64_t revision = feature->ShapeRevision();
+		if (revision != m_presentedRevision)
+		{
+			m_presentedRevision = revision;
+			discretizationShape();
+		}
 	}
 
     HighLightOption& CTopoShape::getHightLightOption()
@@ -394,7 +370,7 @@ namespace Core::ECS::Components
         // has no topology to build: no face domains, no edges, no vertices. Everything
         // below here creates actors, batches and BVHs for the shape, and doing that for
         // a shape that is not there is how an empty one used to take the process down.
-        if (D().mTopoShape.isNull()) {
+        if (GetTopoShape().isNull()) {
             D().updateFace = false;
             D().updateEdge = false;
             D().updateVertex = false;
@@ -415,7 +391,8 @@ namespace Core::ECS::Components
                 std::vector<Data::ComplexGeoData::Domain> domains;
                 {
                     ZoneScopedN("GetDomain");
-                    D().mTopoShape.getDomainfaces(domains, D().mTopoShape.getAccuracy());
+                    Part::TopoShape& topo = GetTopoShape();
+                    topo.getDomainfaces(domains, topo.getAccuracy());
                 }
                
                 std::vector<::Rendering::Geometry::VertexBVH> faceVertices;
@@ -558,8 +535,7 @@ namespace Core::ECS::Components
                 std::vector<int>lineIndexToi;
                 {
                     ZoneScopedN("getLines");
-                    //D().mTopoShape.getLines(linePoints, LineRanges, D().mTopoShape.getAccuracy());
-                    TopoDS_Shape shape=D().mTopoShape.getShape();
+                    TopoDS_Shape shape = GetTopoShape().getShape();
                     if (!shape.IsNull()) {
                         // build up map edge->face
                         TopTools_IndexedDataMapOfShapeListOfShape edge2Face;
@@ -723,7 +699,7 @@ namespace Core::ECS::Components
             D().vertexLeafActors.clear();
             D().vertexIndexRanges.clear();
             auto& scene = *GetService(::Editor::Panels::SceneView).GetScene();
-            const TopoDS_Shape shape = D().mTopoShape.getShape();
+            const TopoDS_Shape shape = GetTopoShape().getShape();
             if (!shape.IsNull()) {
                 TopTools_IndexedMapOfShape vertexMap;
                 TopExp::MapShapes(shape, TopAbs_VERTEX, vertexMap);
@@ -914,7 +890,7 @@ namespace Core::ECS::Components
         D().edgeShells.clear();
         D().vertexShells.clear();
 
-        const TopoDS_Shape shape = D().mTopoShape.getShape();
+        const TopoDS_Shape shape = GetTopoShape().getShape();
         if (shape.IsNull()) {
             return;
         }
@@ -1082,24 +1058,30 @@ namespace Core::ECS::Components
 
 	Part::TopoShape& CTopoShape::GetTopoShape()
 	{
-		return D().mTopoShape;
+		// A feature entity's shape is owned by the Feature; the presentation only reads it.
+		// An entity without a Feature (a preview or another loose shape) uses its own copy.
+		if (MOON::Feature* feature
+			= ::MOON::EcsContext::Instance().GetFeatureManager().Find(m_entity)) {
+			return feature->GetTopoShape();
+		}
+		return m_looseShape;
 	}
 
     Part::TopoShape CTopoShape::GetTopoFace(int childFaceId)
     {
-        return D().mTopoShape.getSubTopoShape(TopAbs_FACE,childFaceId+1);
+        return GetTopoShape().getSubTopoShape(TopAbs_FACE, childFaceId + 1);
     }
 
     Part::TopoShape CTopoShape::GetTopoEdge(int childFaceId)
     {
-        return D().mTopoShape.getSubTopoShape(TopAbs_EDGE, childFaceId + 1);
+        return GetTopoShape().getSubTopoShape(TopAbs_EDGE, childFaceId + 1);
     }
 
     Part::TopoShape CTopoShape::GetTopoVertex(int childVertexId)
     {
         // Same enumeration the vertex batch is built with (TopExp::MapShapes), so
         // the index of a "Vertex_<i>" leaf is the index used here.
-        return D().mTopoShape.getSubTopoShape(TopAbs_VERTEX, childVertexId + 1);
+        return GetTopoShape().getSubTopoShape(TopAbs_VERTEX, childVertexId + 1);
     }
 
     void CTopoShape::hoverChild(int childId)
@@ -1333,14 +1315,4 @@ namespace Core::ECS::Components
     }
 }
 
-namespace MOON
-{
-	Core::ECS::Components::CTopoShape* TopoShapeHandleOf(
-		Ecs::Scene& p_scene, ::Ecs::Entity p_entity)
-	{
-		// Asked by entity alone: no editor object takes part in finding a shape any more
-		// (stage C of docs/FeatureRebuild.md).
-		(void)p_scene;
-		return MOON::EcsContext::Instance().FindTopoShape(p_entity);
-	}
-}
+

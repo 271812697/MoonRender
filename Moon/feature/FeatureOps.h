@@ -390,47 +390,27 @@ namespace MOON
 		Feature* FeatureOfEntity(::Ecs::Entity p_entity);
 
 		// ---- the pose of a feature, read from its entity -------------------------------
-		// The transform rows live in the scene's Ecs::TransformManager, keyed by entity, so a
-		// feature's pose does not need an editor object at all.
+		// The transform rows live in the scene's Ecs::TransformManager, keyed by entity; the
+		// modelling-side cache on the Feature is kept in step by core/FeatureEntity.h.
 		/// The feature's local matrix; identity when it has no scene or no transform row.
 		Maths::FMatrix4 FeatureLocalMatrix(Feature const& p_feature);
 
-		// ---- and the shape and the name, the same way ---------------------------------
-		// The shape lives on the feature's entity (its CTopoShape handle / TopoShapeManager
-		// row), and the name and tag in Ecs::EntityInfoManager.
-		/** The feature's shape, read by its entity.
-		 *
-		 * This is the call site's replacement for the actor-side accessor (TopoActor::
-		 * GetTopoShape): while the feature is in a scene it hands back the row that
-		 * accessor resolved to, so swapping the two is behaviour-preserving. A feature that
-		 * is out of the scene has no row, and the answer then is the staging copy its
-		 * CTopoShape keeps (core/component/CTopoShape.h), which is what the actor-side
-		 * accessor returned as well. When neither exists the row is made, empty, on demand. */
+		// ---- and the shape and the name ------------------------------------------------
+		/** The feature's shape. The Part::TopoShape belongs to the Feature itself; the
+		 * presentation layer reads it through the FeatureManager relation. */
 		Part::TopoShape& FeatureShape(Feature& p_feature);
-		/// The feature's editor-facing name and tag, read by its entity.
+		/// The feature's editor-facing name and tag (mirrored to its entity's info row).
 		std::string FeatureName(Feature const& p_feature);
 		std::string FeatureTag(Feature const& p_feature);
-		/** Writes the feature's editor-facing name and tag.
-		 *
-		 * The write side of the two above, and a call site's replacement for Actor::SetName /
-		 * SetTag: it writes the same row - the scene's Ecs::EntityInfoManager, keyed by the
-		 * entity, which is what the tree shows and what a document saves. A feature that is out
-		 * of the scene has no row there. */
+		/** Writes the feature's editor-facing name and tag to both the feature and its
+		 * entity's Ecs::EntityInfoManager row (what the tree shows and a document saves). */
 		void SetFeatureName(Feature& p_feature, const std::string& p_name);
 		void SetFeatureTag(Feature& p_feature, const std::string& p_tag);
-		/** The render handle of the feature's entity: the CTopoShape that draws and picks it.
-		 *
-		 * That component belongs to the entity, not to a class. So this is the by-entity form
-		 * of the `GetComponent<CTopoShape>()` calls, and the call sites that write a shape into
-		 * the feature - a task panel does that on every preview - ask for the handle here
-		 * instead of reaching for the actor. nullptr when the entity is not in a scene.
-		 *
-		 * Do not call this to read the shape: that is FeatureShape, which answers with the row
-		 * or its staging copy even for a feature that is out of the scene. */
+		/** The external presentation handle of the feature's entity (the CTopoShape that
+		 * draws and picks it), or nullptr when it has none. */
 		Core::ECS::Components::CTopoShape* FeatureShapeHandle(Feature const& p_feature);
-		/** Rebuilds the meshes the shape is drawn with - what a panel calls after it wrote a new
-		 * shape into the feature, so the change reaches the screen. Does nothing when the entity
-		 * has no render handle. */
+		/** Asks the external presentation layer to rebuild the meshes of the feature's shape
+		 * now. Does nothing when the entity has no presentation handle. */
 		void RefreshShapeDisplay(Feature const& p_feature);
 		/// The feature's world-space origin, and its world axes (0 forward, 1 up, 2 right).
 		Maths::FVector3 FeatureWorldPosition(Feature const& p_feature);

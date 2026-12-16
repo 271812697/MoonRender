@@ -1,4 +1,5 @@
 ﻿#include "editor/UI/TaskPanel/ThicknessTaskDialog.h"
+#include "core/FeatureEntity.h"
 #include "Widgets/SliderFloatProperty.h"
 #include "Widgets/EnumProperty.h"
 #include "Widgets/BoolProperty.h"
@@ -334,7 +335,7 @@ namespace MOON {
     {
         clearPreviewShape();
         if (mInternal->isCreatedFeature) {
-            mInternal->feature->RemoveFromScene();
+            FeatureEntity::RemoveFromScene(*mInternal->feature);
             delete mInternal->feature;
         }
     }

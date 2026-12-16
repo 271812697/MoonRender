@@ -139,21 +139,25 @@ namespace MOON {
         void ReadSTEP(const char* filePath, Core::Engine& engine, Ecs::Scene* scene) {
             (void)engine;
             (void)scene;
-            auto topoActor = new Feature3D("Feature", "Feature");
+            // The feature owns the shape; the external bridge creates its entity and the
+            // presentation handle. The shape itself is read on the job thread into the feature.
+            Feature* feature = MOON::FeatureOps::Create("Feature3D", "Feature", "Feature", 0);
+            Feature3D* topoActor = dynamic_cast<Feature3D*>(feature);
+            if (topoActor == nullptr) {
+                return;
+            }
             // Where the shape came from is what a document writes for it: a shape on its
             // own is not something a document can hold, so the file is kept on the
             // feature and it is read again when the document is opened.
             topoActor->SetSourcePath(filePath);
-            // The shape's render handle belongs to the entity (feature/FeatureOps.h), so it is
-            // asked for by entity rather than taken off the feature.
-            Core::ECS::Components::CTopoShape* topoComp = MOON::FeatureOps::FeatureShapeHandle(*topoActor);
             static MOON::System::JobSystem::Context ctx;
             static std::string path;
             path = filePath;
 	        auto lamda=[=](JobDispatchArgs arg) { 
                 ZoneScopedN("ReadSTEP");
-                Part::TopoShape& topo = topoComp->GetTopoShape();
-                topo.importStep(path.c_str());
+                Part::TopoShape shape;
+                shape.importStep(path.c_str());
+                topoActor->setTopoShape(std::move(shape));
                 topoActor->makeDone();
 		    };
 	        MOON::System::JobSystem::Execute(ctx,lamda);

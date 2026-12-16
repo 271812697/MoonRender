@@ -5,8 +5,9 @@
 #include "feature/DatumLineFeature.h"
 #include "feature/FeatureOps.h"
 #include "feature/FeatureType.h"
-#include "core/EcsContext.h"
+#include "core/FeatureEntity.h"
 #include "core/component/CTopoShape.h"
+#include "core/component/TopoShapePresentation.h"
 #include "TopoShape.h"
 #include "core/ViewTool.h"
 #include "core/log.h"
@@ -193,7 +194,7 @@ namespace MOON
 			preview = engine.CreateEntity("DatumLinePreview", "TopoShape");
 			scene->AddEntity(preview);
 		}
-		auto* topoComp = MOON::EcsContext::Instance().EnsureTopoShape(
+		auto* topoComp = MOON::TopoShapePresentation::Instance().Ensure(
 			engine, *scene, preview, "DatumLinePreview");
 		if (topoComp == nullptr) {
 			CORE_ERROR("[DatumLine] the preview shape could not be made");
@@ -225,6 +226,7 @@ namespace MOON
 		}
 		FeatureOps::Execute(*mInternal->line);
 		mInternal->line->makeDone();
+		FeatureOps::RefreshShapeDisplay(*mInternal->line);
 		clearPreview();
 	}
 
@@ -237,8 +239,8 @@ namespace MOON
 	{
 		clearPreview();
 		if (mInternal->isCreatedFeature) {
-			mInternal->line->RemoveFromScene();
-			delete mInternal->line;
+			FeatureEntity::Destroy(mInternal->line);
+			mInternal->line = nullptr;
 		}
 		else if (mInternal->line) {
 			// Restore the values the feature had when the task was opened.

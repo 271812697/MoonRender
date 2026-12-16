@@ -1,5 +1,4 @@
 ﻿#include "feature/DatumLineFeature.h"
-#include "core/component/CTopoShape.h"
 #include "core/log.h"
 #include "TopoShape.h"
 #include <BRepBuilderAPI_MakeEdge.hxx>

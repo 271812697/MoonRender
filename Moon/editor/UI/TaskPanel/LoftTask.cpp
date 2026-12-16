@@ -1,4 +1,5 @@
 ﻿#include "editor/UI/TaskPanel/LoftTask.h"
+#include "core/FeatureEntity.h"
 
 #include "editor/UI/PropertyPanel/Collapsiblegroupboxwidget.h"
 #include "feature/Feature.h"
@@ -306,7 +307,7 @@ namespace MOON
 			return;
 		}
 		if (mInternal->isCreatedFeature) {
-			mInternal->loft->RemoveFromScene();
+			FeatureEntity::RemoveFromScene(*mInternal->loft);
 			delete mInternal->loft;
 			mInternal->loft = nullptr;
 			setFeature(nullptr);

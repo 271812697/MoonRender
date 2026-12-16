@@ -1,21 +1,17 @@
-#pragma once
+﻿#pragma once
 
-// The state of one topology shape, owned by Part::TopoShapeManager (see TopoShapeManager.h).
+// The presentation/picking state of one topology shape.
 //
-// It used to be `CTopoShapeInternal`, a pimpl inside the component. CTopoShape is a handle now:
-// while it is attached to a scene the state lives in the manager's row, and while it is not, the
-// handle keeps a copy in its staging member.
-//
-// This header is where the type has to live because the handle declares the staging member
-// by value (well, by unique_ptr); the behaviour that works on this data stays on CTopoShape.
+// The shape itself belongs to the Feature (feature/Feature.h): this is only what the external
+// presentation layer (CTopoShape) builds from it - the batched face/edge/vertex meshes, the
+// topology leaf entities, the highlight/selection state and the per-face colour table. It is
+// owned by CTopoShape; nothing here is an ECS component row.
 
 #include <Ecs/Entity.h>               // ::Ecs::Entity (the topology leaves are entities)
 #include <Rendering/Resources/Mesh.h> // Rendering::Resources::Mesh
 
 #include <Maths/FVector3.h>
 #include <Maths/FVector4.h>
-
-#include "TopoShape.h"
 
 #include <Eigen/Dense>
 
@@ -27,7 +23,7 @@
 namespace Core::ECS::Components
 {
 	/** How a picked face is shown: recoloured, or made transparent. It is part of the shape's
-	 * data because it outlives a selection (see the inspection panel). */
+	 * presentation state because it outlives a selection (see the inspection panel). */
 	struct HighLightOption
 	{
 		enum Mode
@@ -36,15 +32,15 @@ namespace Core::ECS::Components
 			Transparent = 1
 		};
 		Mode mode{ Color };
-		Maths::FVector4 hoverColor = { 1,0.706,0,1 };
-		Maths::FVector4 selectColor = { 1,0.510,0,1 };
+		Maths::FVector4 hoverColor = { 1.0f, 0.706f, 0.0f, 1.0f };
+		Maths::FVector4 selectColor = { 1.0f, 0.510f, 0.0f, 1.0f };
 	};
 }
 
 namespace Part
 {
-	/** Everything a topology shape carries between two discretizations. */
-	struct TopoShapeData
+	/** Everything the presentation of a topology shape carries between two discretizations. */
+	struct TopoShapeViewData
 	{
 		Core::ECS::Components::HighLightOption highOption;
 		/** What GetColor() answers while there is no material to read the colour back from;
@@ -55,14 +51,12 @@ namespace Part
 		 * #DAE2EE (a light grey a touch towards blue, B - R = +20) is what lands on their lit
 		 * faces (~#A4ADB8) under the same rig. */
 		Maths::FVector4 color{ 0.855f, 0.886f, 0.933f, 1.0f };
-		Part::TopoShape mTopoShape;
 		std::vector<std::pair<int, int>> childMeshInfos;
 		/*
 		Topology tree:
 		- faceActors / edgeActors keep the entities of the leaves created during
-		  discretization (stage C of docs/FeatureRebuild.md: the row names entities,
-		  not editor objects). They used to live directly under the "Face"/"Edge"
-		  render children; now they are parented under Solid/Shell groups.
+		  discretization. They used to live directly under the "Face"/"Edge" render
+		  children; now they are parented under Solid/Shell groups.
 		- faceSolidShell / edgeShell map each face/edge to its ancestor
 		  solid/shell indices so leaves can be grouped topologically.
 		- shellGroups / topoGroupList track the group entities for cleanup.
@@ -104,7 +98,6 @@ namespace Part
 		 when we generate childMeshInfos
 		*/
 		std::vector<int> domainIndexToFaceChildIndex;
-		//std::vector<int>domainIndexToEdgeChildIndex;
 		bool updateFace = false;
 		bool updateEdge = false;
 		bool updateVertex = false;
@@ -120,8 +113,7 @@ namespace Part
 		std::vector<Eigen::Vector3f> hoverLineSeg;
 		std::vector<std::vector<Eigen::Vector3f>> selectLineSeg;
 		// The face colour table and the overrides the hover/selection put on it (see
-		// CTopoShape::SetDomainColors). They used to be a CBatchMeshTriangle on the
-		// "AllFaces" child.
+		// CTopoShape::SetDomainColors).
 		std::vector<Maths::FVector4> domainColors;
 		std::vector<int> domainCandidates;
 		Maths::FVector4 domainCandidateColor{ 1.0f, 0.510f, 0.0f, 1.0f };

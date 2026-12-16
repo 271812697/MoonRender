@@ -1,7 +1,5 @@
-﻿#include "renderer/SceneView.h"
-#include "TopoShapeOpCode.h"
+﻿#include "TopoShapeOpCode.h"
 #include "core/TopoNameDebug.h"
-#include "core/component/CTopoShape.h"
 #include "TopoShape.h"
 #include "ChamferFeature.h"
 #include "core/log.h"

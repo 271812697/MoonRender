@@ -260,15 +260,7 @@ namespace MOON {
 		return nullptr;
 	}
 
-	Feature* FeatureBody::FeatureOfEntity(::Ecs::Entity p_entity) const
-	{
-		for (Feature* feature : mInternal->featureList) {
-			if (feature != nullptr && feature->GetEntity() == p_entity) {
-				return feature;
-			}
-		}
-		return nullptr;
-	}
+
 
 	std::vector<std::unique_ptr<FeatureBody>> FeatureBody::TakeAll()
 	{
@@ -510,22 +502,5 @@ namespace MOON {
 	void FeatureBody::setFeatures(const std::vector<Feature*>& p_features)
 	{
 		mInternal->featureList = p_features;
-	}
-	void FeatureBody::clear()
-	{
-		// The actors go with the features: RemoveFromScene takes a feature's actor - and,
-		// through the scene, the render anchors and the topology actors hanging under it -
-		// out of the scene. The features themselves are deleted afterwards, from a copy,
-		// because a destructor unlists itself from the very list being walked.
-		const std::vector<Feature*> features = mInternal->featureList;
-		for (Feature* feature : features) {
-			if (feature != nullptr) {
-				feature->RemoveFromScene();
-			}
-		}
-		for (Feature* feature : features) {
-			delete feature;
-		}
-		mInternal->featureList.clear();
 	}
 }

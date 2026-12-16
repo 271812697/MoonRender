@@ -9,6 +9,7 @@
 #include <Core/Rendering/PostProcess/AutoExposureEffect.h>
 #include <Core/Rendering/PostProcess/TonemappingEffect.h>
 #include <Core/Rendering/PostProcess/FXAAEffect.h>
+#include "core/FeatureEntity.h"
 #include "core/component/CTopoShape.h"
 #include "Core/Resources/MaterialAsset.h"
 #include <Rendering/Data/Material.h>
@@ -406,6 +407,9 @@ namespace MOON {
 			// this transform (see Feature::getWorldTopoShape), so they have to be rebuilt
 			// when it changes - otherwise only what is drawn would move.
 			// "Which feature is this entity" (feature/FeatureOps.h), not "is this actor one".
+			// Modelling reads the pose cache on the features; refresh it from the rows before
+			// anything is rebuilt (a body move changes the world pose of its features, too).
+			FeatureEntity::SyncAllPoses();
 			if (Feature* feature = FeatureOps::FeatureOfEntity(m_entity)) {
 				CORE_INFO(
 					"[Feature] {0}: transform changed, rebuilding the features on top of it",

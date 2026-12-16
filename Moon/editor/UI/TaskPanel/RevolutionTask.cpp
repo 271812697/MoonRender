@@ -1,4 +1,5 @@
-#include <tracy/Tracy.hpp>
+﻿#include <tracy/Tracy.hpp>
+#include "core/FeatureEntity.h"
 #include "editor/UI/TaskPanel/RevolutionTask.h"
 #include "Widgets/SliderFloatProperty.h"
 #include "Widgets/EnumProperty.h"
@@ -220,7 +221,7 @@ namespace MOON {
     {
         clearPreviewShape();
         if (mInternal->isCreatedFeature) {
-            mInternal->feature->RemoveFromScene();
+            FeatureEntity::RemoveFromScene(*mInternal->feature);
             delete mInternal->feature;
         }
     }

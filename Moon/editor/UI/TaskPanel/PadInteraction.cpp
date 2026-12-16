@@ -1,4 +1,5 @@
 ﻿#include "editor/UI/TaskPanel/PadInteraction.h"
+#include "core/FeatureEntity.h"
 
 #include <algorithm>
 
@@ -299,7 +300,7 @@ namespace MOON
 			clearPreviewShape();
 			if (m_createdFeature)
 			{
-				m_feature->RemoveFromScene();
+				FeatureEntity::RemoveFromScene(*m_feature);
 				setFeature(nullptr);
 				delete m_feature;
 				m_createdFeature = false;

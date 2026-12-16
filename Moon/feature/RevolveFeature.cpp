@@ -1,9 +1,4 @@
-﻿#include "renderer/SceneView.h"
-#include <Core/ResourceManagement/MaterialManager.h>
-#include "Core/ResourceManagement/ModelManager.h"
-#include "core/component/CTopoShape.h"
-#include <Core/Global/ServiceLocator.h>
-#include "TopoShape.h"
+﻿#include "TopoShape.h"
 #include "RevolveFeature.h"
 #include "core/log.h"
 #include <cmath>

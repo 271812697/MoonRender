@@ -1,4 +1,5 @@
 ﻿#include "SketchTaskDialog.h"
+#include "core/FeatureEntity.h"
 #include "TaskBox.h"
 #include "editor/UI/PropertyPanel/Collapsiblegroupboxwidget.h"
 #include "Sketcher/SketcherObjManager.h"
@@ -215,7 +216,7 @@ namespace MOON {
             SketcherObjManager::instance().removeSketcherFeature(feature);
             // The actor and, through the scene, the topology actors hanging under it.
             // The feature body is handled by the destructor, which unlists the feature.
-            feature->RemoveFromScene();
+            FeatureEntity::RemoveFromScene(*feature);
             delete feature;
             feature = nullptr;
             self->setFeature(nullptr);
@@ -558,6 +559,7 @@ namespace MOON {
         // the topology tree had no leaves.
         MOON::FeatureOps::Execute(*mInternal->feature);
         mInternal->feature->makeDone();
+        MOON::FeatureOps::RefreshShapeDisplay(*mInternal->feature);
         // The document owns the sketch from here on - it is in the body and in the
         // tree - so closing the panel must not drop it (see dropUncommittedFeature).
         mInternal->committed = true;

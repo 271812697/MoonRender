@@ -1,4 +1,5 @@
-#include "editor/UI/TaskPanel/DatumPlaneTask.h"
+﻿#include "editor/UI/TaskPanel/DatumPlaneTask.h"
+#include "core/FeatureEntity.h"
 
 #include "editor/UI/PropertyPanel/Collapsiblegroupboxwidget.h"
 #include "feature/Feature.h"
@@ -335,6 +336,7 @@ namespace MOON
 		// shape" of the modelling panels (that one hides everything below).
 		FeatureOps::Execute(*mInternal->plane);
 		mInternal->plane->makeDone();
+		FeatureOps::RefreshShapeDisplay(*mInternal->plane);
 		clearPreviewShape();
 	}
 
@@ -350,7 +352,7 @@ namespace MOON
 			return;
 		}
 		if (mInternal->isCreatedFeature) {
-			mInternal->plane->RemoveFromScene();
+			FeatureEntity::RemoveFromScene(*mInternal->plane);
 			delete mInternal->plane;
 			mInternal->plane = nullptr;
 			setFeature(nullptr);

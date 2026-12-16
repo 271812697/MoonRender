@@ -1,8 +1,9 @@
 ﻿#include "editor/UI/TaskPanel/ShapeHelper.h"
 #include "editor/UI/TreeViewPanel/treesync.h"
 #include "TopoShape.h"
-#include "core/EcsContext.h"
+#include "core/FeatureEntity.h"
 #include "core/component/CTopoShape.h"
+#include "core/component/TopoShapePresentation.h"
 #include <Core/Engine.h>
 #include <Core/SceneSystem/SceneUtils.h>
 #include "renderer/Context.h"
@@ -155,7 +156,7 @@ namespace MOON {
 						engine.CreateEntity("TopoShapePreview", "TopoShape");
 					scene->AddEntity(mInternal->m_previewEntity);
 				}
-				auto* topoComp = MOON::EcsContext::Instance().EnsureTopoShape(
+				auto* topoComp = MOON::TopoShapePresentation::Instance().Ensure(
 					engine, *scene, mInternal->m_previewEntity, "TopoShapePreview");
 				if (topoComp == nullptr) {
 					CORE_ERROR("[ShapeHelper] the preview shape could not be made");
@@ -221,7 +222,7 @@ namespace MOON {
 				// A feature is an entity (feature/FeatureOps.h): asking the entity, not the actor,
 				// is what keeps this working once a feature is drawn through an anchor actor.
 				if (FeatureOps::FeatureOfEntity(entity) != nullptr
-					&& entity != feature->GetEntity()) {
+					&& entity != FeatureEntity::EntityOf(*feature)) {
 					// Same flag on the descendants as Actor::SetActive used to write (stage C).
 					::Ecs::SetActiveRecursive(*scene, entity, false);
 					GetTreeViewSync.Update(entity);
@@ -229,13 +230,14 @@ namespace MOON {
 			}
 			// The feature this panel belongs to is the tip again: it was taken out of
 			// the scene while the panel was open (see rollBackToBase).
-			if (!feature->IsActive()) {
-				feature->SetActive(true);
-				GetTreeViewSync.Update(feature->GetEntity());
+			if (!FeatureEntity::IsActive(*feature)) {
+				FeatureEntity::SetActive(*feature, true);
+				GetTreeViewSync.Update(FeatureEntity::EntityOf(*feature));
 			}
 			mInternal->rolledBack = false;
-			//add to treeview if not exist and discterize shape
 			feature->makeDone();
+			// The external presentation layer rebuilds the mesh from the feature's shape.
+			FeatureEntity::RefreshPresentation(*feature);
 			//clear preview
 			const ::Ecs::Entity preview = scene->FindEntityByName("TopoShapePreview");
 			if (!preview.isNull()) {
@@ -285,16 +287,16 @@ namespace MOON {
 		if (FeatureOps::FeatureShape(*feature).isNull()) {
 			return;
 		}
-		mInternal->featureWasActive = feature->IsActive();
+		mInternal->featureWasActive = FeatureEntity::IsActive(*feature);
 		if (mInternal->featureWasActive) {
-			feature->SetActive(false);
-			GetTreeViewSync.Update(feature->GetEntity());
+			FeatureEntity::SetActive(*feature, false);
+			GetTreeViewSync.Update(FeatureEntity::EntityOf(*feature));
 		}
 		Feature* base = feature->getBaseFeature();
-		mInternal->baseWasActive = base != nullptr && base->IsActive();
+		mInternal->baseWasActive = base != nullptr && FeatureEntity::IsActive(*base);
 		if (base != nullptr && !mInternal->baseWasActive) {
-			base->SetActive(true);
-			GetTreeViewSync.Update(base->GetEntity());
+			FeatureEntity::SetActive(*base, true);
+			GetTreeViewSync.Update(FeatureEntity::EntityOf(*base));
 		}
 		mInternal->rolledBack = true;
 		CORE_INFO(
@@ -314,12 +316,12 @@ namespace MOON {
 		}
 		Feature* base = feature->getBaseFeature();
 		if (base != nullptr && !mInternal->baseWasActive) {
-			base->SetActive(false);
-			GetTreeViewSync.Update(base->GetEntity());
+			FeatureEntity::SetActive(*base, false);
+			GetTreeViewSync.Update(FeatureEntity::EntityOf(*base));
 		}
-		if (mInternal->featureWasActive && !feature->IsActive()) {
-			feature->SetActive(true);
-			GetTreeViewSync.Update(feature->GetEntity());
+		if (mInternal->featureWasActive && !FeatureEntity::IsActive(*feature)) {
+			FeatureEntity::SetActive(*feature, true);
+			GetTreeViewSync.Update(FeatureEntity::EntityOf(*feature));
 		}
 	}
 	void ShapeHelper::setFeature(Feature* feature)

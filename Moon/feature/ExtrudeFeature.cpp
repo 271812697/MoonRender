@@ -1,12 +1,7 @@
 ﻿#include <numbers>
-#include "renderer/SceneView.h"
 #include "TopoShapeOpCode.h"
 #include "core/TopoNameDebug.h"
 #include <cmath>
-#include <Core/ResourceManagement/MaterialManager.h>
-#include "Core/ResourceManagement/ModelManager.h"
-#include "core/component/CTopoShape.h"
-#include <Core/Global/ServiceLocator.h>
 #include "TopoShape.h"
 #include "ExtrudeFeature.h"
 #include "SketcherFeature.h"

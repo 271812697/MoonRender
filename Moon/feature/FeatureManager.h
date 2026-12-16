@@ -49,6 +49,10 @@ namespace MOON
 		/// The feature of p_entity, or null when it is not a feature entity.
 		Feature* Find(::Ecs::Entity p_entity) const noexcept;
 
+		/// The entity p_feature is attached to, or a null entity when it has none.
+		/// The reverse of Find(): the feature object itself keeps no entity pointer.
+		::Ecs::Entity FindEntity(Feature const* p_feature) const noexcept;
+
 		bool HasComponent(::Ecs::Entity p_entity) const noexcept;
 		Instance GetInstance(::Ecs::Entity p_entity) const noexcept;
 		size_t GetComponentCount() const noexcept;

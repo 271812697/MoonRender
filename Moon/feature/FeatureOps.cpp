@@ -5,8 +5,9 @@
 #include "TopoShape.h"
 
 #include "Sketcher/SketcherObj.h"
-#include "core/EcsContext.h"
+#include "core/FeatureEntity.h"
 #include "core/component/CTopoShape.h"
+#include "core/component/TopoShapePresentation.h"
 #include "feature/ChamferFeature.h"
 #include "feature/DatumLineFeature.h"
 #include "feature/DatumPlaneFeature.h"
@@ -155,9 +156,16 @@ namespace MOON
 			int p_addSubType)
 		{
 			Entry const* entry = FindCreateEntry(p_type);
-			return entry != nullptr
-				? entry->create(p_name, p_tag, p_addSubType)
-				: nullptr;
+			if (entry == nullptr) {
+				return nullptr;
+			}
+			Feature* feature = entry->create(p_name, p_tag, p_addSubType);
+			// The feature object is pure model data; the external bridge creates the entity
+			// that owns it (name/tag row, parent under the body node, presentation, tree row).
+			if (feature != nullptr) {
+				FeatureEntity::Create(*feature);
+			}
+			return feature;
 		}
 
 		std::vector<const char*> AllTypes()
@@ -190,6 +198,9 @@ namespace MOON
 
 		bool Execute(Feature& p_feature)
 		{
+			// Modelling reads the pose of the features it is built on, and those poses are a
+			// cache of the entities' transform rows: refresh them before building.
+			FeatureEntity::SyncAllPoses();
 			// The operation each type is lives in its own virtual execute().
 			return p_feature.execute();
 		}
@@ -1498,6 +1509,7 @@ namespace MOON
 
 		Part::TopoShape ProfileFace(Feature& p_feature)
 		{
+			FeatureEntity::SyncAllPoses();
 			// Profile-based features are FeatureBaseProfile: the sketch-or-sub-shape lookup
 			// lives in its getProfileFace().
 			if (auto* profile = dynamic_cast<FeatureBaseProfile*>(&p_feature)) {
@@ -1508,6 +1520,7 @@ namespace MOON
 
 		Part::TopoShape BaseSolidShape(Feature& p_feature)
 		{
+			FeatureEntity::SyncAllPoses();
 			// Walk down the base chain: the feature a pad/pocket/... is built on is normally the
 			// body itself (a face of it was picked), and then the first step answers. When the
 			// base is the profile sketch - a feature made from a sketch, which is how a sketch
@@ -1529,11 +1542,7 @@ namespace MOON
 
 		Feature* FeatureOfEntity(::Ecs::Entity p_entity)
 		{
-			if (p_entity.isNull()) {
-				return nullptr;
-			}
-			// The FeatureManager maps an entity to the Feature object it is.
-			return GetEcsContext.GetFeatureManager().Find(p_entity);
+			return FeatureEntity::FeatureOfEntity(p_entity);
 		}
 
 		// --------------------------------------------------- pose, shape and name
@@ -1541,10 +1550,13 @@ namespace MOON
 		namespace
 		{
 			/// The scene's transform rows for a feature's entity, or nullptr when it has no scene
-			/// or no row (a feature that is out of the scene while a panel has it rolled back).
+			/// or no entity.
 			Ecs::TransformManager const* TransformRowsOf(Feature const& p_feature)
 			{
-				Ecs::Scene* scene = p_feature.GetScene();
+				if (FeatureEntity::EntityOf(p_feature).isNull()) {
+					return nullptr;
+				}
+				Ecs::Scene* scene = FeatureEntity::CurrentScene();
 				if (scene == nullptr) {
 					return nullptr;
 				}
@@ -1556,12 +1568,13 @@ namespace MOON
 				Ecs::TransformManager const*& p_manager,
 				Ecs::TransformManager::Instance& p_instance)
 			{
+				const ::Ecs::Entity entity = FeatureEntity::EntityOf(p_feature);
 				p_manager = TransformRowsOf(p_feature);
-				if (p_manager == nullptr
-					|| !p_manager->HasComponent(p_feature.GetEntity())) {
+				if (entity.isNull() || p_manager == nullptr
+					|| !p_manager->HasComponent(entity)) {
 					return false;
 				}
-				p_instance = p_manager->GetInstance(p_feature.GetEntity());
+				p_instance = p_manager->GetInstance(entity);
 				return true;
 			}
 		}
@@ -1578,16 +1591,13 @@ namespace MOON
 
 		Part::TopoShape& FeatureShape(Feature& p_feature)
 		{
-			// Feature::GetTopoShape() is where the shape of an entity lives: the row the
-			// CTopoShape handle reads through, its staging copy while the feature is out of
-			// the scene, and on-demand creation when neither exists.
+			// The shape is the feature's own member; the presentation layer reads it through
+			// the FeatureManager relation.
 			return p_feature.GetTopoShape();
 		}
 
 		std::string FeatureName(Feature const& p_feature)
 		{
-			// Feature::GetName() reads the scene's EntityInfoManager row (the tree and the
-			// document's source of truth) and answers empty while the feature is out of it.
 			return p_feature.GetName();
 		}
 
@@ -1598,32 +1608,26 @@ namespace MOON
 
 		void SetFeatureName(Feature& p_feature, const std::string& p_name)
 		{
-			p_feature.SetName(p_name);
+			FeatureEntity::SetName(p_feature, p_name);
 		}
 
 		void SetFeatureTag(Feature& p_feature, const std::string& p_tag)
 		{
-			p_feature.SetTag(p_tag);
+			FeatureEntity::SetTag(p_feature, p_tag);
 		}
 
 		Core::ECS::Components::CTopoShape* FeatureShapeHandle(Feature const& p_feature)
 		{
-			// The handle is a component of the entity, in the scene's per-type store: asking for
-			// it by entity is what keeps working once the actor a feature was is gone and the
-			// entity is drawn through an anchor actor instead.
-			Ecs::Scene* scene = p_feature.GetScene();
-			if (scene == nullptr) {
+			const ::Ecs::Entity entity = FeatureEntity::EntityOf(p_feature);
+			if (entity.isNull()) {
 				return nullptr;
 			}
-			return MOON::TopoShapeHandleOf(*scene, p_feature.GetEntity());
+			return TopoShapePresentation::Instance().Find(entity);
 		}
 
 		void RefreshShapeDisplay(Feature const& p_feature)
 		{
-			if (auto* handle = FeatureShapeHandle(p_feature))
-			{
-				handle->discretizationShape();
-			}
+			FeatureEntity::RefreshPresentation(p_feature);
 		}
 
 		void FeatureLocalPose(
@@ -1653,19 +1657,22 @@ namespace MOON
 			const Maths::FQuaternion& p_rotation,
 			const Maths::FVector3& p_scale)
 		{
-			Ecs::Scene* scene = p_feature.GetScene();
-			if (scene == nullptr) {
+			const ::Ecs::Entity entity = FeatureEntity::EntityOf(p_feature);
+			Ecs::Scene* scene = FeatureEntity::CurrentScene();
+			if (entity.isNull() || scene == nullptr) {
 				return;
 			}
 			Ecs::TransformManager& manager = scene->GetManagers().GetTransformManager();
-			if (!manager.HasComponent(p_feature.GetEntity())) {
+			if (!manager.HasComponent(entity)) {
 				return;
 			}
 			const Ecs::TransformManager::Instance instance =
-				manager.GetInstance(p_feature.GetEntity());
+				manager.GetInstance(entity);
 			manager.SetLocalPosition(instance, p_position);
 			manager.SetLocalRotation(instance, p_rotation);
 			manager.SetLocalScale(instance, p_scale);
+			// Keep the modelling cache in step with the entity row.
+			FeatureEntity::SyncAllPoses();
 		}
 
 		Maths::FVector3 FeatureWorldPosition(Feature const& p_feature)

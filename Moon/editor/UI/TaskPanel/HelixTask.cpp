@@ -1,4 +1,5 @@
 ﻿#include "editor/UI/TaskPanel/HelixTask.h"
+#include "core/FeatureEntity.h"
 
 #include "editor/UI/PropertyPanel/Collapsiblegroupboxwidget.h"
 #include "feature/FeatureLinks.h"
@@ -413,7 +414,7 @@ namespace MOON
 			return;
 		}
 		if (mInternal->isCreatedFeature) {
-			mInternal->helix->RemoveFromScene();
+			FeatureEntity::RemoveFromScene(*mInternal->helix);
 			delete mInternal->helix;
 			mInternal->helix = nullptr;
 			setFeature(nullptr);

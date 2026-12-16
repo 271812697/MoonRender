@@ -11,8 +11,7 @@
 // destroyed by their component's attach/detach, exactly like CCamera's (see
 // docs/ECS-Handoff.md §5): the manager is the storage, not the policy.
 //
-// It exists so Moon-side managers (TopoShape, Feature, Body, ...) do not each repeat the same
-// thirty lines; Part::TopoShapeManager predates it and can be moved onto it.
+// It exists so Moon-side managers (Feature, ...) do not each repeat the same thirty lines.
 
 #include <Ecs/Entity.h>
 

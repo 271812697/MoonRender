@@ -1,5 +1,4 @@
 ﻿#include "feature/DatumPlaneFeature.h"
-#include "core/component/CTopoShape.h"
 #include "core/log.h"
 #include "TopoShape.h"
 #include "base/BoundBox.h"

@@ -58,10 +58,6 @@ namespace MOON {
 		const std::vector<Feature*>& getFeatures() const;
 		/** Puts a whole chain in place, without executing it. */
 		void setFeatures(const std::vector<Feature*>& p_features);
-		/** Drops every feature: they leave the scene and are deleted. */
-		void clear();
-		/** The feature of an entity in this chain, or null. */
-		Feature* FeatureOfEntity(::Ecs::Entity p_entity) const;
 	private:
 		std::string m_name;
 		/** The scene node of this body; the features are its children. */

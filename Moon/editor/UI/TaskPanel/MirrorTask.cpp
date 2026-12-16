@@ -1,4 +1,5 @@
-#include "editor/UI/TaskPanel/MirrorTask.h"
+﻿#include "editor/UI/TaskPanel/MirrorTask.h"
+#include "core/FeatureEntity.h"
 #include "Sketcher/SketcherObjManager.h"
 #include "Sketcher/SketcherObj.h"
 #include "feature/Feature.h"
@@ -199,7 +200,7 @@ namespace MOON {
     {
         clearPreviewShape();
         if (mInternal->isCreateFeature && mInternal->feature) {
-            mInternal->feature->RemoveFromScene();
+            FeatureEntity::RemoveFromScene(*mInternal->feature);
             delete mInternal->feature;
             mInternal->feature = nullptr;
         }

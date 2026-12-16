@@ -14,7 +14,9 @@
 #include "Geometry.h"
 #include "Sketcher/SketcherObj.h"
 #include "Sketcher/SketcherObjManager.h"
+#include "core/FeatureEntity.h"
 #include "core/component/CTopoShape.h"
+#include "core/component/TopoShapePresentation.h"
 #include "core/log.h"
 #include "feature/DatumLineFeature.h"
 #include "feature/DatumPlaneMode.h"
@@ -1639,10 +1641,10 @@ namespace MOON
 			// hidden with its own flag, and everything under it (the render anchors and
 			// the topology actors) by name. Those hang under the actor the entity is drawn
 			// through, which is what asks for them now (feature/FeatureOps.h).
-			node->SetAttribute("active", p_feature.IsSelfActive() ? 1 : 0);
+			node->SetAttribute("active", FeatureEntity::IsSelfActive(p_feature) ? 1 : 0);
 			std::vector<std::string> hidden;
-			if (Ecs::Scene* scene = p_feature.GetScene()) {
-				collectHiddenActors(*scene, p_feature.GetEntity(), hidden);
+			if (Ecs::Scene* scene = FeatureEntity::CurrentScene()) {
+				collectHiddenActors(*scene, FeatureEntity::EntityOf(p_feature), hidden);
 			}
 			if (!hidden.empty()) {
 				tinyxml2::XMLElement* hosts =
@@ -1858,6 +1860,7 @@ namespace MOON
 			}
 			try {
 				feature->makeDone();
+				FeatureEntity::RefreshPresentation(*feature);
 			}
 			catch (const Base::Exception& e) {
 				CORE_ERROR("[MoonDocument] {0}: {1}", feature->GetName(), e.what());
@@ -1875,14 +1878,15 @@ namespace MOON
 		// those the eye switches off.
 		for (int i = 0; i < static_cast<int>(features.size()); ++i) {
 			Feature* feature = features[i];
-			feature->SetActive(activeFlags[i]);
+			FeatureEntity::SetActive(*feature, activeFlags[i]);
 			// The names are the children of the entity's render object, resolved through the rows.
-			Ecs::Scene* anchorScene = feature->GetScene();
+			Ecs::Scene* anchorScene = FeatureEntity::CurrentScene();
 			for (const std::string& name : hiddenNames[i]) {
 				if (anchorScene == nullptr) {
 					break;
 				}
-				const ::Ecs::Entity host = findChildEntity(*anchorScene, feature->GetEntity(), name);
+				const ::Ecs::Entity host
+					= findChildEntity(*anchorScene, FeatureEntity::EntityOf(*feature), name);
 				if (!host.isNull()) {
 					::Ecs::SetActiveRecursive(*anchorScene, host, false);
 				}
@@ -1933,7 +1937,7 @@ namespace MOON
 		}
 		for (const std::unique_ptr<FeatureBody>& body : bodies) {
 			if (body != nullptr) {
-				body->clear();
+				FeatureEntity::ClearBody(*body);
 			}
 		}
 		// The bodies are destroyed as the list goes out of scope here, which takes the
@@ -1991,7 +1995,7 @@ namespace MOON
 		if (!readBody(*bodyNode)) {
 			// Nothing of the copy survives when it cannot be built: the features it made go
 			// away with it and the body is taken out of the scene again.
-			newBody->clear();
+			FeatureEntity::ClearBody(*newBody);
 			std::vector<std::unique_ptr<FeatureBody>> bodies = FeatureBody::TakeAll();
 			const auto isTheCopy = [newBody](const std::unique_ptr<FeatureBody>& p_body) {
 				return p_body.get() == newBody;
@@ -2101,7 +2105,7 @@ namespace MOON
 		const auto rollback = [&previousBodies, &createdBodies]() {
 			for (FeatureBody* body : createdBodies) {
 				if (body != nullptr) {
-					body->clear();
+					FeatureEntity::ClearBody(*body);
 				}
 			}
 			FeatureBody::TakeAll();  // the bodies that were just made
@@ -2141,7 +2145,7 @@ namespace MOON
 			}
 		}
 		for (const std::unique_ptr<FeatureBody>& oldBody : previousBodies) {
-			oldBody->clear();
+			FeatureEntity::ClearBody(*oldBody);
 		}
 		previousBodies.clear();
 

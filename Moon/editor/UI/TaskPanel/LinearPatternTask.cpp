@@ -1,4 +1,5 @@
-#include "editor/UI/TaskPanel/LinearPatternTask.h"
+﻿#include "editor/UI/TaskPanel/LinearPatternTask.h"
+#include "core/FeatureEntity.h"
 #include "feature/Feature.h"
 #include "feature/FeatureBody.h"
 #include "feature/FeatureLinks.h"
@@ -344,7 +345,7 @@ namespace MOON {
     {
         clearPreviewShape();
         if (mInternal->isCreateFeature && mInternal->feature) {
-            mInternal->feature->RemoveFromScene();
+            FeatureEntity::RemoveFromScene(*mInternal->feature);
             delete mInternal->feature;
             mInternal->feature = nullptr;
         }

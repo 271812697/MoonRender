@@ -34,6 +34,23 @@ namespace MOON
 		return instance != 0 ? At<0>(instance) : nullptr;
 	}
 
+	::Ecs::Entity FeatureManager::FindEntity(Feature const* p_feature) const noexcept
+	{
+		if (p_feature == nullptr)
+		{
+			return {};
+		}
+		const Instance count = static_cast<Instance>(mManager.getComponentCount());
+		for (Instance instance = 1; instance <= count; ++instance)
+		{
+			if (At<0>(instance) == p_feature)
+			{
+				return mManager.getEntity(instance);
+			}
+		}
+		return {};
+	}
+
 	bool FeatureManager::HasComponent(::Ecs::Entity p_entity) const noexcept
 	{
 		return mManager.hasComponent(p_entity);

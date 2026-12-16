@@ -1,140 +1,43 @@
 ﻿#include "feature/Feature.h"
 
-#include "renderer/Context.h"
-
-#include "editor/UI/TreeViewPanel/treesync.h"
-#include "core/component/CTopoShape.h"
-#include "core/component/TopoShapeManager.h"
-#include <Core/Engine.h>
-#include <Core/Global/ServiceLocator.h>
-#include <Core/SceneSystem/SceneUtils.h>
-#include "core/EcsContext.h"
 #include "core/log.h"
 #include "feature/FeatureBaseProfile.h"
 #include "feature/FeatureBody.h"
-#include "feature/FeatureManager.h"
 #include "feature/SketcherFeature.h"
 #include "feature/SubShapeRef.h"
 #include "Sketcher/SketcherObj.h"
 #include "Sketcher/SketcherObjManager.h"
 #include "TopoShape.h"
 
-#include <Ecs/Scene.h>
-#include <Ecs/EntityInfoManager.h>
-#include <Ecs/EntityInfoOps.h>
-#include <Ecs/TransformManager.h>
-
 #include <Standard_Failure.hxx>
 
 #include <algorithm>
 #include <cmath>
 
-namespace
-{
-	Ecs::TransformManager const* TransformRowsOf(MOON::Feature const& p_feature)
-	{
-		Ecs::Scene* scene = p_feature.GetScene();
-		if (scene == nullptr)
-		{
-			return nullptr;
-		}
-		return &scene->GetManagers().GetTransformManager();
-	}
-
-	Ecs::TransformManager::Instance TransformInstanceOf(
-		MOON::Feature const& p_feature, Ecs::TransformManager const* p_manager)
-	{
-		if (p_manager == nullptr || !p_manager->HasComponent(p_feature.GetEntity()))
-		{
-			return 0;
-		}
-		return p_manager->GetInstance(p_feature.GetEntity());
-	}
-}
-
-Maths::FMatrix4 MOON::FeatureTransform::GetLocalMatrix() const
-{
-	Ecs::TransformManager const* manager = m_owner != nullptr ? TransformRowsOf(*m_owner) : nullptr;
-	Ecs::TransformManager::Instance const instance =
-		m_owner != nullptr ? TransformInstanceOf(*m_owner, manager) : 0;
-	return instance != 0 ? manager->GetLocalMatrix(instance) : Maths::FMatrix4::Identity;
-}
-
-Maths::FVector3 MOON::FeatureTransform::GetLocalPosition() const
-{
-	Ecs::TransformManager const* manager = m_owner != nullptr ? TransformRowsOf(*m_owner) : nullptr;
-	Ecs::TransformManager::Instance const instance =
-		m_owner != nullptr ? TransformInstanceOf(*m_owner, manager) : 0;
-	return instance != 0 ? manager->GetLocalPosition(instance) : Maths::FVector3{};
-}
-
-Maths::FVector3 MOON::FeatureTransform::GetWorldPosition() const
-{
-	Ecs::TransformManager const* manager = m_owner != nullptr ? TransformRowsOf(*m_owner) : nullptr;
-	Ecs::TransformManager::Instance const instance =
-		m_owner != nullptr ? TransformInstanceOf(*m_owner, manager) : 0;
-	return instance != 0 ? manager->GetWorldPosition(instance) : Maths::FVector3{};
-}
-
-Maths::FVector3 MOON::FeatureTransform::GetWorldForward() const
-{
-	Ecs::TransformManager const* manager = m_owner != nullptr ? TransformRowsOf(*m_owner) : nullptr;
-	Ecs::TransformManager::Instance const instance =
-		m_owner != nullptr ? TransformInstanceOf(*m_owner, manager) : 0;
-	return instance != 0
-		? manager->GetWorldForward(instance)
-		: Maths::FVector3{ 0.0f, 0.0f, -1.0f };
-}
-
-Maths::FVector3 MOON::FeatureTransform::GetWorldRight() const
-{
-	Ecs::TransformManager const* manager = m_owner != nullptr ? TransformRowsOf(*m_owner) : nullptr;
-	Ecs::TransformManager::Instance const instance =
-		m_owner != nullptr ? TransformInstanceOf(*m_owner, manager) : 0;
-	return instance != 0
-		? manager->GetWorldRight(instance)
-		: Maths::FVector3{ 1.0f, 0.0f, 0.0f };
-}
-
-Maths::FVector3 MOON::FeatureTransform::GetWorldUp() const
-{
-	Ecs::TransformManager const* manager = m_owner != nullptr ? TransformRowsOf(*m_owner) : nullptr;
-	Ecs::TransformManager::Instance const instance =
-		m_owner != nullptr ? TransformInstanceOf(*m_owner, manager) : 0;
-	return instance != 0
-		? manager->GetWorldUp(instance)
-		: Maths::FVector3{ 0.0f, 1.0f, 0.0f };
-}
-
 namespace MOON
 {
-	Feature::Feature(const std::string& p_name, const std::string& p_tag)
+	void FeatureTransform::Reset() noexcept
 	{
-		transform.Bind(this);
+		m_localMatrix = Maths::FMatrix4::Identity;
+		m_localPosition = Maths::FVector3{ 0.0f, 0.0f, 0.0f };
+		m_worldPosition = Maths::FVector3{ 0.0f, 0.0f, 0.0f };
+		m_worldForward = Maths::FVector3{ 0.0f, 0.0f, -1.0f };
+		m_worldRight = Maths::FVector3{ 1.0f, 0.0f, 0.0f };
+		m_worldUp = Maths::FVector3{ 0.0f, 1.0f, 0.0f };
+	}
 
-		auto& context = GetService(Editor::Core::Context);
-		m_scene = context.sceneManager.GetCurrentScene();
-		m_engine = &context.engine;
-		if (m_scene != nullptr)
-		{
-			m_entity = m_engine->CreateEntity(p_name, p_tag);
-			m_scene->AddEntity(m_entity);
-			EcsContext::Instance().EnsureTopoShape(*m_engine, *m_scene, m_entity, p_name);
-			EcsContext::Instance().GetFeatureManager().Attach(m_entity, this);
-		}
+	Feature::Feature(const std::string& p_name, const std::string& p_tag)
+		: m_name(p_name), m_tag(p_tag)
+	{
+		transform.Reset();
 
-		// A feature is made into the body that is active, and hangs under that body's node in
-		// the scene: that is what lets a scene hold several bodies without every panel having
-		// to be told which one it is editing.
+		// A feature is made into the body that is active. The entity that carries it in the
+		// scene (and the presentation of its shape) is created by the external bridge, not
+		// here: the feature object knows nothing about the ECS.
 		m_body = FeatureBody::Active();
 		if (m_body != nullptr)
 		{
 			m_body->addFeature(this);
-			if (::Ecs::Entity const bodyNode = m_body->GetEntity();
-				m_scene != nullptr && !bodyNode.isNull())
-			{
-				::Ecs::SetParent(*m_scene, m_entity, bodyNode);
-			}
 		}
 		else
 		{
@@ -145,109 +48,10 @@ namespace MOON
 
 	Feature::~Feature()
 	{
-		// The render object goes with the entity - unless RemoveFromScene() already took it.
-		// Destroying the entity fires the engine's removed hook, which is also what drops the
-		// FeatureManager row (EcsContext::EnsureTopoShape installs it). The manager is not
-		// touched from here on purpose: a feature can be torn down while the editor's context
-		// is already going, and the EcsContext singleton's destruction order is not specified.
-		if (m_scene != nullptr && m_engine != nullptr && m_scene->HasEntity(m_entity))
-		{
-			Core::SceneSystem::DestroyEntityTree(*m_engine, *m_scene, m_entity);
-		}
 		if (m_body != nullptr)
 		{
 			m_body->removeFeature(this);
 			m_body = nullptr;
-		}
-	}
-
-	const std::string& Feature::GetName() const
-	{
-		if (m_scene != nullptr)
-		{
-			::Ecs::EntityInfoManager& infos = m_scene->GetManagers().GetEntityInfoManager();
-			if (infos.HasComponent(m_entity))
-			{
-				return infos.GetName(m_entity);
-			}
-		}
-		static const std::string kNoName;
-		return kNoName;
-	}
-
-	const std::string& Feature::GetTag() const
-	{
-		if (m_scene != nullptr)
-		{
-			::Ecs::EntityInfoManager& infos = m_scene->GetManagers().GetEntityInfoManager();
-			if (infos.HasComponent(m_entity))
-			{
-				return infos.GetTag(m_entity);
-			}
-		}
-		static const std::string kNoTag;
-		return kNoTag;
-	}
-
-	void Feature::SetName(const std::string& p_name)
-	{
-		if (m_scene == nullptr)
-		{
-			return;
-		}
-		::Ecs::EntityInfoManager& infos = m_scene->GetManagers().GetEntityInfoManager();
-		if (infos.HasComponent(m_entity))
-		{
-			infos.SetName(m_entity, p_name);
-		}
-	}
-
-	void Feature::SetTag(const std::string& p_tag)
-	{
-		if (m_scene == nullptr)
-		{
-			return;
-		}
-		::Ecs::EntityInfoManager& infos = m_scene->GetManagers().GetEntityInfoManager();
-		if (infos.HasComponent(m_entity))
-		{
-			infos.SetTag(m_entity, p_tag);
-		}
-	}
-
-	bool Feature::IsSelfActive() const
-	{
-		if (m_scene == nullptr)
-		{
-			return true;
-		}
-		return m_scene->GetManagers().GetEntityInfoManager().IsActiveSelf(m_entity);
-	}
-
-	bool Feature::IsActive() const
-	{
-		if (m_scene == nullptr)
-		{
-			return true;
-		}
-		return m_scene->GetManagers().GetEntityInfoManager().IsActive(m_entity);
-	}
-
-	void Feature::SetActive(bool p_active)
-	{
-		if (m_scene == nullptr)
-		{
-			return;
-		}
-		::Ecs::SetActiveRecursive(*m_scene, m_entity, p_active);
-	}
-
-	void Feature::RemoveFromScene()
-	{
-		GetTreeViewSync.Remove(m_entity);
-		if (m_scene != nullptr && m_engine != nullptr && m_scene->HasEntity(m_entity))
-		{
-			Core::SceneSystem::DestroyEntityTree(*m_engine, *m_scene, m_entity);
 		}
 	}
 
@@ -256,37 +60,9 @@ namespace MOON
 		return true;
 	}
 
-	Part::TopoShape& Feature::GetTopoShape()
-	{
-		// The shape is the entity's CTopoShape handle: while the entity is in a scene the
-		// handle reads the TopoShapeManager row, and when it is rolled out of the scene the
-		// handle's staging copy holds it.
-		Part::TopoShapeManager& shapes = EcsContext::Instance().GetTopoShapeManager();
-		const ::Ecs::Entity entity = GetEntity();
-		if (shapes.HasComponent(entity))
-		{
-			return shapes.GetData(shapes.GetInstance(entity)).mTopoShape;
-		}
-		if (auto* handle = EcsContext::Instance().FindTopoShape(entity))
-		{
-			return handle->GetTopoShape();
-		}
-		shapes.Create(entity, Part::TopoShapeData());
-		return shapes.GetData(shapes.GetInstance(entity)).mTopoShape;
-	}
-
-	Part::TopoShape const& Feature::GetTopoShape() const
-	{
-		return const_cast<Feature*>(this)->GetTopoShape();
-	}
-
 	void Feature::setTopoShape(Part::TopoShape shape)
 	{
-		GetTopoShape().setShape(shape);
-		if (auto* handle = EcsContext::Instance().FindTopoShape(GetEntity()))
-		{
-			handle->discretizationShape();
-		}
+		m_topoShape = std::move(shape);
 	}
 
 	Part::TopoShape Feature::getWorldTopoShape()
@@ -352,7 +128,7 @@ namespace MOON
 				"recompute is free to move",
 				GetName());
 		}
-		GetTopoShape().setShape(p_shape);
+		m_topoShape = std::move(p_shape);
 	}
 
 	void Feature::refineResultShape()
@@ -459,16 +235,14 @@ namespace MOON
 
 	void Feature::makeDone()
 	{
-		if (!hasInTree)
-		{
-			GetTreeViewSync.Add(GetEntity());
-			hasInTree = true;
-		}
+		// The commit point of a feature's result: the shape is refined and the features built
+		// on top of it are rebuilt. Tessellation, topology entities and picking belong to the
+		// external presentation layer, which notices the new shape through ShapeRevision().
 		refineResultShape();
-		if (auto* handle = EcsContext::Instance().FindTopoShape(GetEntity()))
-		{
-			handle->discretizationShape();
-		}
+		// This is the commit point the presentation layer watches: a task panel calls
+		// execute() on every mouse move (preview), and only makeDone() means the result is
+		// committed and the displayed mesh should follow the feature's shape.
+		MarkShapeChanged();
 		if (m_body != nullptr)
 		{
 			m_body->populateFeature(this);
