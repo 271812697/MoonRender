@@ -6,7 +6,7 @@
 #include "OutlineRenderFeature.h"
 #include <Rendering/Utils/Conversions.h>
 
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
 #include <Ecs/CameraManager.h>
 #include <Ecs/EntityInfoManager.h>
 #include <Ecs/ReflectionProbeManager.h>
@@ -23,9 +23,9 @@ namespace
 	 * to be read off the editor object's child list, and the transform manager is where it
 	 * lives now. The order does not matter here - both passes just draw. */
 	template<typename F>
-	void ForEachChild(::Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity, F&& p_fn)
+	void ForEachChild(::Ecs::Scene& p_scene, ::Ecs::Entity p_entity, F&& p_fn)
 	{
-		::Ecs::TransformManager& transforms = p_scene.GetTransformManager();
+		::Ecs::TransformManager& transforms = p_scene.GetManagers().GetTransformManager();
 		const ::Ecs::TransformManager::Instance instance = transforms.GetInstance(p_entity);
 		if (instance == 0)
 		{
@@ -54,7 +54,7 @@ Editor::Rendering::OutlineRenderFeature::OutlineRenderFeature(
 }
 
 void Editor::Rendering::OutlineRenderFeature::DrawOutline(
-	::Core::SceneSystem::Scene& p_scene,
+	::Ecs::Scene& p_scene,
 	::Ecs::Entity p_entity,
 	const Maths::FVector4& p_color,
 	float p_thickness
@@ -64,7 +64,7 @@ void Editor::Rendering::OutlineRenderFeature::DrawOutline(
 	DrawOutlinePass(p_scene, p_entity, p_color, p_thickness);
 }
 
-void Editor::Rendering::OutlineRenderFeature::DrawStencilPass(::Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+void Editor::Rendering::OutlineRenderFeature::DrawStencilPass(::Ecs::Scene& p_scene, ::Ecs::Entity p_entity)
 {
 	auto pso = m_renderer.CreatePipelineState();
 
@@ -80,7 +80,7 @@ void Editor::Rendering::OutlineRenderFeature::DrawStencilPass(::Core::SceneSyste
 	DrawEntityToStencil(pso, p_scene, p_entity);
 }
 
-void Editor::Rendering::OutlineRenderFeature::DrawOutlinePass(::Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity, const Maths::FVector4& p_color, float p_thickness)
+void Editor::Rendering::OutlineRenderFeature::DrawOutlinePass(::Ecs::Scene& p_scene, ::Ecs::Entity p_entity, const Maths::FVector4& p_color, float p_thickness)
 {
 	auto pso = m_renderer.CreatePipelineState();
 
@@ -97,16 +97,16 @@ void Editor::Rendering::OutlineRenderFeature::DrawOutlinePass(::Core::SceneSyste
 	DrawEntityOutline(pso, p_scene, p_entity, p_color);
 }
 
-void Editor::Rendering::OutlineRenderFeature::DrawEntityToStencil(::Rendering::Data::PipelineState p_pso, ::Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+void Editor::Rendering::OutlineRenderFeature::DrawEntityToStencil(::Rendering::Data::PipelineState p_pso, ::Ecs::Scene& p_scene, ::Ecs::Entity p_entity)
 {
 	// "Switched off" is the effective state - the info manager walks the ancestry, so a
 	// hidden ancestor takes its whole subtree with it, as it did when this asked the actor.
-	if (!p_scene.GetEntityInfoManager().IsActive(p_entity))
+	if (!p_scene.GetManagers().GetEntityInfoManager().IsActive(p_entity))
 	{
 		return;
 	}
 
-	::Ecs::TransformManager& transforms = p_scene.GetTransformManager();
+	::Ecs::TransformManager& transforms = p_scene.GetManagers().GetTransformManager();
 	const ::Ecs::TransformManager::Instance instance = transforms.GetInstance(p_entity);
 	if (instance == 0)
 	{
@@ -114,8 +114,8 @@ void Editor::Rendering::OutlineRenderFeature::DrawEntityToStencil(::Rendering::D
 	}
 
 	/* Render static mesh outline and bounding spheres */
-	::Ecs::RenderableManager& renderables = p_scene.GetRenderableManager();
-	::Ecs::MaterialManager& materials = p_scene.GetMaterialRendererManager();
+	::Ecs::RenderableManager& renderables = p_scene.GetManagers().GetRenderableManager();
+	::Ecs::MaterialManager& materials = p_scene.GetManagers().GetMaterialManager();
 	const ::Ecs::RenderableManager::Instance renderable = renderables.GetInstance(p_entity);
 	if (renderable != 0)
 	{
@@ -135,7 +135,7 @@ void Editor::Rendering::OutlineRenderFeature::DrawEntityToStencil(::Rendering::D
 	}
 
 	/* Render camera component outline */
-	if (p_scene.GetCameraManager().HasComponent(p_entity))
+	if (p_scene.GetManagers().GetCameraManager().HasComponent(p_entity))
 	{
 		auto translation = Maths::FMatrix4::Translation(transforms.GetWorldPosition(instance));
 		auto rotation = Maths::FQuaternion::ToMatrix4(transforms.GetWorldRotation(instance));
@@ -143,11 +143,11 @@ void Editor::Rendering::OutlineRenderFeature::DrawEntityToStencil(::Rendering::D
 		DrawModelToStencil(p_pso, model, *GetModelService[":Models/Camera.fbx"]);
 	}
 
-	if (p_scene.GetReflectionProbeManager().HasComponent(p_entity))
+	if (p_scene.GetManagers().GetReflectionProbeManager().HasComponent(p_entity))
 	{
 		const ::Ecs::ReflectionProbeData& probe =
-			p_scene.GetReflectionProbeManager().GetData(
-				p_scene.GetReflectionProbeManager().GetInstance(p_entity));
+			p_scene.GetManagers().GetReflectionProbeManager().GetData(
+				p_scene.GetManagers().GetReflectionProbeManager().GetInstance(p_entity));
 		const auto translation = Maths::FMatrix4::Translation(
 			transforms.GetWorldPosition(instance) + probe.GetCapturePosition()
 		);
@@ -165,25 +165,25 @@ void Editor::Rendering::OutlineRenderFeature::DrawEntityToStencil(::Rendering::D
 
 void Editor::Rendering::OutlineRenderFeature::DrawEntityOutline(
 	::Rendering::Data::PipelineState p_pso,
-	::Core::SceneSystem::Scene& p_scene,
+	::Ecs::Scene& p_scene,
 	::Ecs::Entity p_entity,
 	const Maths::FVector4& p_color
 )
 {
-	if (!p_scene.GetEntityInfoManager().IsActive(p_entity))
+	if (!p_scene.GetManagers().GetEntityInfoManager().IsActive(p_entity))
 	{
 		return;
 	}
 
-	::Ecs::TransformManager& transforms = p_scene.GetTransformManager();
+	::Ecs::TransformManager& transforms = p_scene.GetManagers().GetTransformManager();
 	const ::Ecs::TransformManager::Instance instance = transforms.GetInstance(p_entity);
 	if (instance == 0)
 	{
 		return;
 	}
 
-	::Ecs::RenderableManager& renderables = p_scene.GetRenderableManager();
-	::Ecs::MaterialManager& materials = p_scene.GetMaterialRendererManager();
+	::Ecs::RenderableManager& renderables = p_scene.GetManagers().GetRenderableManager();
+	::Ecs::MaterialManager& materials = p_scene.GetManagers().GetMaterialManager();
 	const ::Ecs::RenderableManager::Instance renderable = renderables.GetInstance(p_entity);
 	if (renderable != 0)
 	{
@@ -203,7 +203,7 @@ void Editor::Rendering::OutlineRenderFeature::DrawEntityOutline(
 		}
 	}
 
-	if (p_scene.GetCameraManager().HasComponent(p_entity))
+	if (p_scene.GetManagers().GetCameraManager().HasComponent(p_entity))
 	{
 		auto translation = Maths::FMatrix4::Translation(transforms.GetWorldPosition(instance));
 		auto rotation = Maths::FQuaternion::ToMatrix4(transforms.GetWorldRotation(instance));
@@ -211,11 +211,11 @@ void Editor::Rendering::OutlineRenderFeature::DrawEntityOutline(
 		DrawModelOutline(p_pso, model, *GetModelService[":Models/Camera.fbx"], p_color);
 	}
 
-	if (p_scene.GetReflectionProbeManager().HasComponent(p_entity))
+	if (p_scene.GetManagers().GetReflectionProbeManager().HasComponent(p_entity))
 	{
 		const ::Ecs::ReflectionProbeData& probe =
-			p_scene.GetReflectionProbeManager().GetData(
-				p_scene.GetReflectionProbeManager().GetInstance(p_entity));
+			p_scene.GetManagers().GetReflectionProbeManager().GetData(
+				p_scene.GetManagers().GetReflectionProbeManager().GetInstance(p_entity));
 		const auto translation = Maths::FMatrix4::Translation(
 			transforms.GetWorldPosition(instance) + probe.GetCapturePosition()
 		);

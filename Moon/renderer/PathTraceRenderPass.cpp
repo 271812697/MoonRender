@@ -1,4 +1,4 @@
-#include <tracy/Tracy.hpp>
+﻿#include <tracy/Tracy.hpp>
 #include <editor/UI/SettingPanel/RenderSettingWidget.h>
 #include "renderer/PathTraceRenderPass.h"
 #include <Core/Global/ServiceLocator.h>
@@ -176,90 +176,92 @@ namespace Editor::Rendering {
 		MOON::DebugSettings::instance().addCallBack("reBuildBvh", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();	
 			if (value) {
-				::Core::SceneSystem::Scene* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
-				scene->BuildSceneBvh();
+				if (auto* bvhService
+					= GetService(Editor::Core::Context).sceneManager.GetBvhService()) {
+					bvhService->BuildSceneBvh();
+				}
 			}
 			});
 		MOON::DebugSettings::instance().addCallBack("Denoise", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.enableDenoiser = value;
 			});
 		MOON::DebugSettings::instance().addCallBack("enableRR", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.enableRR = value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("enableEnvMap", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.enableEnvMap = value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("enableUniformLight", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.enableUniformLight = value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("hideEmitters", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.hideEmitters = value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("enableBackground", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.enableBackground= value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("transparentBackground", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.transparentBackground = value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("independentRenderSize", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.independentRenderSize = value;
 			
 			});
 		MOON::DebugSettings::instance().addCallBack("enableRoughnessMollification", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.enableRoughnessMollification = value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("enableVolumeMIS", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.enableVolumeMIS = value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("optAlphaTest", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.optAlphaTest = value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("optMedium", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.optMedium = value;
 			needUpdateShader = true;
 			});
@@ -267,14 +269,14 @@ namespace Editor::Rendering {
 		MOON::DebugSettings::instance().addCallBack("denoiserFrameCnt", "Default", [this](MOON::NodeBase* self) {
 			int value = self->getData<int>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.denoiserFrameCnt = value;
 			refreshFlag = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("envMapIntensity", "Default", [this](MOON::NodeBase* self) {
 			float value = self->getData<float>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.envMapIntensity = value;
 			refreshFlag = true;
 			//needUpdateShader = true;
@@ -282,7 +284,7 @@ namespace Editor::Rendering {
 		MOON::DebugSettings::instance().addCallBack("roughnessMollificationAmt", "Default", [this](MOON::NodeBase* self) {
 			float value = self->getData<float>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.roughnessMollificationAmt = value;
 			refreshFlag = true;
 			//needUpdateShader = true;
@@ -371,7 +373,7 @@ void main()
 	void PathTraceRenderPass::UpdateGPUMaterial()
 	{
 		auto& view = GetService(Editor::Panels::SceneView);;
-		auto bvhService = view.GetScene()->GetBvhService();
+		auto bvhService = view.GetBvhService();
 		::Rendering::Settings::TextureDesc desc;
 		desc.isTextureBuffer = true;
 		desc.internalFormat = ::Rendering::Settings::EInternalFormat::RGB32F;
@@ -399,7 +401,7 @@ void main()
 	}
 	void PathTraceRenderPass::UpdateGPUDataBuffers() {
 		auto& view = GetService(Editor::Panels::SceneView);;
-		auto bvhService = view.GetScene()->GetBvhService();
+		auto bvhService = view.GetBvhService();
 		glPixelStorei(GL_PACK_ALIGNMENT, 1);
 
 		// BVH Texture
@@ -557,7 +559,7 @@ void main()
 	void PathTraceRenderPass::UpdateTriangleInfoBuffer()
 	{
 		auto& view = GetService(Editor::Panels::SceneView);;
-		auto bvhService = view.GetScene()->GetBvhService();
+		auto bvhService = view.GetBvhService();
 		glPixelStorei(GL_PACK_ALIGNMENT, 1);
 
 		// MeshTriangleInfo Texture
@@ -605,7 +607,7 @@ void main()
 
 
 		auto& view = GetService(Editor::Panels::SceneView);;
-		auto bvhService = view.GetScene()->GetBvhService();
+		auto bvhService = view.GetBvhService();
 		//分析renderOptions添加向源码中预定义宏
 		std::string pathtraceDefines = "";
 		std::string tonemapDefines = "";
@@ -775,7 +777,7 @@ void main()
 		currentBuffer = 0;
 		frameCounter = 1;
 		auto& view = GetService(Editor::Panels::SceneView);;
-		auto bvhService = view.GetScene()->GetBvhService();
+		auto bvhService = view.GetBvhService();
 		auto [w, h] = view.GetSafeSize();
 		renderSize = { static_cast<float>(w) ,static_cast<float>(h) };
 		windowSize = renderSize;
@@ -801,7 +803,7 @@ void main()
 	}
 	void PathTraceRenderPass::Draw(::Rendering::Data::PipelineState p_pso)
 	{
-		auto bvhService= GetService(Editor::Panels::SceneView).GetScene()->GetBvhService();
+		auto bvhService= GetService(Editor::Panels::SceneView).GetBvhService();
 		if (bvhService->isDirty) {
 			bvhService->isDirty = false;
 			refreshFlag = true;
@@ -826,7 +828,7 @@ void main()
 	void PathTraceRenderPass::Update() {
 		auto& view = GetService(Editor::Panels::SceneView);
 		auto camera=view.GetCamera();
-		auto bvhService = view.GetScene()->GetBvhService();
+		auto bvhService = view.GetBvhService();
 		// The per-mesh BVHs and the buffers the shader traces are the ray tracing's own
 		// data: they are built here, on the first frame after the scene changed, rather
 		// than with the scene's BVHs - a load has no reason to pay for a feature that may
@@ -1088,7 +1090,7 @@ void main()
     }
 	void PathTraceRenderPass::Render() {
 		auto& view = GetService(Editor::Panels::SceneView);;
-		auto bvhService = view.GetScene()->GetBvhService();
+		auto bvhService = view.GetBvhService();
 		if (!refreshFlag && bvhService->renderOptions.maxSpp != -1 && sampleCounter >= bvhService->renderOptions.maxSpp)
 			return;
 		if (refreshFlag)
@@ -1144,7 +1146,7 @@ void main()
 	void PathTraceRenderPass::Present() {
 		glViewport(0, 0, windowSize.x , windowSize.y);
 		auto& view = GetService(Editor::Panels::SceneView);;
-		auto bvhService = view.GetScene()->GetBvhService();
+		auto bvhService = view.GetBvhService();
 		auto& mssaaframebuffer = m_renderer.GetFrameDescriptor().outputMsaaBuffer.value();
 		mssaaframebuffer.Bind();
 		Maths::FVector3 equ = {0,1,-200};

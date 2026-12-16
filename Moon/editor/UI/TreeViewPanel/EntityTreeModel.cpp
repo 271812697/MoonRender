@@ -1,8 +1,8 @@
-#include "EntityTreeModel.h"
+﻿#include "EntityTreeModel.h"
 #include "editor/Language.h"
 #include "Core/Global/ServiceLocator.h"
 #include "core/component/CTopoShape.h"
-#include "Core/SceneSystem/Scene.h"
+#include "Ecs/Scene.h"
 #include "renderer/Context.h"
 #include "treeViewpanel.h"
 #include "Sketcher/SketcherObj.h"
@@ -25,7 +25,7 @@ namespace MOON {
 	namespace
 	{
 		/** The scene the tree is showing. The rows read everything they display through it. */
-		Core::SceneSystem::Scene* CurrentScene()
+		Ecs::Scene* CurrentScene()
 		{
 			return GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
 		}
@@ -35,7 +35,7 @@ namespace MOON {
 		 * and the row is the one place the name lives (stage C of docs/FeatureRebuild.md). */
 		std::string EntityName(::Ecs::Entity p_entity)
 		{
-			Core::SceneSystem::Scene* scene = CurrentScene();
+			Ecs::Scene* scene = CurrentScene();
 			if (scene == nullptr || p_entity.isNull())
 			{
 				return {};
@@ -45,7 +45,7 @@ namespace MOON {
 
 		std::string EntityTag(::Ecs::Entity p_entity)
 		{
-			Core::SceneSystem::Scene* scene = CurrentScene();
+			Ecs::Scene* scene = CurrentScene();
 			if (scene == nullptr || p_entity.isNull())
 			{
 				return {};
@@ -55,20 +55,20 @@ namespace MOON {
 
 		bool EntityIsActive(::Ecs::Entity p_entity)
 		{
-			Core::SceneSystem::Scene* scene = CurrentScene();
+			Ecs::Scene* scene = CurrentScene();
 			if (scene == nullptr || p_entity.isNull())
 			{
 				return false;
 			}
-			::Ecs::EntityInfoManager& infos = scene->GetEntityInfoManager();
+			::Ecs::EntityInfoManager& infos = scene->GetManagers().GetEntityInfoManager();
 			return infos.HasComponent(p_entity) && infos.IsActive(p_entity);
 		}
 
 		/** The transform column: the tree's hierarchy is the one the transform manager holds. */
 		::Ecs::TransformManager* Transforms()
 		{
-			Core::SceneSystem::Scene* scene = CurrentScene();
-			return scene != nullptr ? &scene->GetTransformManager() : nullptr;
+			Ecs::Scene* scene = CurrentScene();
+			return scene != nullptr ? &scene->GetManagers().GetTransformManager() : nullptr;
 		}
 
 		::Ecs::TransformManager::Instance InstanceOf(::Ecs::Entity p_entity)
@@ -358,7 +358,7 @@ namespace MOON {
 	}
 	void EntityTreeModel::onSceneRootChange()
 	{
-		Core::SceneSystem::Scene* scene = CurrentScene();
+		Ecs::Scene* scene = CurrentScene();
 		if (scene == nullptr) {
 			return;
 		}
@@ -523,7 +523,7 @@ namespace MOON {
 				// The eye below the row's name. The flag is the entity's own row, and the
 				// descendants follow it - that is what Actor::SetActive meant (stage C of
 				// docs/FeatureRebuild.md), now done from the rows.
-				Core::SceneSystem::Scene* scene = CurrentScene();
+				Ecs::Scene* scene = CurrentScene();
 				if (scene != nullptr) {
 					::Ecs::SetActiveRecursive(*scene, entity, checked);
 					// Walk up the hierarchy and refresh the TopoShape render buffer whenever any
@@ -988,7 +988,7 @@ namespace MOON {
 			// By entity, like the read side: the row is what the tree shows, and the editor object
 			// behind it is only how it is drawn (stage C of docs/FeatureRebuild.md).
 			const ::Ecs::Entity entity = getEntityFromItem(itemFromIndex(index));
-			Core::SceneSystem::Scene* scene = CurrentScene();
+			Ecs::Scene* scene = CurrentScene();
 			if (!entity.isNull() && scene != nullptr) {
 				const std::string wanted = value.toString().trimmed().toStdString();
 				if (wanted.empty() || wanted == Ecs::NameOf(*scene, entity)) {

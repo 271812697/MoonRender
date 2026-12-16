@@ -1,4 +1,4 @@
-#include "editor/UI/TaskPanel/DatumLineTask.h"
+﻿#include "editor/UI/TaskPanel/DatumLineTask.h"
 #include "Widgets/SliderFloatProperty.h"
 #include "Widgets/FVec3Property.h"
 #include "feature/Feature.h"
@@ -12,7 +12,10 @@
 #include "core/log.h"
 #include "renderer/SceneView.h"
 #include "editor/UI/TreeViewPanel/treesync.h"
+#include <Core/Engine.h>
 #include <Core/Global/ServiceLocator.h>
+#include <Core/SceneSystem/SceneUtils.h>
+#include "renderer/Context.h"
 #include <Maths/FVector3.h>
 
 namespace MOON
@@ -189,14 +192,16 @@ namespace MOON
 
 		auto& view = GetService(Editor::Panels::SceneView);
 		auto scene = view.GetScene();
+		Core::Engine& engine = GetService(Editor::Core::Context).engine;
 		// The preview is an entity drawn through a topology shape: the shape is the context's,
 		// keyed by entity (stage C of docs/FeatureRebuild.md).
 		::Ecs::Entity preview = scene->FindEntityByName("DatumLinePreview");
 		if (preview.isNull()) {
-			preview = scene->CreateEntity("DatumLinePreview", "TopoShape");
+			preview = engine.CreateEntity("DatumLinePreview", "TopoShape");
+			scene->AddEntity(preview);
 		}
 		auto* topoComp = MOON::EcsContext::Instance().EnsureTopoShape(
-			*scene, preview, "DatumLinePreview");
+			engine, *scene, preview, "DatumLinePreview");
 		if (topoComp == nullptr) {
 			CORE_ERROR("[DatumLine] the preview shape could not be made");
 			return;
@@ -215,7 +220,8 @@ namespace MOON
 		::Ecs::Entity const preview = scene->FindEntityByName("DatumLinePreview");
 		if (!preview.isNull()) {
 			GetTreeViewSync.Remove(preview);
-			scene->RemoveEntity(preview);
+			Core::SceneSystem::DestroyEntityTree(
+				GetService(Editor::Core::Context).engine, *scene, preview);
 		}
 	}
 

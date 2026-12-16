@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // CameraManager: the camera components of the new ECS.
 //
@@ -8,8 +8,8 @@
 // column. Entity -> Instance still comes from utils::SingleInstanceComponentManager.
 //
 //   Ecs::Entity e = scene.CreateEntity();
-//   scene.GetCameraManager().Create(e);
-//   scene.GetCameraManager().GetCamera(instance).CacheViewMatrix();
+//   scene.GetManagers().GetCameraManager().Create(e);
+//   scene.GetManagers().GetCameraManager().GetCamera(instance).CacheViewMatrix();
 
 #include <Ecs/Entity.h>
 #include <Ecs/TransformManager.h>

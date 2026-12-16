@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // ReflectionProbeManager: the reflection probe components of the new ECS.
 //
@@ -10,7 +10,7 @@
 // Create() is the only way in - an entity has a reflection probe because a manager made it one:
 //
 //   Ecs::Entity e = world.CreateEntityWithTransform();
-//   auto& manager = world.GetReflectionProbeManager();
+//   auto& manager = world.GetManagers().GetReflectionProbeManager();
 //   manager.Create(e);
 //   auto& probe = manager.GetData(manager.GetInstance(e));
 //   probe.SetRefreshMode(Ecs::ReflectionProbeData::ERefreshMode::ON_DEMAND);

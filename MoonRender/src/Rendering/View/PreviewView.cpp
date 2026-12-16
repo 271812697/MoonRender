@@ -10,6 +10,8 @@
 #include <Ecs/RenderableOps.h>
 #include <Ecs/LightManager.h>
 #include <Ecs/PostProcessManager.h>
+#include <Core/Engine.h>
+#include <Core/SceneSystem/SceneDefaults.h>
 #include <Core/Rendering/PostProcess/BloomEffect.h>
 #include <Core/Rendering/PostProcess/AutoExposureEffect.h>
 #include <Core/Rendering/PostProcess/TonemappingEffect.h>
@@ -501,9 +503,10 @@ namespace
 	}
 }
 
-Editor::Panels::PreviewView::PreviewView(::Rendering::Context::Driver& p_driver, Ecs::ManagerSet& p_managers) :
+Editor::Panels::PreviewView::PreviewView(::Rendering::Context::Driver& p_driver, ::Core::Engine& p_engine) :
 	AViewControllable("PreviewView", p_driver),
-	m_scene(p_managers)
+	m_engine(p_engine),
+	m_scene(p_engine.GetManagers())
 {
 	// The scene view's renderer, not a preview one: the material is drawn by the code that draws
 	// it in the scene. A difference on screen is then the material's, and not a second renderer's.
@@ -658,7 +661,7 @@ void Editor::Panels::PreviewView::BuildPreviewMesh()
 		const float scale = extent > 1.0e-4f ? 2.0f / extent : 1.0f;
 		const Maths::FVector3 center = (bounds.pmin + bounds.pmax) * 0.5f;
 
-		Ecs::TransformManager& transforms = m_scene.GetTransformManager();
+		Ecs::TransformManager& transforms = m_scene.GetManagers().GetTransformManager();
 		Ecs::TransformManager::Instance const instance = transforms.GetInstance(m_previewActor);
 		transforms.SetLocalScale(instance, { scale, scale, scale });
 		// Put the mesh's centre at the orbit centre, so orbiting turns around the object.
@@ -674,22 +677,30 @@ void Editor::Panels::PreviewView::BuildPreviewMesh()
 
 void Editor::Panels::PreviewView::BuildScene()
 {
+	// Every preview entity is made by the engine and entered in the view's own scene.
+	auto const createEntity = [this](const std::string& p_name, const std::string& p_tag = {})
+	{
+		::Ecs::Entity const entity = m_engine.CreateEntity(p_name, p_tag);
+		m_scene.AddEntity(entity);
+		return entity;
+	};
+
 	// The entity that shows the material. The model goes on its renderable row first (stage S6:
 	// the row, not a component), the material renderer reads it while constructing.
-	m_previewActor = m_scene.CreateEntity("Preview Target");
+	m_previewActor = createEntity("Preview Target");
 	Ecs::SetModel(m_scene, m_previewActor, m_previewModel.get());
 	Ecs::EnsureMaterials(m_scene, m_previewActor);
 
 	// The rig the scene view builds around its focus (see SceneView::Update): a key, a fill and
 	// two rims, plus a head light on the camera. Only the intensities live here - the positions
 	// are recomputed around the camera in UpdateLightRig.
-	auto addPointLight = [this](const char* p_name, float p_intensity)
+	auto addPointLight = [this, &createEntity](const char* p_name, float p_intensity)
 	{
-		::Ecs::Entity const entity = m_scene.CreateEntity(p_name);
+		::Ecs::Entity const entity = createEntity(p_name);
 		// A light is a row of the scene's LightManager (stage S6 of docs/FeatureRebuild.md): the
 		// component class that used to make one, and carried its type, is gone.
-		Ecs::LightManager& lights = m_scene.GetLightManager();
-		lights.Create(entity, m_scene.GetTransformManager());
+		Ecs::LightManager& lights = m_scene.GetManagers().GetLightManager();
+		lights.Create(entity, m_scene.GetManagers().GetTransformManager());
 		::Rendering::Entities::Light& light = lights.GetLight(lights.GetInstance(entity));
 		light.type = ::Rendering::Settings::ELightType::POINT;
 		light.intensity = p_intensity;
@@ -714,11 +725,11 @@ void Editor::Panels::PreviewView::BuildScene()
 	// The directional light every viewport scene starts with, so the default shading direction
 	// matches the viewport's. It does not cast shadows here: the preview has no scene to receive
 	// them, and its shadow map only produced self-shadowing acne on the ball (black speckles).
-	m_scene.AddDefaultLights();
+	::Core::SceneSystem::AddDefaultLights(m_engine, m_scene);
 	::Ecs::Entity const defaultLight = m_scene.FindEntityByTag("DirectionalLight");
 	if (!defaultLight.isNull())
 	{
-		Ecs::LightManager& lights = m_scene.GetLightManager();
+		Ecs::LightManager& lights = m_scene.GetManagers().GetLightManager();
 		if (lights.HasComponent(defaultLight))
 		{
 			Rendering::Entities::Light& light =
@@ -731,14 +742,14 @@ void Editor::Panels::PreviewView::BuildScene()
 			light.intensity = 0.87f;
 			light.color = { 1.0f, 0.912f, 0.787f };
 			light.castShadows = false;
-			Ecs::TransformManager& transforms = m_scene.GetTransformManager();
+			Ecs::TransformManager& transforms = m_scene.GetManagers().GetTransformManager();
 			transforms.SetLocalRotation(transforms.GetInstance(defaultLight),
 				Maths::FQuaternion::LookAt({ -0.35f, -0.85f, -0.55f }, { 0.0f, 1.0f, 0.0f }));
 		}
 	}
 	// Tone mapping, gamma correction and the rest of the stack: without it the frame would
 	// leave the view linear, and the preview would not look like the viewport.
-	m_scene.AddDefaultPostProcessStack();
+	::Core::SceneSystem::AddDefaultPostProcessStack(m_engine, m_scene);
 
 	// ...but with a fixed tone curve, not the viewport's adaptive one. Bloom and auto exposure
 	// react to what is being shown (a bright metal would drive the exposure and make every
@@ -750,7 +761,7 @@ void Editor::Panels::PreviewView::BuildScene()
 	{
 		// The stack is a row of the scene's PostProcessManager, keyed by the entity (stage S6 of
 		// docs/FeatureRebuild.md): no component to ask for it.
-		Ecs::PostProcessManager& stacks = m_scene.GetPostProcessManager();
+		Ecs::PostProcessManager& stacks = m_scene.GetManagers().GetPostProcessManager();
 		if (stacks.HasComponent(stackEntity))
 		{
 			::Core::Rendering::PostProcess::PostProcessStack& stack =
@@ -846,7 +857,7 @@ void Editor::Panels::PreviewView::UpdateLightRig()
 			std::cos(elevation) * std::cos(azimuth) };
 
 		const Maths::FVector3 world = Maths::FMatrix4::MulPoint(cameraToWorld, direction * distance);
-		Ecs::TransformManager& transforms = m_scene.GetTransformManager();
+		Ecs::TransformManager& transforms = m_scene.GetManagers().GetTransformManager();
 		transforms.SetWorldPosition(transforms.GetInstance(p_light), world - cameraPosition);
 	};
 
@@ -858,7 +869,7 @@ void Editor::Panels::PreviewView::UpdateLightRig()
 	place(m_rimLightLeft, 0.0f, -110.0f);
 	if (!m_headLight.isNull())
 	{
-		Ecs::TransformManager& transforms = m_scene.GetTransformManager();
+		Ecs::TransformManager& transforms = m_scene.GetManagers().GetTransformManager();
 		transforms.SetWorldPosition(transforms.GetInstance(m_headLight), cameraPosition);
 	}
 }
@@ -954,7 +965,19 @@ Editor::Panels::EPreviewMesh Editor::Panels::PreviewView::GetPreviewMesh() const
 	return m_material;
 }
 
-::Core::SceneSystem::Scene* Editor::Panels::PreviewView::GetScene()
+::Ecs::Scene* Editor::Panels::PreviewView::GetScene()
 {
 	return &m_scene;
+}
+
+Editor::Panels::PreviewView::~PreviewView()
+{
+	// The preview's entities are the engine's rows; destroying the view takes them with it,
+	// the way the old private Scene destructor did.
+	std::vector<::Ecs::Entity> const entities = m_scene.GetEntities();
+	for (::Ecs::Entity const entity : entities)
+	{
+		m_engine.DestroyEntity(entity);
+	}
+	m_scene.Clear();
 }

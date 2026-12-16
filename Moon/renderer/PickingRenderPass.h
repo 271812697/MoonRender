@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include <Rendering/Data/BufferObject.h>
 #include <Rendering/Data/PipelineState.h>
 #include <atomic>
@@ -64,7 +64,7 @@ namespace Editor::Rendering
 		 *         the picked pixel contained nothing (background / no gizmo).
 		 */
 		bool TryConsumePick(
-			const ::Core::SceneSystem::Scene& p_scene,
+			const ::Ecs::Scene& p_scene,
 			PickHit& p_outHit,
 			uint32_t& p_outX,
 			uint32_t& p_outY
@@ -73,7 +73,7 @@ namespace Editor::Rendering
 		PickPassOption& GetPickPassOption();
 	private:
 		PickingResult DecodePickResult(
-			const ::Core::SceneSystem::Scene& p_scene,
+			const ::Ecs::Scene& p_scene,
 			const uint8_t p_pixel[4],
 			bool& p_isSelected
 		);
@@ -90,7 +90,7 @@ namespace Editor::Rendering
 		void IssuePickReadback();
 
 		virtual void Draw(::Rendering::Data::PipelineState p_pso) override;
-		void DrawPickableModels(::Rendering::Data::PipelineState p_pso, ::Core::SceneSystem::Scene& p_scene);
+		void DrawPickableModels(::Rendering::Data::PipelineState p_pso, ::Ecs::Scene& p_scene);
 	private:
 		::Rendering::Data::Framebuffer m_actorPickingFramebuffer;
 		::Core::Resources::MaterialAsset m_actorPickingFallbackMaterial;

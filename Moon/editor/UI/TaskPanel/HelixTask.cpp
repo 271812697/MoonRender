@@ -1,4 +1,4 @@
-#include "editor/UI/TaskPanel/HelixTask.h"
+﻿#include "editor/UI/TaskPanel/HelixTask.h"
 
 #include "editor/UI/PropertyPanel/Collapsiblegroupboxwidget.h"
 #include "feature/FeatureLinks.h"
@@ -486,7 +486,7 @@ namespace MOON
 				HelixAxisModeLabel(FeatureOps::HelixAxisModeOf(helix)));
 			return;
 		}
-		Core::SceneSystem::Scene* scene = GetSceneView.GetScene();
+		Ecs::Scene* scene = GetSceneView.GetScene();
 		if (scene == nullptr) {
 			return;
 		}

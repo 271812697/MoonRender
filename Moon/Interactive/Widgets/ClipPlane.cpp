@@ -1,4 +1,5 @@
-#include "Interactive/Widgets/ClipPlane.h"
+﻿#include "Interactive/Widgets/ClipPlane.h"
+#include <Core/SceneSystem/BvhService.h>
 #include "Interactive/Im3DRenderer.h"
 #include "Interactive/MathUtil/MathUtil.h"
 #include "renderer/SceneView.h"
@@ -188,8 +189,11 @@ class ClipPlane::ClipPlaneInternal {
 	void ClipPlane::onSetActive(bool flag)
 	{
 		if (flag) {
-			 auto center=m_sceneView->GetScene()->GetSceneBoundingBox().center();
-			 m_internal->center = Eigen::Vector3f(center.x,center.y,center.z);
+			auto* bvhService = m_sceneView != nullptr ? m_sceneView->GetBvhService() : nullptr;
+			if (bvhService != nullptr) {
+				auto center = bvhService->GetSceneBoundingBox().center();
+				m_internal->center = Eigen::Vector3f(center.x, center.y, center.z);
+			}
 		}
 	}
 

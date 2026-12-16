@@ -3,9 +3,7 @@
 
 #include <Ecs/Entity.h>
 
-namespace Core::SceneSystem {
-	class Scene;
-}
+namespace Ecs { class Scene; }
 namespace MOON
 {
 	class TreeViewPanel;

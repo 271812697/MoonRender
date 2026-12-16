@@ -1,12 +1,13 @@
 ﻿#include <tracy/Tracy.hpp>
 #include "TopoShape.h"
-#include "Core/SceneSystem/Scene.h"
+#include "Ecs/Scene.h"
 #include "feature/Feature.h"
 #include "feature/FeatureOps.h"
 #include <Ecs/RenderableOps.h>
 #include "core/component/CTopoShape.h"
 #include "core/JobSystem.h"
 #include "io_occ_step.h"
+#include <Core/Engine.h>
 #include <Core/ResourceManagement/ShaderManager.h>
 
 #include "core/Global/ServiceLocator.h"
@@ -135,7 +136,9 @@ namespace MOON {
 			return true;
 		}
 
-        void ReadSTEP(const char* filePath, Core::SceneSystem::Scene* scene) {
+        void ReadSTEP(const char* filePath, Core::Engine& engine, Ecs::Scene* scene) {
+            (void)engine;
+            (void)scene;
             auto topoActor = new Feature("Feature", "Feature");
             // Where the shape came from is what a document writes for it: a shape on its
             // own is not something a document can hold, so the file is kept on the
@@ -177,7 +180,7 @@ namespace MOON {
 
 			return tempMat;
 		}
-        void IO::ReadSTEPBin(const char* filePath, Core::SceneSystem::Scene* scene)
+        void IO::ReadSTEPBin(const char* filePath, Core::Engine& engine, Ecs::Scene* scene)
         {
 			std::string  path(filePath);
 			std::vector<LoadedDomain> domains;
@@ -185,11 +188,13 @@ namespace MOON {
 				std::cout << "[Mesh] ????: " << path << std::endl;
 				return;
 			}
-			::Ecs::Entity const parent = scene->CreateEntity("");
+			::Ecs::Entity const parent = engine.CreateEntity("");
+			scene->AddEntity(parent);
 			GetTreeViewSync.Add(parent);
 			if (domains.size() > 0) {
 				for (int i = 0;i < domains.size();i++) {
-					::Ecs::Entity const actor = scene->CreateEntity("Domain_" + std::to_string(i));
+					::Ecs::Entity const actor = engine.CreateEntity("Domain_" + std::to_string(i));
+					scene->AddEntity(actor);
 					Ecs::SetParent(*scene, actor, parent);
 					auto faceModel = new ::Rendering::Resources::Model(std::string("_faceModel") + std::to_string(i));
 

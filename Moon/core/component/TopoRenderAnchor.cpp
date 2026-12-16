@@ -1,5 +1,6 @@
-#include "core/component/TopoRenderAnchor.h"
+﻿#include "core/component/TopoRenderAnchor.h"
 
+#include <Core/Engine.h>
 #include "core/component/CTopoShape.h"
 
 #include <Ecs/MaterialOps.h>
@@ -7,7 +8,7 @@
 #include <Core/Global/ServiceLocator.h>
 #include <Core/ResourceManagement/MaterialManager.h>
 #include <Core/ResourceManagement/ModelManager.h>
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
 #include <Ecs/EntityInfoManager.h>
 #include <Ecs/EntityInfoOps.h>
 
@@ -36,7 +37,7 @@ namespace
 		const std::string& p_ownerName,
 		const char* p_layer,
 		const std::string& p_modelName,
-		Core::SceneSystem::Scene& p_scene,
+		Ecs::Scene& p_scene,
 		::Ecs::Entity p_anchor)
 	{
 		auto* model = new ::Rendering::Resources::Model(p_modelName);
@@ -59,14 +60,21 @@ namespace MOON
 		 * materials. File-local: what the callers ask for is EnsureForEntity, which is
 		 * idempotent; this is the "make them" half of it. */
 		Anchor MakeAnchor(
-			Core::SceneSystem::Scene& p_scene,
+			Core::Engine& p_engine,
+			Ecs::Scene& p_scene,
 			::Ecs::Entity p_owner,
 			const std::string& p_name)
 		{
+			const auto createChild = [&p_engine, &p_scene](const char* p_childName)
+			{
+				::Ecs::Entity const child = p_engine.CreateEntity(p_childName);
+				p_scene.AddEntity(child);
+				return child;
+			};
 			Anchor anchor;
-			anchor.faces = p_scene.CreateEntity(kFacesName);
-			anchor.edges = p_scene.CreateEntity(kEdgesName);
-			anchor.vertices = p_scene.CreateEntity(kVerticesName);
+			anchor.faces = createChild(kFacesName);
+			anchor.edges = createChild(kEdgesName);
+			anchor.vertices = createChild(kVerticesName);
 
 			// The Face/Edge/Vertex children are render anchors holding the batched meshes. They
 			// stay visible in the TreeView so the user can select them to hide or show the whole
@@ -75,7 +83,7 @@ namespace MOON
 			// name (see LayerOf) - no component is made for it.
 			// The children are rows now: the tag is the info manager, the parent the transform
 			// manager (stage C of docs/FeatureRebuild.md).
-			::Ecs::EntityInfoManager& infos = p_scene.GetEntityInfoManager();
+			::Ecs::EntityInfoManager& infos = p_scene.GetManagers().GetEntityInfoManager();
 			for (const ::Ecs::Entity child : { anchor.faces, anchor.edges, anchor.vertices })
 			{
 				infos.SetTag(child, "TopoRender");
@@ -121,7 +129,8 @@ namespace MOON
 			return anchor;
 		}
 		Anchor EnsureForEntity(
-			Core::SceneSystem::Scene& p_scene,
+			Core::Engine& p_engine,
+			Ecs::Scene& p_scene,
 			::Ecs::Entity p_entity,
 			const std::string& p_name)
 		{
@@ -136,10 +145,10 @@ namespace MOON
 			{
 				return existing;
 			}
-			return MakeAnchor(p_scene, p_entity, p_name);
+			return MakeAnchor(p_engine, p_scene, p_entity, p_name);
 		}
 
-		void ClearModels(Core::SceneSystem::Scene& p_scene, Anchor const& p_anchor)
+		void ClearModels(Ecs::Scene& p_scene, Anchor const& p_anchor)
 		{
 			for (const ::Ecs::Entity child : { p_anchor.faces, p_anchor.edges, p_anchor.vertices })
 			{
@@ -154,7 +163,7 @@ namespace MOON
 			}
 		}
 
-		Anchor Of(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+		Anchor Of(Ecs::Scene& p_scene, ::Ecs::Entity p_entity)
 		{
 			// The children are found by name in the transform hierarchy, and what Anchor carries
 			// is their entities (the tree and the picking pass work with those).
@@ -164,7 +173,7 @@ namespace MOON
 			{
 				return anchor;
 			}
-			::Ecs::EntityInfoManager& infos = p_scene.GetEntityInfoManager();
+			::Ecs::EntityInfoManager& infos = p_scene.GetManagers().GetEntityInfoManager();
 			for (const ::Ecs::Entity child : ::Ecs::ChildrenOf(p_scene, p_entity))
 			{
 				const std::string& name = infos.GetName(child);
@@ -185,7 +194,7 @@ namespace MOON
 		}
 
 		bool LayerOf(
-			Core::SceneSystem::Scene& p_scene,
+			Ecs::Scene& p_scene,
 			::Ecs::Entity p_entity,
 			ELayer& p_layer)
 		{
@@ -193,7 +202,7 @@ namespace MOON
 			// Of() finds them by them and the tree shows them. That keeps the layer in a row the
 			// engine already keeps per entity, instead of in a component object on an actor
 			// (docs/FeatureRebuild.md stage S6).
-			const std::string& name = p_scene.GetEntityInfoManager().GetName(p_entity);
+			const std::string& name = p_scene.GetManagers().GetEntityInfoManager().GetName(p_entity);
 			if (name == kFacesName)
 			{
 				p_layer = ELayer::Faces;

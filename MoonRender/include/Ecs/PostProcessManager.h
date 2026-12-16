@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // PostProcessManager: the post-process stack components of the new ECS.
 //
@@ -7,8 +7,8 @@
 // the object is move-only and bigger than a column entry.
 //
 //   Ecs::Entity e = world.CreateEntity();
-//   world.GetPostProcessManager().Create(e);
-//   world.GetPostProcessManager().GetStack(instance).Get<BloomEffect, BloomSettings>().enabled = true;
+//   world.GetManagers().GetPostProcessManager().Create(e);
+//   world.GetManagers().GetPostProcessManager().GetStack(instance).Get<BloomEffect, BloomSettings>().enabled = true;
 
 #include <Ecs/Entity.h>
 

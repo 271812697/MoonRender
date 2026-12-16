@@ -1,10 +1,12 @@
-#pragma once
+﻿#pragma once
 #include "treeViewpanel.h"
 #include "editor/Language.h"
 #include "editor/UI/TreeViewPanel/EntityTreeModel.h"
 #include "editor/UI/TreeViewPanel/EntityTreeStyle.h"
 #include "editor/UI/PropertyPanel/PropertyWidget.h"
 #include "Core/Global/ServiceLocator.h"
+#include <Core/Engine.h>
+#include <Core/SceneSystem/SceneUtils.h>
 #include "Core/SceneSystem/SceneManager.h"
 #include "Sketcher/SketcherObj.h"
 #include "Sketcher/SketcherObjManager.h"
@@ -19,7 +21,7 @@
 #include "core/JobSystem.h"
 #include "core/log.h"
 #include "renderer/SceneView.h"
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
 #include <Ecs/EntityInfoOps.h>
 #include <QFileSystemModel>
 #include <QAbstractItemModel>
@@ -74,7 +76,7 @@ namespace MOON {
 			if (scene == nullptr) {
 				return {};
 			}
-			::Ecs::TransformManager& transforms = scene->GetTransformManager();
+			::Ecs::TransformManager& transforms = scene->GetManagers().GetTransformManager();
 			const ::Ecs::TransformManager::Instance instance = transforms.GetInstance(p_entity);
 			if (instance == 0) {
 				return {};
@@ -515,12 +517,12 @@ namespace MOON {
 		// that hold the data (stage S6 of docs/FeatureRebuild.md): a camera and a reflection
 		// probe are rows there now, and the light/post process rows are what the components
 		// will become.
-		if (Core::SceneSystem::Scene* scene = GetService(Editor::Panels::SceneView).GetScene()) {
+		if (Ecs::Scene* scene = GetService(Editor::Panels::SceneView).GetScene()) {
 			const ::Ecs::Entity entity = p_entity;
-			if (scene->GetLightManager().HasComponent(entity)
-				|| scene->GetCameraManager().HasComponent(entity)
-				|| scene->GetPostProcessManager().HasComponent(entity)
-				|| scene->GetReflectionProbeManager().HasComponent(entity)) {
+			if (scene->GetManagers().GetLightManager().HasComponent(entity)
+				|| scene->GetManagers().GetCameraManager().HasComponent(entity)
+				|| scene->GetManagers().GetPostProcessManager().HasComponent(entity)
+				|| scene->GetManagers().GetReflectionProbeManager().HasComponent(entity)) {
 				return false;
 			}
 		}
@@ -549,12 +551,13 @@ namespace MOON {
 		}
 		// An ordinary actor - a light, an imported model - has nothing built on it, so it goes on
 		// its own. What hangs under it goes with it. All of it by entity (stage C of
-		// docs/FeatureRebuild.md): the scene removes the entity and destroys the object behind it,
-		// so nothing here has to hold the editor object.
+		// docs/FeatureRebuild.md): the engine destroys the rows and the id, and the scene only
+		// loses the membership, so nothing here has to hold the editor object.
 		auto scene = GetService(Editor::Panels::SceneView).GetScene();
 		GetTreeViewSync.Remove(entity);
 		if (scene != nullptr) {
-			scene->RemoveEntity(entity);
+			Core::SceneSystem::DestroyEntityTree(
+				GetService(Editor::Core::Context).engine, *scene, entity);
 		}
 		refreshSelectionAfterRemoval();
 	}

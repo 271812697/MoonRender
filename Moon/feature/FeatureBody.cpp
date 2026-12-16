@@ -10,7 +10,7 @@
 #include "Core/Global/ServiceLocator.h"
 #include "editor/UI/TreeViewPanel/treesync.h"
 #include "renderer/Context.h"
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
 #include <algorithm>
 #include <Standard_Failure.hxx>
 
@@ -118,10 +118,12 @@ namespace MOON {
 		// is made from the queue the viewport drains on its first frame instead, so the
 		// body is there at once and its node joins the tree a frame later.
 		if (Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>()) {
-			if (auto* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene()) {
+			auto& context = GetService(Editor::Core::Context);
+			if (auto* scene = context.sceneManager.GetCurrentScene()) {
 				// The body's own entity is its node's: the row in BodyManager is keyed by it
 				// (see docs/FeatureRebuild.md), so there is no separate actor pointer.
-				m_entity = scene->CreateEntity(p_name, "Body");
+				m_entity = context.engine.CreateEntity(p_name, "Body");
+				scene->AddEntity(m_entity);
 				MirrorToBodyData();
 				return;
 			}
@@ -135,9 +137,10 @@ namespace MOON {
 					continue;
 				}
 				if (body->m_entity.isNull()) {
-					if (auto* scene
-						= GetService(Editor::Core::Context).sceneManager.GetCurrentScene()) {
-						body->m_entity = scene->CreateEntity(body->m_name, "Body");
+					auto& context = GetService(Editor::Core::Context);
+					if (auto* scene = context.sceneManager.GetCurrentScene()) {
+						body->m_entity = context.engine.CreateEntity(body->m_name, "Body");
+						scene->AddEntity(body->m_entity);
 						body->MirrorToBodyData();
 						// It joins the tree here rather than where the body was made: the
 						// tree shows a body by its node, and until now there was none.
@@ -168,10 +171,11 @@ namespace MOON {
 		// by the static list dies during static teardown, after the editor's services may
 		// already be gone.
 		if (Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>()) {
-			if (auto* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene()) {
+			auto& context = GetService(Editor::Core::Context);
+			if (auto* scene = context.sceneManager.GetCurrentScene()) {
 				if (!m_entity.isNull() && scene->HasEntity(m_entity)) {
-					// Deferred: the node and everything under it goes on the scene's next frame.
-					scene->DelayDestroyEntity(m_entity);
+					// Deferred: the node and everything under it goes on the engine's next tick.
+					context.engine.DelayDestroyEntity(m_entity);
 				}
 			}
 		}
@@ -215,7 +219,7 @@ namespace MOON {
 		return m_name;
 	}
 
-	::Core::SceneSystem::Scene* FeatureBody::GetScene() const
+	::Ecs::Scene* FeatureBody::GetScene() const
 	{
 		return Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>()
 			? GetService(Editor::Core::Context).sceneManager.GetCurrentScene()
@@ -297,8 +301,8 @@ namespace MOON {
 		// The node is how the body appears in the scene and in the tree, so it is renamed along
 		// with the body: its name is the scene's info-manager row (stage C of
 		// docs/FeatureRebuild.md).
-		if (Core::SceneSystem::Scene* scene = GetScene(); scene != nullptr && !m_entity.isNull()) {
-			scene->GetEntityInfoManager().SetName(m_entity, p_name);
+		if (Ecs::Scene* scene = GetScene(); scene != nullptr && !m_entity.isNull()) {
+			scene->GetManagers().GetEntityInfoManager().SetName(m_entity, p_name);
 		}
 		MirrorToBodyData();
 	}

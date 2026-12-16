@@ -3,6 +3,9 @@
 #include "TopoShape.h"
 #include "core/EcsContext.h"
 #include "core/component/CTopoShape.h"
+#include <Core/Engine.h>
+#include <Core/SceneSystem/SceneUtils.h>
+#include "renderer/Context.h"
 #include "Core/Global/ServiceLocator.h"
 #include "core/ViewTool.h"
 #include "core/log.h"
@@ -141,17 +144,19 @@ namespace MOON {
 				mInternal->m_previewShape = feature->getPreviewShape();
 				auto& view = GetService(Editor::Panels::SceneView);
 				auto scene = view.GetScene();
+				Core::Engine& engine = GetService(Editor::Core::Context).engine;
 				if (mInternal->m_previewEntity.isNull()) {
 					// One preview entity at a time: an old one from a previous panel goes.
 					::Ecs::Entity const stale = scene->FindEntityByName("TopoShapePreview");
 					if (!stale.isNull()) {
-						scene->RemoveEntity(stale);
+						Core::SceneSystem::DestroyEntityTree(engine, *scene, stale);
 					}
 					mInternal->m_previewEntity =
-						scene->CreateEntity("TopoShapePreview", "TopoShape");
+						engine.CreateEntity("TopoShapePreview", "TopoShape");
+					scene->AddEntity(mInternal->m_previewEntity);
 				}
 				auto* topoComp = MOON::EcsContext::Instance().EnsureTopoShape(
-					*scene, mInternal->m_previewEntity, "TopoShapePreview");
+					engine, *scene, mInternal->m_previewEntity, "TopoShapePreview");
 				if (topoComp == nullptr) {
 					CORE_ERROR("[ShapeHelper] the preview shape could not be made");
 					return;
@@ -235,7 +240,8 @@ namespace MOON {
 			const ::Ecs::Entity preview = scene->FindEntityByName("TopoShapePreview");
 			if (!preview.isNull()) {
 				GetTreeViewSync.Remove(preview);
-				scene->RemoveEntity(preview);
+				Core::SceneSystem::DestroyEntityTree(
+					GetService(Editor::Core::Context).engine, *scene, preview);
 			}
 		}
 	}
@@ -263,7 +269,8 @@ namespace MOON {
 		auto preShape = scene != nullptr ? scene->FindEntityByName("TopoShapePreview") : ::Ecs::Entity{};
 		if (!preShape.isNull()) {
 			GetTreeViewSync.Remove(preShape);
-			scene->RemoveEntity(preShape);
+			Core::SceneSystem::DestroyEntityTree(
+				GetService(Editor::Core::Context).engine, *scene, preShape);
 		}
 	}
 	void ShapeHelper::rollBackToBase()

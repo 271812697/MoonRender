@@ -1,6 +1,6 @@
-#include <Ecs/MaterialOps.h>
+﻿#include <Ecs/MaterialOps.h>
 
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
 
 #include <Rendering/Data/MaterialInstance.h>
 
@@ -12,15 +12,15 @@ namespace Ecs
 		 * the row when it was added to an actor, so a shape (and the skybox, and the atmosphere)
 		 * always had one; a mutator that only looked it up silently did nothing, and a drawable
 		 * without a material is invisible (stage C of docs/FeatureRebuild.md). */
-		MaterialData* WritableMaterials(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+		MaterialData* WritableMaterials(Ecs::Scene& p_scene, Entity p_entity)
 		{
 			const MaterialManager::Instance instance = EnsureMaterials(p_scene, p_entity);
-			return instance != 0 ? &p_scene.GetMaterialRendererManager().Get(instance) : nullptr;
+			return instance != 0 ? &p_scene.GetManagers().GetMaterialManager().Get(instance) : nullptr;
 		}
 	}
-	MaterialManager::Instance EnsureMaterials(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+	MaterialManager::Instance EnsureMaterials(Ecs::Scene& p_scene, Entity p_entity)
 	{
-		MaterialManager& materials = p_scene.GetMaterialRendererManager();
+		MaterialManager& materials = p_scene.GetManagers().GetMaterialManager();
 		if (!materials.HasComponent(p_entity))
 		{
 			materials.Create(p_entity);
@@ -28,22 +28,22 @@ namespace Ecs
 		return materials.GetInstance(p_entity);
 	}
 
-	MaterialData* MaterialsOf(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+	MaterialData* MaterialsOf(Ecs::Scene& p_scene, Entity p_entity)
 	{
-		MaterialManager& materials = p_scene.GetMaterialRendererManager();
+		MaterialManager& materials = p_scene.GetManagers().GetMaterialManager();
 		const MaterialManager::Instance instance = materials.GetInstance(p_entity);
 		return instance != 0 ? &materials.Get(instance) : nullptr;
 	}
 
 	::Rendering::Data::MaterialInstance* MaterialAtIndex(
-		Core::SceneSystem::Scene& p_scene, Entity p_entity, uint8_t p_index)
+		Ecs::Scene& p_scene, Entity p_entity, uint8_t p_index)
 	{
 		MaterialData* data = MaterialsOf(p_scene, p_entity);
 		return data != nullptr ? data->materials.at(p_index) : nullptr;
 	}
 
 	void SetMaterialInstanceAtIndex(
-		Core::SceneSystem::Scene& p_scene,
+		Ecs::Scene& p_scene,
 		Entity p_entity,
 		uint8_t p_index,
 		std::unique_ptr<::Rendering::Data::MaterialInstance> p_instance)
@@ -58,7 +58,7 @@ namespace Ecs
 	}
 
 	void FillWithMaterial(
-		Core::SceneSystem::Scene& p_scene,
+		Ecs::Scene& p_scene,
 		Entity p_entity,
 		::Rendering::Data::MaterialInstance& p_material)
 	{
@@ -72,7 +72,7 @@ namespace Ecs
 	}
 
 	void SetMaterialAtIndex(
-		Core::SceneSystem::Scene& p_scene,
+		Ecs::Scene& p_scene,
 		Entity p_entity,
 		uint8_t p_index,
 		::Rendering::Data::MaterialInstance& p_material)
@@ -84,7 +84,7 @@ namespace Ecs
 	}
 
 	void FillWithMaterialInstance(
-		Core::SceneSystem::Scene& p_scene,
+		Ecs::Scene& p_scene,
 		Entity p_entity,
 		std::unique_ptr<::Rendering::Data::MaterialInstance> p_instance)
 	{
@@ -101,7 +101,7 @@ namespace Ecs
 		}
 	}
 
-	void RemoveMaterialAtIndex(Core::SceneSystem::Scene& p_scene, Entity p_entity, uint8_t p_index)
+	void RemoveMaterialAtIndex(Ecs::Scene& p_scene, Entity p_entity, uint8_t p_index)
 	{
 		if (MaterialData* data = WritableMaterials(p_scene, p_entity))
 		{
@@ -113,7 +113,7 @@ namespace Ecs
 	}
 
 	void RemoveMaterialByInstance(
-		Core::SceneSystem::Scene& p_scene,
+		Ecs::Scene& p_scene,
 		Entity p_entity,
 		::Rendering::Data::MaterialInstance& p_instance)
 	{
@@ -129,7 +129,7 @@ namespace Ecs
 		}
 	}
 
-	void RemoveAllMaterials(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+	void RemoveAllMaterials(Ecs::Scene& p_scene, Entity p_entity)
 	{
 		if (MaterialData* data = WritableMaterials(p_scene, p_entity))
 		{
@@ -141,7 +141,7 @@ namespace Ecs
 	}
 
 	void SetVisibilityFlags(
-		Core::SceneSystem::Scene& p_scene,
+		Ecs::Scene& p_scene,
 		Entity p_entity,
 		::Core::Rendering::EVisibilityFlags p_flags)
 	{
@@ -152,14 +152,14 @@ namespace Ecs
 	}
 
 	::Core::Rendering::EVisibilityFlags VisibilityFlags(
-		Core::SceneSystem::Scene& p_scene, Entity p_entity)
+		Ecs::Scene& p_scene, Entity p_entity)
 	{
 		MaterialData* data = MaterialsOf(p_scene, p_entity);
 		return data != nullptr ? data->visibilityFlags : ::Core::Rendering::EVisibilityFlags::ALL;
 	}
 
 	bool HasVisibilityFlags(
-		Core::SceneSystem::Scene& p_scene,
+		Ecs::Scene& p_scene,
 		Entity p_entity,
 		::Core::Rendering::EVisibilityFlags p_flags)
 	{
@@ -167,7 +167,7 @@ namespace Ecs
 	}
 
 	void SetUserMatrixElement(
-		Core::SceneSystem::Scene& p_scene,
+		Ecs::Scene& p_scene,
 		Entity p_entity,
 		uint32_t p_row,
 		uint32_t p_column,
@@ -181,7 +181,7 @@ namespace Ecs
 	}
 
 	float UserMatrixElement(
-		Core::SceneSystem::Scene& p_scene,
+		Ecs::Scene& p_scene,
 		Entity p_entity,
 		uint32_t p_row,
 		uint32_t p_column)

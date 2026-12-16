@@ -1,4 +1,4 @@
-#include "feature/FeatureLinks.h"
+﻿#include "feature/FeatureLinks.h"
 
 #include "core/EcsContext.h"
 #include "feature/Feature.h"
@@ -8,7 +8,7 @@
 #include "feature/FeatureOps.h"
 #include "feature/FeatureOps.h"
 
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
 
 #include <vector>
 

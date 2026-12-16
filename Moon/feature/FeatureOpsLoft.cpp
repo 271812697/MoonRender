@@ -1,4 +1,4 @@
-// The loft, as an operation instead of a class.
+﻿// The loft, as an operation instead of a class.
 //
 // Same treatment as the thickness and the datum line (see FeatureOpsThickness.cpp and stage
 // "S5 wrap-up" of docs/FeatureRebuild.md): the object in the chain is a plain Feature whose
@@ -17,7 +17,7 @@
 #include "feature/FeatureOps.h"
 #include "feature/SubShapeRef.h"
 
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
 
 #include <BRepBuilderAPI_Sewing.hxx>
 #include <BRepClass3d_SolidClassifier.hxx>

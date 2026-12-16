@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // ManagerSet: the owner of the component managers, and the place entities are created.
 //
@@ -12,8 +12,8 @@
 //      that keeps the payloads - which read the transform row - safe).
 //
 // It is process-level, not per-scene: scenes are only sets of entities (see Scene.h), and an
-// entity can be in several of them. It belongs to whoever owns the engine - Core::Context in
-// this project - and a Scene holds a reference to it.
+// entity can be in several of them. Core::Engine owns it in this project (the editor-facing
+// entity lifecycle lives there), and a Scene holds a reference to it.
 //
 //   ManagerSet managers;
 //   Entity e = managers.CreateEntityWithTransform();

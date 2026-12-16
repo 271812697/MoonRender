@@ -898,7 +898,7 @@ namespace MOON {
         if (picked == nullptr || picked->isNull()) {
             return false;
         }
-        ::Core::SceneSystem::Scene* scene = m_sceneView->GetScene();
+        ::Ecs::Scene* scene = m_sceneView->GetScene();
         if (scene == nullptr || !scene->HasEntity(*picked)) { return false; }
         ::Ecs::Entity const pickedEntity = *picked;
 

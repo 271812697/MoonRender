@@ -1,19 +1,21 @@
 ﻿#include "core/ViewTool.h"
 #include "core/SelectionManager.h"
 #include "TopoShape.h"
+#include <Core/Engine.h>
 #include "Core/Global/ServiceLocator.h"
+#include "renderer/Context.h"
 #include "core/component/CTopoShape.h"
 #include "core/EcsContext.h"
 #include "renderer/SceneView.h"
 #include "feature/Feature.h"
 #include "feature/FeatureOps.h"
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
 #include <Ecs/EntityInfoManager.h>
 #include <Ecs/EntityInfoOps.h>
 namespace MOON {
 	namespace
 	{
-		Core::SceneSystem::Scene* CurrentScene()
+		Ecs::Scene* CurrentScene()
 		{
 			return GetService(Editor::Panels::SceneView).GetScene();
 		}
@@ -25,14 +27,14 @@ namespace MOON {
 		if (selectIds.empty()) {
 			return {};
 		}
-		Core::SceneSystem::Scene* scene = CurrentScene();
+		Ecs::Scene* scene = CurrentScene();
 		if (scene == nullptr) {
 			return {};
 		}
 		// A selection can outlive what it named - a feature that was deleted, a shape that was
 		// rebuilt - so the entity is only answered while the scene still has its row.
 		::Ecs::Entity const entity = selectIds.back().entity;
-		return scene->GetEntityInfoManager().HasComponent(entity) ? entity : ::Ecs::Entity{};
+		return scene->GetManagers().GetEntityInfoManager().HasComponent(entity) ? entity : ::Ecs::Entity{};
 	}
 	bool ViewTool::getSelectedTopoShape(std::vector<Part::TopoShape>& topo)
 	{
@@ -40,7 +42,7 @@ namespace MOON {
 		if (entity.isNull()) {
 			return false;
 		}
-		Core::SceneSystem::Scene* scene = CurrentScene();
+		Ecs::Scene* scene = CurrentScene();
 		if (scene == nullptr) {
 			return false;
 		}
@@ -102,7 +104,7 @@ namespace MOON {
 		std::vector<SelectID> const selectIds = SelectionManager::instance().getSelect();
 		subValues.clear();
 		subValues.reserve(selectIds.size());
-		Core::SceneSystem::Scene* scene = CurrentScene();
+		Ecs::Scene* scene = CurrentScene();
 		if (scene == nullptr) {
 			return false;
 		}
@@ -122,7 +124,7 @@ namespace MOON {
 		if (entity.isNull()) {
 			return false;
 		}
-		Core::SceneSystem::Scene* scene = CurrentScene();
+		Ecs::Scene* scene = CurrentScene();
 		if (scene == nullptr) {
 			return false;
 		}
@@ -142,15 +144,17 @@ namespace MOON {
 	}
 	::Ecs::Entity ViewTool::CreateTopoEntity(const Part::TopoShape& topoShape, const char* name )
 	{
-		Core::SceneSystem::Scene* scene = CurrentScene();
+		Ecs::Scene* scene = CurrentScene();
 		if (scene == nullptr) {
 			return {};
 		}
 		// An entity drawn through a topology shape: the shape is the context's, keyed by entity
 		// (stage C of docs/FeatureRebuild.md), so nothing here needs an editor object.
 		const std::string entityName = name != nullptr ? std::string(name) : std::string("TopoShape");
-		::Ecs::Entity const entity = scene->CreateEntity(entityName, "TopoShape");
-		if (auto* handle = MOON::EcsContext::Instance().EnsureTopoShape(*scene, entity, entityName)) {
+		Core::Engine& engine = GetService(Editor::Core::Context).engine;
+		::Ecs::Entity const entity = engine.CreateEntity(entityName, "TopoShape");
+		scene->AddEntity(entity);
+		if (auto* handle = MOON::EcsContext::Instance().EnsureTopoShape(engine, *scene, entity, entityName)) {
 			handle->GetTopoShape() = topoShape;
 			handle->discretizationShape();
 		}

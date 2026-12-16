@@ -1,4 +1,4 @@
-#include "Ecs/Scene.h"
+﻿#include "Ecs/Scene.h"
 
 namespace Ecs
 {
@@ -38,6 +38,59 @@ namespace Ecs
 	bool Scene::HasEntity(Entity e) const noexcept
 	{
 		return IsAlive(e) && m_entityIndex.find(e) != m_entityIndex.end();
+	}
+
+	Entity Scene::FindEntityByName(std::string_view p_name) const
+	{
+		EntityInfoManager const& infos = m_managers.GetEntityInfoManager();
+		for (Entity const entity : m_entities)
+		{
+			if (infos.HasComponent(entity) && std::string_view(infos.GetName(entity)) == p_name)
+			{
+				return entity;
+			}
+		}
+		return {};
+	}
+
+	Entity Scene::FindEntityByTag(std::string_view p_tag) const
+	{
+		EntityInfoManager const& infos = m_managers.GetEntityInfoManager();
+		for (Entity const entity : m_entities)
+		{
+			if (infos.HasComponent(entity) && std::string_view(infos.GetTag(entity)) == p_tag)
+			{
+				return entity;
+			}
+		}
+		return {};
+	}
+
+	::Rendering::Entities::Camera* Scene::FindMainCamera() const
+	{
+		CameraManager const& cameras = m_managers.GetCameraManager();
+		EntityInfoManager const& infos = m_managers.GetEntityInfoManager();
+		for (Entity const entity : m_entities)
+		{
+			CameraManager::Instance const instance = cameras.GetInstance(entity);
+			if (instance != 0 && infos.IsActive(entity))
+			{
+				return &cameras.GetCamera(instance);
+			}
+		}
+		return nullptr;
+	}
+
+	Entity Scene::EntityOfEntityIndex(uint32_t p_index) const
+	{
+		for (Entity const entity : m_entities)
+		{
+			if (IsAlive(entity) && GetEntityIndex(entity) == p_index)
+			{
+				return entity;
+			}
+		}
+		return {};
 	}
 
 	void Scene::Gc()

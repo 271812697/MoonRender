@@ -9,7 +9,8 @@ namespace Part {
 	class TopoShape;
 	class TopoShapeManager;
 }
-namespace Core::SceneSystem { class Scene; }
+namespace Core { class Engine; }
+namespace Ecs { class Scene; }
 namespace Core::ECS::Components
 {
 	/** The topology shape of an entity.
@@ -25,10 +26,10 @@ namespace Core::ECS::Components
 		/** The handle belongs to an entity of a scene (stage C of docs/FeatureRebuild.md): what it
 		 * used to ask the editor object - the scene, the name, the tag, the render anchors - it
 		 * asks the rows now, which is what makes the shape reachable from an entity alone. */
-		CTopoShape(::Ecs::Entity p_entity, Core::SceneSystem::Scene* p_scene);
+		CTopoShape(::Ecs::Entity p_entity, Core::Engine* p_engine, Ecs::Scene* p_scene);
 		~CTopoShape();
 		::Ecs::Entity GetEntity() const { return m_entity; }
-		Core::SceneSystem::Scene* GetScene() const { return m_scene; }
+		Ecs::Scene* GetScene() const { return m_scene; }
 		/** The name/tag of the entity, from the scene's row (see Ecs::EntityInfoOps). */
 		std::string GetName() const;
 		std::string GetTag() const;
@@ -73,7 +74,7 @@ namespace Core::ECS::Components
 		void OnUpdate(float p_deltaTime);
 		void OnStart();
 		/** Takes the row in the Moon-side manager and copies the staged state into it. */
-		void OnAttachToScene(Core::SceneSystem::Scene& p_scene);
+		void OnAttachToScene(Ecs::Scene& p_scene);
 		/** Copies the row back into the staging member and releases it. */
 		void OnDetachFromScene();
 		void updateChildBuffer();
@@ -121,7 +122,9 @@ namespace Core::ECS::Components
 		/** The entity this handle belongs to, and the scene it lives in (null while the shape is
 		 * staged outside one, e.g. a preview discretized before it joins). */
 		::Ecs::Entity m_entity;
-		Core::SceneSystem::Scene* m_scene = nullptr;
+		/// The engine that creates the render anchors/topology leaves through the scene.
+		Core::Engine* m_engine = nullptr;
+		Ecs::Scene* m_scene = nullptr;
 		Part::TopoShapeManager* m_manager = nullptr;
 		/// The row in m_manager. 0 while detached (then m_staging holds the state).
 		uint32_t m_instance = 0;
@@ -138,5 +141,5 @@ namespace MOON
 	 * is the only form there is: a caller that still holds an editor object passes its entity.
 	 * Declared here because every caller of the shape already includes this header. */
 	Core::ECS::Components::CTopoShape* TopoShapeHandleOf(
-		Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity);
+		Ecs::Scene& p_scene, ::Ecs::Entity p_entity);
 }

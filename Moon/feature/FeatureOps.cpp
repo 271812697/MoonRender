@@ -1,4 +1,4 @@
-#include "feature/FeatureOps.h"
+﻿#include "feature/FeatureOps.h"
 
 // The feature headers below carry a Part::TopoShape by value (their tool shape), so the
 // complete type has to come first - the same order the other feature sources use.
@@ -15,7 +15,7 @@
 #include "core/EcsContext.h"
 #include "core/component/CTopoShape.h"
 #include "core/component/TopoShapeManager.h"
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
 #include <Ecs/EntityInfoManager.h>
 #include <Ecs/TransformManager.h>
 #include "core/log.h"
@@ -282,11 +282,11 @@ namespace MOON
 			/// or no row (a feature that is out of the scene while a panel has it rolled back).
 			Ecs::TransformManager const* TransformRowsOf(Feature const& p_feature)
 			{
-				Core::SceneSystem::Scene* scene = p_feature.GetScene();
+				Ecs::Scene* scene = p_feature.GetScene();
 				if (scene == nullptr) {
 					return nullptr;
 				}
-				return &scene->GetTransformManager();
+				return &scene->GetManagers().GetTransformManager();
 			}
 
 			bool TransformRowOf(
@@ -338,9 +338,9 @@ namespace MOON
 
 		std::string FeatureName(Feature const& p_feature)
 		{
-			Core::SceneSystem::Scene* scene = p_feature.GetScene();
+			Ecs::Scene* scene = p_feature.GetScene();
 			if (scene != nullptr) {
-				Ecs::EntityInfoManager& infos = scene->GetEntityInfoManager();
+				Ecs::EntityInfoManager& infos = scene->GetManagers().GetEntityInfoManager();
 				if (infos.HasComponent(p_feature.GetEntity())) {
 					return infos.Get(infos.GetInstance(p_feature.GetEntity())).name;
 				}
@@ -353,9 +353,9 @@ namespace MOON
 
 		std::string FeatureTag(Feature const& p_feature)
 		{
-			Core::SceneSystem::Scene* scene = p_feature.GetScene();
+			Ecs::Scene* scene = p_feature.GetScene();
 			if (scene != nullptr) {
-				Ecs::EntityInfoManager& infos = scene->GetEntityInfoManager();
+				Ecs::EntityInfoManager& infos = scene->GetManagers().GetEntityInfoManager();
 				if (infos.HasComponent(p_feature.GetEntity())) {
 					return infos.Get(infos.GetInstance(p_feature.GetEntity())).tag;
 				}
@@ -374,11 +374,11 @@ namespace MOON
 			 */
 			void WriteIdentity(Feature& p_feature, std::string const& p_value, bool p_isTag)
 			{
-				Core::SceneSystem::Scene* scene = p_feature.GetScene();
+				Ecs::Scene* scene = p_feature.GetScene();
 				if (scene == nullptr) {
 					return;
 				}
-				Ecs::EntityInfoManager& infos = scene->GetEntityInfoManager();
+				Ecs::EntityInfoManager& infos = scene->GetManagers().GetEntityInfoManager();
 				if (!infos.HasComponent(p_feature.GetEntity())) {
 					return;
 				}
@@ -406,7 +406,7 @@ namespace MOON
 			// The handle is a component of the entity, in the scene's per-type store: asking for
 			// it by entity is what keeps working once the actor a feature was is gone and the
 			// entity is drawn through an anchor actor instead (stage S4).
-			Core::SceneSystem::Scene* scene = p_feature.GetScene();
+			Ecs::Scene* scene = p_feature.GetScene();
 			if (scene == nullptr) {
 				return nullptr;
 			}
@@ -448,11 +448,11 @@ namespace MOON
 			const Maths::FQuaternion& p_rotation,
 			const Maths::FVector3& p_scale)
 		{
-			Core::SceneSystem::Scene* scene = p_feature.GetScene();
+			Ecs::Scene* scene = p_feature.GetScene();
 			if (scene == nullptr) {
 				return;
 			}
-			Ecs::TransformManager& manager = scene->GetTransformManager();
+			Ecs::TransformManager& manager = scene->GetManagers().GetTransformManager();
 			if (!manager.HasComponent(p_feature.GetEntity())) {
 				return;
 			}

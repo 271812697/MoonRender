@@ -3,6 +3,7 @@
 #include "renderer/SceneView.h"
 #include "renderer/GizmoRenderPass.h"
 
+#include <Core/SceneSystem/BvhService.h>
 #include <Core/Rendering/GbufferPass.h>
 #include <Core/Rendering/HzbBuildPass.h>
 #include <Core/Rendering/EngineBufferRenderFeature.h>
@@ -145,12 +146,12 @@ namespace MOON
 		{
 			return;
 		}
-		auto* scene = p_view.GetScene();
-		if (scene == nullptr)
+		auto* bvhService = p_view.GetBvhService();
+		if (bvhService == nullptr)
 		{
 			return;
 		}
-		const auto box = scene->GetSceneBoundingBox();
+		const auto box = bvhService->GetSceneBoundingBox();
 		if (!box.isValid())
 		{
 			return;

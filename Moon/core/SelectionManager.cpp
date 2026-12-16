@@ -29,7 +29,7 @@ namespace MOON {
 			// Asked by entity: the name of a leaf, its ancestors and the shape it belongs to are all
 			// rows (stage C of docs/FeatureRebuild.md), so the pick resolution does not need an
 			// editor object at all.
-			Core::SceneSystem::Scene* scene = GetMainScene;
+			Ecs::Scene* scene = GetMainScene;
 			if (scene == nullptr) {
 				return info;
 			}

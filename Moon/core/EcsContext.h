@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // MOON::EcsContext: the Moon-side counterpart of Ecs::ManagerSet.
 //
@@ -36,7 +36,8 @@
 #include <unordered_map>
 
 namespace Core::ECS::Components { class CTopoShape; }
-namespace Core::SceneSystem { class Scene; }
+namespace Core { class Engine; }
+namespace Ecs { class Scene; }
 
 namespace MOON
 {
@@ -77,7 +78,8 @@ namespace MOON
 		 * shape outlive the editor object, and what makes MOON::TopoActor deletable (stage C of
 		 * docs/FeatureRebuild.md). */
 		Core::ECS::Components::CTopoShape* EnsureTopoShape(
-			Core::SceneSystem::Scene& p_scene,
+			Core::Engine& p_engine,
+			Ecs::Scene& p_scene,
 			::Ecs::Entity p_entity,
 			const std::string& p_name);
 		/** Drops the handle of an entity: detached first, so its row goes back to the manager. */

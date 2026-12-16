@@ -1,20 +1,20 @@
-#include <Ecs/EntityInfoOps.h>
+﻿#include <Ecs/EntityInfoOps.h>
 
-#include <Core/SceneSystem/Scene.h>
 #include <Ecs/EntityInfoManager.h>
+#include <Ecs/Scene.h>
 #include <Ecs/TransformManager.h>
 
 #include <vector>
 
 namespace Ecs
 {
-	std::string NameOf(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+	std::string NameOf(Scene const& p_scene, Entity p_entity)
 	{
 		if (p_entity.isNull())
 		{
 			return {};
 		}
-		EntityInfoManager const& infos = p_scene.GetEntityInfoManager();
+		EntityInfoManager const& infos = p_scene.GetManagers().GetEntityInfoManager();
 		if (!infos.HasComponent(p_entity))
 		{
 			return {};
@@ -22,13 +22,13 @@ namespace Ecs
 		return infos.Get(infos.GetInstance(p_entity)).name;
 	}
 
-	std::string TagOf(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+	std::string TagOf(Scene const& p_scene, Entity p_entity)
 	{
 		if (p_entity.isNull())
 		{
 			return {};
 		}
-		EntityInfoManager const& infos = p_scene.GetEntityInfoManager();
+		EntityInfoManager const& infos = p_scene.GetManagers().GetEntityInfoManager();
 		if (!infos.HasComponent(p_entity))
 		{
 			return {};
@@ -36,13 +36,13 @@ namespace Ecs
 		return infos.Get(infos.GetInstance(p_entity)).tag;
 	}
 
-	Entity ChildEntityByName(Core::SceneSystem::Scene& p_scene, Entity p_entity, const char* p_name)
+	Entity ChildEntityByName(Scene const& p_scene, Entity p_entity, const char* p_name)
 	{
 		if (p_entity.isNull() || p_name == nullptr)
 		{
 			return {};
 		}
-		EntityInfoManager const& infos = p_scene.GetEntityInfoManager();
+		EntityInfoManager const& infos = p_scene.GetManagers().GetEntityInfoManager();
 		for (Entity const child : ChildrenOf(p_scene, p_entity))
 		{
 			if (infos.HasComponent(child) && infos.Get(infos.GetInstance(child)).name == p_name)
@@ -53,13 +53,13 @@ namespace Ecs
 		return {};
 	}
 
-	Entity ParentOf(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+	Entity ParentOf(Scene const& p_scene, Entity p_entity)
 	{
 		if (p_entity.isNull())
 		{
 			return {};
 		}
-		TransformManager& transforms = p_scene.GetTransformManager();
+		TransformManager const& transforms = p_scene.GetManagers().GetTransformManager();
 		TransformManager::Instance const instance = transforms.GetInstance(p_entity);
 		if (instance == 0)
 		{
@@ -69,14 +69,14 @@ namespace Ecs
 		return parent != 0 ? transforms.GetEntity(parent) : Entity{};
 	}
 
-	std::vector<Entity> ChildrenOf(Core::SceneSystem::Scene& p_scene, Entity p_entity)
+	std::vector<Entity> ChildrenOf(Scene const& p_scene, Entity p_entity)
 	{
 		std::vector<Entity> children;
 		if (p_entity.isNull())
 		{
 			return children;
 		}
-		TransformManager& transforms = p_scene.GetTransformManager();
+		TransformManager const& transforms = p_scene.GetManagers().GetTransformManager();
 		TransformManager::Instance const instance = transforms.GetInstance(p_entity);
 		if (instance == 0)
 		{
@@ -92,13 +92,13 @@ namespace Ecs
 		return children;
 	}
 
-	void SetParent(Core::SceneSystem::Scene& p_scene, Entity p_child, Entity p_parent)
+	void SetParent(Scene& p_scene, Entity p_child, Entity p_parent)
 	{
 		if (p_child.isNull())
 		{
 			return;
 		}
-		TransformManager& transforms = p_scene.GetTransformManager();
+		TransformManager& transforms = p_scene.GetManagers().GetTransformManager();
 		TransformManager::Instance const child = transforms.GetInstance(p_child);
 		TransformManager::Instance const parent =
 			p_parent.isNull() ? 0 : transforms.GetInstance(p_parent);
@@ -108,10 +108,10 @@ namespace Ecs
 		}
 	}
 
-	void SetActiveRecursive(Core::SceneSystem::Scene& p_scene, Entity p_entity, bool p_active)
+	void SetActiveRecursive(Scene& p_scene, Entity p_entity, bool p_active)
 	{
-		EntityInfoManager& infos = p_scene.GetEntityInfoManager();
-		TransformManager& transforms = p_scene.GetTransformManager();
+		EntityInfoManager& infos = p_scene.GetManagers().GetEntityInfoManager();
+		TransformManager& transforms = p_scene.GetManagers().GetTransformManager();
 
 		std::vector<Entity> stack;
 		std::vector<Entity> children;

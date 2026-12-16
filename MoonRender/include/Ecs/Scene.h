@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // Scene: a set of entities. Nothing else.
 //
@@ -23,8 +23,12 @@
 #include <Ecs/ManagerSet.h>
 
 #include <cstddef>
+#include <cstdint>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
+
+namespace Rendering::Entities { class Camera; }
 
 namespace Ecs
 {
@@ -50,6 +54,19 @@ namespace Ecs
 
 		size_t GetEntityCount() const noexcept { return m_entities.size(); }
 		std::vector<Entity> const& GetEntities() const noexcept { return m_entities; }
+
+		// --- traversal queries --------------------------------------------------------------
+		// These walk the membership table and read the entity's rows; they do not create or
+		// destroy anything.
+
+		/// The member whose editor name is p_name, or a null entity.
+		Entity FindEntityByName(std::string_view p_name) const;
+		/// The member whose tag is p_tag, or a null entity.
+		Entity FindEntityByTag(std::string_view p_tag) const;
+		/// The active camera payload (a CameraManager row) of a member, or null.
+		::Rendering::Entities::Camera* FindMainCamera() const;
+		/// The member whose entity index is p_index - what a decoded pick names.
+		Entity EntityOfEntityIndex(uint32_t p_index) const;
 
 		/// Drops the entities that died outside the scene (destroyed through the ManagerSet).
 		void Gc();

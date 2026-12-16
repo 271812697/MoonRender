@@ -1,7 +1,8 @@
-#pragma once
+﻿#pragma once
 #include <string>
 
-namespace Core::SceneSystem { class Scene; }
+namespace Core { class Engine; }
+namespace Ecs { class Scene; }
 
 namespace MOON {
 	/** Creates the camera-following light rig (PointLight1..4 + HeadLight) in p_scene if it is
@@ -12,7 +13,7 @@ namespace MOON {
 	 * read by MoonDocument::open (every .moon) never went through that path, so it came up with
 	 * the directional light alone and the model looked dark unless a face happened to point at
 	 * the sun. Idempotent, so every path that can produce a scene may call it. */
-	void EnsureViewportLights(::Core::SceneSystem::Scene* p_scene);
+	void EnsureViewportLights(::Core::Engine& p_engine, ::Ecs::Scene* p_scene);
 
 	/** Reads p_path into the current scene, by whatever the file is: a model the model
 	 * manager can load, a glTF scene, a STEP/BREP body, or one of the engine's own scene

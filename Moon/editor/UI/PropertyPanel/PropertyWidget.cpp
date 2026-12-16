@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "PropertyWidget.h"
 #include <Ecs/MaterialOps.h>
 #include <Ecs/RenderableOps.h>
@@ -16,7 +16,7 @@
 #include "editor/UI/ContentBrowser/MaterialThumbnailRenderer.h"
 #include "renderer/SceneView.h"
 #include "renderer/Context.h"
-#include "Core/SceneSystem/Scene.h"
+#include "Ecs/Scene.h"
 
 #include <Rendering/Resources/Shader.h>
 #include <Rendering/Resources/Texture.h>
@@ -185,7 +185,7 @@ namespace MOON {
 	class TopoShapePropertyComponent :public EntityPropertyComponent
 	{
 	public:
-		TopoShapePropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+		TopoShapePropertyComponent(Ecs::Scene& p_scene, ::Ecs::Entity p_entity)
 			: EntityPropertyComponent(p_entity, QStringLiteral("TopoShape"))
 			, m_shape(MOON::TopoShapeHandleOf(p_scene, p_entity)) {
 			// The colour of the shape itself - the u_Albedo of the AllFaces material of
@@ -261,9 +261,9 @@ namespace MOON {
 	class PostProcessStackPropertyComponent :public EntityPropertyComponent
 	{
 	public:
-		PostProcessStackPropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+		PostProcessStackPropertyComponent(Ecs::Scene& p_scene, ::Ecs::Entity p_entity)
 			: EntityPropertyComponent(p_entity, QStringLiteral("Post Process Stack"))
-			, m_stacks(&p_scene.GetPostProcessManager()) {
+			, m_stacks(&p_scene.GetManagers().GetPostProcessManager()) {
 			mProperties.push_back(new BoolProperty("Bloom Enable",this));
 			mProperties.push_back(new SliderFloatProperty("Bloom Intensity", this));
 			mProperties.push_back(new SliderIntProperty("Bloom Pass Count", this));
@@ -361,7 +361,7 @@ namespace MOON {
 	class TransFormPropertyComponent:public EntityPropertyComponent
 	{
 	public:
-		TransFormPropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+		TransFormPropertyComponent(Ecs::Scene& p_scene, ::Ecs::Entity p_entity)
 			: EntityPropertyComponent(p_entity, QStringLiteral("Transform"))
 			, m_scene(&p_scene) {
 			mProperties.push_back(new FVec3Property("position", this));
@@ -376,7 +376,7 @@ namespace MOON {
 			if (instance == 0) {
 				return QVariant();
 			}
-			Ecs::TransformManager const& transforms = m_scene->GetTransformManager();
+			Ecs::TransformManager const& transforms = m_scene->GetManagers().GetTransformManager();
 			if (propertyName == "position")
 				return QVariant::fromValue(transforms.GetWorldPosition(instance));
 			else if (propertyName == "scale")
@@ -391,7 +391,7 @@ namespace MOON {
 			if (instance == 0) {
 				return;
 			}
-			Ecs::TransformManager& transforms = m_scene->GetTransformManager();
+			Ecs::TransformManager& transforms = m_scene->GetManagers().GetTransformManager();
 			if (propertyName == "position") {
 				transforms.SetWorldPosition(instance, value.value<Maths::FVector3>());
 			}
@@ -415,9 +415,9 @@ namespace MOON {
 		}
 	private:
 		Ecs::TransformManager::Instance Instance() const {
-			return m_scene != nullptr ? m_scene->GetTransformManager().GetInstance(m_entity) : 0;
+			return m_scene != nullptr ? m_scene->GetManagers().GetTransformManager().GetInstance(m_entity) : 0;
 		}
-		Core::SceneSystem::Scene* m_scene = nullptr;
+		Ecs::Scene* m_scene = nullptr;
 	};
 	/** The name the inspector gives a light, by the type in its row: the section used to be
 	 * named after the component class it came from, and there is no class any more (stage S6). */
@@ -442,11 +442,11 @@ namespace MOON {
 	class LightPropertyComponent :public EntityPropertyComponent
 	{
 	public:
-		LightPropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+		LightPropertyComponent(Ecs::Scene& p_scene, ::Ecs::Entity p_entity)
 			: EntityPropertyComponent(p_entity, LightSectionName(
-				p_scene.GetLightManager().GetLight(
-					p_scene.GetLightManager().GetInstance(p_entity)).type))
-			, m_lights(&p_scene.GetLightManager()) {
+				p_scene.GetManagers().GetLightManager().GetLight(
+					p_scene.GetManagers().GetLightManager().GetInstance(p_entity)).type))
+			, m_lights(&p_scene.GetManagers().GetLightManager()) {
 			mProperties.push_back(new SliderFloatProperty("intensity", this));
 			mProperties.push_back(new ColorPickerProperty("color", this));
 		}
@@ -782,7 +782,7 @@ namespace MOON {
 	class MaterialPropertyComponent :public EntityPropertyComponent
 	{
 	public:
-		MaterialPropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+		MaterialPropertyComponent(Ecs::Scene& p_scene, ::Ecs::Entity p_entity)
 			: EntityPropertyComponent(p_entity, QStringLiteral("Material Renderer")),
 			m_scene(&p_scene) {
 			mat = Ecs::MaterialAtIndex(p_scene, p_entity, 0);
@@ -1285,7 +1285,7 @@ namespace MOON {
 
 		::Rendering::Data::MaterialInstance* mat = nullptr;
 		/// The scene the entity lives in, and the entity itself: the material row is keyed by it.
-		Core::SceneSystem::Scene* m_scene = nullptr;
+		Ecs::Scene* m_scene = nullptr;
 		QWidget* m_form = nullptr;
 		std::map<QString, std::string> m_uniformNames;
 		std::map<QString, std::string> m_featureNames;
@@ -1299,7 +1299,7 @@ namespace MOON {
 	class ModelRendererPropertyComponent : public EntityPropertyComponent
 	{
 	public:
-		ModelRendererPropertyComponent(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+		ModelRendererPropertyComponent(Ecs::Scene& p_scene, ::Ecs::Entity p_entity)
 			: EntityPropertyComponent(p_entity, QStringLiteral("Model Renderer"))
 			, m_scene(&p_scene)
 		{
@@ -1355,7 +1355,7 @@ namespace MOON {
 		}
 
 	private:
-		Core::SceneSystem::Scene* m_scene = nullptr;
+		Ecs::Scene* m_scene = nullptr;
 	};
 
 	class PropertyWidget::PropertyWidgetInternal {
@@ -1477,23 +1477,23 @@ namespace MOON {
 					}
 					// A light is a row of the scene's LightManager, not a component (stage S6):
 					// it has no store entry to enumerate, so it is asked for by entity here.
-					if (scene != nullptr && scene->GetLightManager().HasComponent(m_selectedEntity)) {
+					if (scene != nullptr && scene->GetManagers().GetLightManager().HasComponent(m_selectedEntity)) {
 						addSection(new LightPropertyComponent(*scene, m_selectedEntity));
 					}
 					// The same for the post process stack, whose row is the whole stack payload.
 					if (scene != nullptr
-						&& scene->GetPostProcessManager().HasComponent(m_selectedEntity)) {
+						&& scene->GetManagers().GetPostProcessManager().HasComponent(m_selectedEntity)) {
 						addSection(new PostProcessStackPropertyComponent(*scene, m_selectedEntity));
 					}
 					// ...and for the renderable: what the actor draws is a row of the
 					// RenderableManager, not a component (stage S6).
 					if (scene != nullptr
-						&& scene->GetRenderableManager().HasComponent(m_selectedEntity)) {
+						&& scene->GetManagers().GetRenderableManager().HasComponent(m_selectedEntity)) {
 						addSection(new ModelRendererPropertyComponent(*scene, m_selectedEntity));
 					}
 					// The materials are a row of the scene's MaterialManager (stage S6).
 					if (scene != nullptr
-						&& scene->GetMaterialRendererManager().HasComponent(m_selectedEntity)) {
+						&& scene->GetManagers().GetMaterialManager().HasComponent(m_selectedEntity)) {
 						addSection(new MaterialPropertyComponent(*scene, m_selectedEntity));
 					}
 				

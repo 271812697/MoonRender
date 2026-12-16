@@ -1,11 +1,11 @@
-#pragma once
+﻿#pragma once
 #include <memory>
 #include <string>
 #include <vector>
 
 #include <Ecs/Entity.h>
 
-namespace Core::SceneSystem { class Scene; }
+namespace Ecs { class Scene; }
 
 namespace MOON { 
 	class Feature;
@@ -43,7 +43,7 @@ namespace MOON {
 		/** The scene this body's node lives in, or null while there is none (a body made
 		 * before the viewport exists). The node itself is GetEntity(); the rows behind it
 		 * (pose, name) are asked of the scene's managers. */
-		Core::SceneSystem::Scene* GetScene() const;
+		Ecs::Scene* GetScene() const;
 		/** The body's own entity - the scene node it is shown as, and the key of its row.
 		 * A null entity while the body has no node yet ("New Project" makes the first body
 		 * before the viewport exists). */

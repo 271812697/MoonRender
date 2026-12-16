@@ -1,4 +1,4 @@
-#include <ranges>
+﻿#include <ranges>
 #include <tracy/Tracy.hpp>
 #include <algorithm>
 #include <cstdlib>
@@ -591,14 +591,14 @@ namespace
 		}
 	};
 
-	Rendering::Features::LightingRenderFeature::LightSet FindActiveLights(const Core::SceneSystem::Scene& p_scene)
+	Rendering::Features::LightingRenderFeature::LightSet FindActiveLights(const Ecs::Scene& p_scene)
 	{
 		Rendering::Features::LightingRenderFeature::LightSet lights;
 
 		// Entity-first, like the drawable gathering: the light payload is one SoA column, and the
 		// set is copied out of it so nothing points back into storage that can reallocate.
-		const auto& lightManager = p_scene.GetLightManager();
-		const auto& infos = p_scene.GetEntityInfoManager();
+		const auto& lightManager = p_scene.GetManagers().GetLightManager();
+		const auto& infos = p_scene.GetManagers().GetEntityInfoManager();
 
 		for (Ecs::Entity entity : p_scene.GetEntities())
 		{
@@ -613,7 +613,7 @@ namespace
 		return lights;
 	}
 
-	std::vector<Core::Rendering::ReflectionRenderFeature::ReflectionDescriptor::Probe> FindActiveReflectionProbes(Core::SceneSystem::Scene& p_scene)
+	std::vector<Core::Rendering::ReflectionRenderFeature::ReflectionDescriptor::Probe> FindActiveReflectionProbes(Ecs::Scene& p_scene)
 	{
 		using Probe = Core::Rendering::ReflectionRenderFeature::ReflectionDescriptor::Probe;
 
@@ -621,9 +621,9 @@ namespace
 
 		// entity-first, like the lights and the drawables: the probe row and the transform row are
 		// what the passes read - no component handle is resolved here (or anywhere downstream).
-		auto const& infos = p_scene.GetEntityInfoManager();
-		auto const& probeManager = p_scene.GetReflectionProbeManager();
-		auto& transforms = p_scene.GetTransformManager();
+		auto const& infos = p_scene.GetManagers().GetEntityInfoManager();
+		auto const& probeManager = p_scene.GetManagers().GetReflectionProbeManager();
+		auto& transforms = p_scene.GetManagers().GetTransformManager();
 		for (Ecs::Entity entity : p_scene.GetEntities())
 		{
 			auto const instance = probeManager.GetInstance(entity);
@@ -772,16 +772,16 @@ SceneRenderer::SceneDrawablesDescriptor Core::Rendering::SceneRenderer::ParseSce
 	// same entity. Nothing below reads a component object or an editor object: the model, the
 	// bounds, the material list, the visibility flags, the user matrix, the world matrix, the
 	// active flag and the tag are columns of the managers (stage C of docs/FeatureRebuild.md).
-	const auto& renderables = scene.GetRenderableManager();
-	const auto& transforms = scene.GetTransformManager();
-	const auto& materialRenderers = scene.GetMaterialRendererManager();
+	const auto& renderables = scene.GetManagers().GetRenderableManager();
+	const auto& transforms = scene.GetManagers().GetTransformManager();
+	const auto& materialRenderers = scene.GetManagers().GetMaterialManager();
 
 	for (Ecs::Entity entity : scene.GetEntities())
 	{
 		auto const instance = renderables.GetInstance(entity);
 		if (!instance) continue;
 
-		if (!scene.GetEntityInfoManager().IsActive(entity)) continue;
+		if (!scene.GetManagers().GetEntityInfoManager().IsActive(entity)) continue;
 
 		const auto model = renderables.GetModel(instance);
 		if (!model) continue;
@@ -795,7 +795,7 @@ SceneRenderer::SceneDrawablesDescriptor Core::Rendering::SceneRenderer::ParseSce
 		const auto& materialData = materialRenderers.Get(materialInstance);
 		const auto& materials = materialData.materials;
 		const auto& worldMatrix = transforms.GetWorldMatrix(transformInstance);
-		const bool isSkybox = scene.GetEntityInfoManager().GetTag(entity) == "SkyBox";
+		const bool isSkybox = scene.GetManagers().GetEntityInfoManager().GetTag(entity) == "SkyBox";
 
 		for (auto& mesh : model->GetMeshes())
 		{
@@ -857,7 +857,7 @@ SceneRenderer::SceneDrawablesDescriptor Core::Rendering::SceneRenderer::ParseSce
 	return result;
 }
 
-void Core::Rendering::SceneRenderer::UpdateParsedDrawables(Core::SceneSystem::Scene& p_scene)
+void Core::Rendering::SceneRenderer::UpdateParsedDrawables(Ecs::Scene& p_scene)
 {
 	ZoneScoped;
 

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // LightManager: the light components of the new ECS.
 //
@@ -9,8 +9,8 @@
 // Create() is the only way in - an entity has a light because a manager made it one:
 //
 //   Ecs::Entity e = scene.CreateEntity();
-//   scene.GetLightManager().Create(e);
-//   scene.GetLightManager().GetLight(instance).intensity = 2.f;
+//   scene.GetManagers().GetLightManager().Create(e);
+//   scene.GetManagers().GetLightManager().GetLight(instance).intensity = 2.f;
 
 #include <Ecs/Entity.h>
 #include <Ecs/TransformManager.h>

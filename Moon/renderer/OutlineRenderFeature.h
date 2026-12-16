@@ -8,10 +8,7 @@
 #include <Ecs/Entity.h>
 #include <Ecs/MaterialManager.h>
 
-namespace Core::SceneSystem
-{
-	class Scene;
-}
+namespace Ecs { class Scene; }
 
 namespace Editor::Rendering
 {
@@ -42,14 +39,14 @@ namespace Editor::Rendering
 		* @param p_color
 		* @param p_thickness
 		*/
-		virtual void DrawOutline(::Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity, const Maths::FVector4& p_color, float p_thickness);
+		virtual void DrawOutline(::Ecs::Scene& p_scene, ::Ecs::Entity p_entity, const Maths::FVector4& p_color, float p_thickness);
 
 	private:
-		void DrawStencilPass(::Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity);
-		void DrawOutlinePass(::Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity, const Maths::FVector4& p_color, float p_thickness);
+		void DrawStencilPass(::Ecs::Scene& p_scene, ::Ecs::Entity p_entity);
+		void DrawOutlinePass(::Ecs::Scene& p_scene, ::Ecs::Entity p_entity, const Maths::FVector4& p_color, float p_thickness);
 
-		void DrawEntityToStencil(::Rendering::Data::PipelineState p_pso, ::Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity);
-		void DrawEntityOutline(::Rendering::Data::PipelineState p_pso, ::Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity, const Maths::FVector4& p_color);
+		void DrawEntityToStencil(::Rendering::Data::PipelineState p_pso, ::Ecs::Scene& p_scene, ::Ecs::Entity p_entity);
+		void DrawEntityOutline(::Rendering::Data::PipelineState p_pso, ::Ecs::Scene& p_scene, ::Ecs::Entity p_entity, const Maths::FVector4& p_color);
 		void DrawModelToStencil(::Rendering::Data::PipelineState p_pso, const Maths::FMatrix4& p_worldMatrix, ::Rendering::Resources::Model& p_model, Tools::Utils::OptRef<const ::Ecs::MaterialData::MaterialList> p_materials = std::nullopt);
 		void DrawModelOutline(::Rendering::Data::PipelineState p_pso, const Maths::FMatrix4& p_worldMatrix, ::Rendering::Resources::Model& p_model, const Maths::FVector4& p_color, Tools::Utils::OptRef<const ::Ecs::MaterialData::MaterialList> p_materials = std::nullopt);
 

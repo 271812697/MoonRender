@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // FeatureData: one feature of a body, as data.
 //
@@ -75,7 +75,7 @@ namespace MOON
 		/// EntityInfoManager, keyed by this feature's entity, and Actor::SetActive writes it
 		/// there (see MoonRender/include/Ecs/EntityInfoManager.h). A copy in this row would be
 		/// a second truth to keep in step for nothing.
-		// (No field: read it with scene->GetEntityInfoManager().IsActive(entity).)
+		// (No field: read it with scene->GetManagers().GetEntityInfoManager().IsActive(entity).)
 
 		// ---- typed access to `parameters` ----------------------------------------------
 		// The keys are the ones the document already writes ("origin", "length", ...), so a

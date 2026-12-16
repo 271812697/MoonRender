@@ -1,4 +1,4 @@
-#include <ranges>
+﻿#include <ranges>
 #include <Ecs/MaterialOps.h>
 #include "core/component/TopoRenderAnchor.h"
 #include <cstring>
@@ -111,7 +111,7 @@ Editor::Rendering::PickingRenderPass::PickingRenderPass(::Rendering::Core::Compo
 }
 
 Editor::Rendering::PickingRenderPass::PickingResult Editor::Rendering::PickingRenderPass::DecodePickResult(
-	const ::Core::SceneSystem::Scene& p_scene,
+	const ::Ecs::Scene& p_scene,
 	const uint8_t p_pixel[4],
 	bool& p_isSelected
 )
@@ -258,7 +258,7 @@ void Editor::Rendering::PickingRenderPass::IssuePickReadback()
 }
 
 bool Editor::Rendering::PickingRenderPass::TryConsumePick(
-	const ::Core::SceneSystem::Scene& p_scene,
+	const ::Ecs::Scene& p_scene,
 	PickHit& p_outHit,
 	uint32_t& p_outX,
 	uint32_t& p_outY
@@ -460,7 +460,7 @@ void Editor::Rendering::PickingRenderPass::Draw(::Rendering::Data::PipelineState
 
 void Editor::Rendering::PickingRenderPass::DrawPickableModels(
 	::Rendering::Data::PipelineState p_pso,
-	::Core::SceneSystem::Scene& p_scene
+	::Ecs::Scene& p_scene
 )
 {
 	const auto& filteredDrawables = m_renderer.GetDescriptor<::Core::Rendering::SceneRenderer::SceneFilteredDrawablesDescriptor>();

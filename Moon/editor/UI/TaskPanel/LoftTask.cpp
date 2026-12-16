@@ -1,4 +1,4 @@
-#include "editor/UI/TaskPanel/LoftTask.h"
+﻿#include "editor/UI/TaskPanel/LoftTask.h"
 
 #include "editor/UI/PropertyPanel/Collapsiblegroupboxwidget.h"
 #include "feature/Feature.h"
@@ -378,7 +378,7 @@ namespace MOON
 			return;
 		}
 		Feature& loft = *mInternal->loft;
-		Core::SceneSystem::Scene* scene = GetSceneView.GetScene();
+		Ecs::Scene* scene = GetSceneView.GetScene();
 		if (scene == nullptr) {
 			return;
 		}

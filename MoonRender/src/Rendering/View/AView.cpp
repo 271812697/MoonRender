@@ -226,9 +226,9 @@ Core::Rendering::SceneRenderer::SceneDescriptor Editor::Panels::AView::CreateSce
 {
 	auto scene = GetScene();
 	assert(scene&&"No scene assigned to this view!");
-	return {
-		*scene
-	};
+	Core::Rendering::SceneRenderer::SceneDescriptor descriptor{ *scene };
+	descriptor.bvh = GetBvhService();
+	return descriptor;
 }
 void Editor::Panels::AView::Resize(int width, int height)
 {

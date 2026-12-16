@@ -1,8 +1,8 @@
-#pragma once
+﻿#pragma once
 #include <memory>
 #include <string>
 
-#include <Ecs/ManagerSet.h>
+#include <Core/Engine.h>
 
 #include <Core/ResourceManagement/MaterialManager.h>
 #include <Core/ResourceManagement/ModelManager.h>
@@ -37,10 +37,10 @@ namespace Core
 		std::string engineAssetsPath;
 		std::string editorAssetsPath;
 		std::unique_ptr<::Rendering::Context::Driver> driver;
-		/// The component storage of every entity, owned by the engine and shared by the scenes
-		/// (a scene is only a set of entities - see Ecs/ManagerSet.h). Declared before the
-		/// scene manager so it outlives the scenes that point at it.
-		Ecs::ManagerSet managers;
+		/// The engine: the component storage of every entity and the entity lifecycle, shared
+		/// by the scenes (a scene is only a set of entities - see Core/Engine.h). Declared
+		/// before the scene manager so it outlives the scenes that point at it.
+		Core::Engine engine;
 		::Core::SceneSystem::SceneManager sceneManager;
 		::Core::ResourceManagement::ModelManager modelManager;
 		::Core::ResourceManagement::TextureManager textureManager;

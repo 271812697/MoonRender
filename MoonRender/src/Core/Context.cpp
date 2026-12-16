@@ -6,7 +6,7 @@ using namespace Core::Global;
 using namespace ::Core::ResourceManagement;
 
 Core::Context::Context(const std::string& p_projectPath, const std::string& p_projectName)
-	: sceneManager(managers)
+	: sceneManager(engine)
 {
 	engineAssetsPath = Tools::Utils::PathParser::GetExeDirectory() + "/Moon/Data/Engine/";
 	ModelManager::ProvideAssetPaths("", engineAssetsPath);
@@ -23,7 +23,7 @@ Core::Context::Context(const std::string& p_projectPath, const std::string& p_pr
 }
 
 Core::Context::Context(std::unique_ptr<::Rendering::Context::Driver> p_driver)
-	: sceneManager(managers)
+	: sceneManager(engine)
 {
 	engineAssetsPath = Tools::Utils::PathParser::GetExeDirectory() + "/Moon/Data/Engine/";
 	::Core::ResourceManagement::ModelManager::ProvideAssetPaths("", engineAssetsPath);

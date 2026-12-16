@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // The three actors a topology shape is drawn through: "AllFaces", "AllEdges" and "AllVertices",
 // each carrying a batched mesh and the CAD material it draws with. Which layer one of them is,
@@ -12,7 +12,8 @@
 #include <Ecs/Entity.h>
 #include <string>
 
-namespace Core::SceneSystem { class Scene; }
+namespace Core { class Engine; }
+namespace Ecs { class Scene; }
 
 namespace MOON
 {
@@ -44,7 +45,7 @@ namespace MOON
 		 * @return false for anything that is not one of the three anchors - the picking pass asks
 		 * this of every drawable, so "not a topology anchor" has to be an answer, not an error. */
 		bool LayerOf(
-			Core::SceneSystem::Scene& p_scene,
+			Ecs::Scene& p_scene,
 			::Ecs::Entity p_entity,
 			ELayer& p_layer);
 
@@ -75,18 +76,19 @@ namespace MOON
 		 * @param p_entity the entity to draw; it owns the three children.
 		 * @param p_name the owner's name, used for the model names. */
 		Anchor EnsureForEntity(
-			Core::SceneSystem::Scene& p_scene,
+			Core::Engine& p_engine,
+			Ecs::Scene& p_scene,
 			::Ecs::Entity p_entity,
 			const std::string& p_name);
 
 		/** Drops the meshes of the three children, leaving the children themselves in place - what
 		 * a recompute does before the new shape is discretized into them. */
-		void ClearModels(Core::SceneSystem::Scene& p_scene, Anchor const& p_anchor);
+		void ClearModels(Ecs::Scene& p_scene, Anchor const& p_anchor);
 
 		/** The same three, looked up under the entity that already has them (a shape that came
 		 * back from a document, or one whose anchor outlived the call that made it). The
 		 * children are found by name in the transform hierarchy (stage C of
 		 * docs/FeatureRebuild.md: the entity is what the caller has). */
-		Anchor Of(Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity);
+		Anchor Of(Ecs::Scene& p_scene, ::Ecs::Entity p_entity);
 	}
 }

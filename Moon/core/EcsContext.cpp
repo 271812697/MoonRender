@@ -1,9 +1,10 @@
-#include "core/EcsContext.h"
+﻿#include "core/EcsContext.h"
 
 #include "core/component/CTopoShape.h"
 #include "core/component/TopoRenderAnchor.h"
 
-#include <Core/SceneSystem/Scene.h>
+#include <Core/Engine.h>
+#include <Ecs/Scene.h>
 
 #include <vector>
 
@@ -18,7 +19,8 @@ namespace MOON
 	}
 
 	Core::ECS::Components::CTopoShape* EcsContext::EnsureTopoShape(
-		Core::SceneSystem::Scene& p_scene,
+		Core::Engine& p_engine,
+		Ecs::Scene& p_scene,
 		::Ecs::Entity p_entity,
 		const std::string& p_name)
 	{
@@ -29,7 +31,7 @@ namespace MOON
 		if (it != m_topoShapes.end()) {
 			return it->second.get();
 		}
-		auto handle = std::make_unique<Core::ECS::Components::CTopoShape>(p_entity, &p_scene);
+		auto handle = std::make_unique<Core::ECS::Components::CTopoShape>(p_entity, &p_engine, &p_scene);
 		handle->OnAttachToScene(p_scene);
 		// The shape used to be a component, and adding it started it; a sketch is coloured by its
 		// start, so it happens here, once, with the handle.
@@ -39,10 +41,10 @@ namespace MOON
 		// An entity that leaves the scene takes its shape with it: the context hears about the
 		// removal from the scene (the engine cannot know about a Moon-side handle). Idempotent, so
 		// every ensure can set it.
-		p_scene.SetEntityRemovedHook(
+		p_engine.SetEntityRemovedHook(
 			[](::Ecs::Entity p_removed) { EcsContext::Instance().ReleaseTopoShape(p_removed); });
 		// The three render anchors the shape is drawn through (AllFaces / AllEdges / AllVertices).
-		TopoRenderAnchor::EnsureForEntity(p_scene, p_entity, p_name);
+		TopoRenderAnchor::EnsureForEntity(p_engine, p_scene, p_entity, p_name);
 		return raw;
 	}
 

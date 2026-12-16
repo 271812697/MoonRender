@@ -3,10 +3,12 @@
 
 #include "editor/UI/TreeViewPanel/treesync.h"
 #include "core/component/CTopoShape.h"
+#include <Core/Engine.h>
 #include <Core/Global/ServiceLocator.h>
+#include <Core/SceneSystem/SceneUtils.h>
 #include "Feature.h"
 #include "core/EcsContext.h"
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
 #include "feature/FeatureType.h"
 #include "feature/FeatureBody.h"
 #include "feature/FeatureLinks.h"
@@ -28,13 +30,16 @@ namespace MOON {
 		// makes the entity, the CTopoShape and the three render anchors, and enters the scene.
 		// From here on the feature *is* that entity and its rows; the actor is only how the shape
 		// is drawn, and it is deleted with the feature.
-		m_scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
+		auto& context = GetService(Editor::Core::Context);
+		m_scene = context.sceneManager.GetCurrentScene();
+		m_engine = &context.engine;
 		if (m_scene != nullptr) {
 			// The feature is an entity of the scene, drawn through a topology shape the context owns
 			// (stage C of docs/FeatureRebuild.md): what the TopoActor used to be is this pair - the
 			// entity and its shape.
-			m_entity = m_scene->CreateEntity(p_name, tag);
-			MOON::EcsContext::Instance().EnsureTopoShape(*m_scene, m_entity, p_name);
+			m_entity = m_engine->CreateEntity(p_name, tag);
+			m_scene->AddEntity(m_entity);
+			MOON::EcsContext::Instance().EnsureTopoShape(*m_engine, *m_scene, m_entity, p_name);
 		}
 
 		// A feature is made into the body that is active, and hangs under that body's
@@ -64,8 +69,8 @@ namespace MOON {
 		// The render object goes with the entity - unless RemoveFromScene() already took it (the call
 		// sites remove and then delete). A pointer the scene no longer shows is not followed: a body
 		// node going away deletes the actors that hang under it, and that includes this one.
-		if (m_scene != nullptr && m_scene->HasEntity(m_entity)) {
-			m_scene->RemoveEntity(m_entity);
+		if (m_scene != nullptr && m_engine != nullptr && m_scene->HasEntity(m_entity)) {
+			Core::SceneSystem::DestroyEntityTree(*m_engine, *m_scene, m_entity);
 		}
 		if (m_body != nullptr) {
 			m_body->removeFeature(this);
@@ -77,7 +82,7 @@ namespace MOON {
 	const std::string& Feature::GetName() const
 	{
 		if (m_scene != nullptr) {
-			::Ecs::EntityInfoManager& infos = m_scene->GetEntityInfoManager();
+			::Ecs::EntityInfoManager& infos = m_scene->GetManagers().GetEntityInfoManager();
 			if (infos.HasComponent(m_entity)) {
 				return infos.GetName(m_entity);
 			}
@@ -91,7 +96,7 @@ namespace MOON {
 	const std::string& Feature::GetTag() const
 	{
 		if (m_scene != nullptr) {
-			::Ecs::EntityInfoManager& infos = m_scene->GetEntityInfoManager();
+			::Ecs::EntityInfoManager& infos = m_scene->GetManagers().GetEntityInfoManager();
 			if (infos.HasComponent(m_entity)) {
 				return infos.GetTag(m_entity);
 			}
@@ -117,7 +122,7 @@ namespace MOON {
 		if (m_scene == nullptr) {
 			return true;
 		}
-		return m_scene->GetEntityInfoManager().IsActiveSelf(m_entity);
+		return m_scene->GetManagers().GetEntityInfoManager().IsActiveSelf(m_entity);
 	}
 
 	bool Feature::IsActive() const
@@ -127,7 +132,7 @@ namespace MOON {
 		}
 		// The row walks the ancestor chain itself (Ecs::EntityInfoManager::IsActive), so the
 		// effective flag does not need the actor either.
-		return m_scene->GetEntityInfoManager().IsActive(m_entity);
+		return m_scene->GetManagers().GetEntityInfoManager().IsActive(m_entity);
 	}
 
 	void Feature::SetActive(bool p_active)
@@ -145,13 +150,12 @@ namespace MOON {
 	{
 		// Out of the scene: every call site is on its way to deleting the feature (a cancel that
 		// drops a feature, a chain being removed, a document being closed), and what hangs under
-		// the entity - the three render anchors and the topology entities - is the scene's to
-		// delete (RemoveEntity takes the children along).
+		// the entity - the three render anchors and the topology entities - goes with it.
 		GetTreeViewSync.Remove(m_entity);
-		if (m_scene != nullptr && m_scene->HasEntity(m_entity)) {
-			// The shape goes with the entity: the scene tells the context, which releases it
+		if (m_scene != nullptr && m_engine != nullptr && m_scene->HasEntity(m_entity)) {
+			// The shape goes with the entity: the engine tells the context, which releases it
 			// (stage C of docs/FeatureRebuild.md).
-			m_scene->RemoveEntity(m_entity);
+			Core::SceneSystem::DestroyEntityTree(*m_engine, *m_scene, m_entity);
 		}
 	}
 	void Feature::forgetBody()

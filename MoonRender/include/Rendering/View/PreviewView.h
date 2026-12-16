@@ -1,7 +1,7 @@
-#pragma once
+﻿#pragma once
 #include <memory>
 
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
 #include <Rendering/Data/MaterialInstance.h>
 #include <Rendering/Resources/Model.h>
 #include <Rendering/View/AViewControllable.h>
@@ -9,6 +9,9 @@
 
 namespace Core::Resources {
 	class Material;
+}
+namespace Core {
+	class Engine;
 }
 
 namespace Editor::Panels
@@ -38,9 +41,10 @@ namespace Editor::Panels
 		/** p_driver is the render module's driver; the view creates its GL resources in that
 		 * context - the renderer, the preview mesh, the scene's actors - so the caller must have
 		 * it current. */
-				/** p_managers is where the preview actor's components live: the engine's ManagerSet,
-		 * shared with the scene view (a preview is a second scene, not a second engine). */
-		PreviewView(::Rendering::Context::Driver& p_driver, Ecs::ManagerSet& p_managers);
+				/** p_engine owns the preview actor's components: its ManagerSet is shared with the
+		 * scene view (a preview is a second scene, not a second engine). */
+		PreviewView(::Rendering::Context::Driver& p_driver, ::Core::Engine& p_engine);
+		~PreviewView() override;
 
 		/** The material to show on the mesh. Null means "nothing to preview": the material slot
 		 * is cleared and no mesh is drawn. The view does not own the material. */
@@ -53,7 +57,7 @@ namespace Editor::Panels
 
 		/** The view's own scene. It is not the editor's: it exists for this view, and nothing
 		 * else draws or edits it. */
-		::Core::SceneSystem::Scene* GetScene() override;
+		::Ecs::Scene* GetScene() override;
 
 		/** Moves the camera through the base class, then the light rig - which is laid out
 		 * around the sphere in the camera's frame, so orbiting never walks the sphere into the
@@ -96,8 +100,10 @@ namespace Editor::Panels
 		 * resource browser and the shapes share. */
 		std::unique_ptr<::Rendering::Data::MaterialInstance> m_previewInstance;
 		::Rendering::Data::Texture* m_domainColorTable = nullptr;
+		/// The engine the preview's entities are created and destroyed through.
+		::Core::Engine& m_engine;
 		/** Declared last so it is destroyed first: the actors that point at the sphere's meshes
 		 * go before the model does. */
-		::Core::SceneSystem::Scene m_scene;
+		::Ecs::Scene m_scene;
 	};
 }

@@ -1,8 +1,8 @@
-#include "viewertitlebar.h"
+﻿#include "viewertitlebar.h"
 #include "Core/Global/ServiceLocator.h"
 #include <Core/Rendering/EngineBufferRenderFeature.h>
 #include "renderer/SceneView.h"
-#include "Core/SceneSystem/Scene.h"
+#include "Ecs/Scene.h"
 #include "Sketcher/SketcherObjManager.h"
 #include "Sketcher/SketcherObj.h"
 #include <Ecs/MaterialOps.h>

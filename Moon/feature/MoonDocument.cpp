@@ -1,8 +1,8 @@
-#include "feature/MoonDocument.h"
+﻿#include "feature/MoonDocument.h"
 #include "feature/FeatureType.h"
 
 #include <tinyxml2.h>
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
 #include <Ecs/EntityInfoOps.h>
 
 #include <cstdio>
@@ -265,13 +265,13 @@ namespace MOON
 		 * they are the same names on the next load: that is what makes it possible to
 		 * switch them off again. */
 		void collectHiddenActors(
-			Core::SceneSystem::Scene& p_scene,
+			Ecs::Scene& p_scene,
 			::Ecs::Entity p_entity,
 			std::vector<std::string>& p_names)
 		{
 			// By entity and row (stage C of docs/FeatureRebuild.md): the names and the own
 			// active flag live in EntityInfoManager, the hierarchy in the TransformManager.
-			::Ecs::EntityInfoManager& infos = p_scene.GetEntityInfoManager();
+			::Ecs::EntityInfoManager& infos = p_scene.GetManagers().GetEntityInfoManager();
 			for (const ::Ecs::Entity child : ::Ecs::ChildrenOf(p_scene, p_entity)) {
 				if (!infos.IsActiveSelf(child)) {
 					p_names.push_back(infos.GetName(child));
@@ -282,11 +282,11 @@ namespace MOON
 
 		/** The child entity called p_name below p_entity, or a null entity. */
 		::Ecs::Entity findChildEntity(
-			Core::SceneSystem::Scene& p_scene,
+			Ecs::Scene& p_scene,
 			::Ecs::Entity p_entity,
 			const std::string& p_name)
 		{
-			::Ecs::EntityInfoManager& infos = p_scene.GetEntityInfoManager();
+			::Ecs::EntityInfoManager& infos = p_scene.GetManagers().GetEntityInfoManager();
 			for (const ::Ecs::Entity child : ::Ecs::ChildrenOf(p_scene, p_entity)) {
 				if (infos.GetName(child) == p_name) {
 					return child;
@@ -748,11 +748,11 @@ namespace MOON
 		 * (stage C of docs/FeatureRebuild.md - the editor object that carried it is gone). */
 		void writePose(
 			tinyxml2::XMLElement& p_parent,
-			Core::SceneSystem::Scene& p_scene,
+			Ecs::Scene& p_scene,
 			::Ecs::Entity p_entity
 		)
 		{
-			Ecs::TransformManager const& transforms = p_scene.GetTransformManager();
+			Ecs::TransformManager const& transforms = p_scene.GetManagers().GetTransformManager();
 			Ecs::TransformManager::Instance const instance = transforms.GetInstance(p_entity);
 			if (instance == 0) {
 				return;
@@ -779,7 +779,7 @@ namespace MOON
 		 * transform row already has, one part at a time. */
 		void readPose(
 			const tinyxml2::XMLElement& p_node,
-			Core::SceneSystem::Scene& p_scene,
+			Ecs::Scene& p_scene,
 			::Ecs::Entity p_entity
 		)
 		{
@@ -787,7 +787,7 @@ namespace MOON
 			if (pose == nullptr) {
 				return;
 			}
-			Ecs::TransformManager& transforms = p_scene.GetTransformManager();
+			Ecs::TransformManager& transforms = p_scene.GetManagers().GetTransformManager();
 			Ecs::TransformManager::Instance const instance = transforms.GetInstance(p_entity);
 			if (instance == 0) {
 				return;
@@ -1661,7 +1661,7 @@ namespace MOON
 			// through, which is what asks for them now (feature/FeatureOps.h).
 			node->SetAttribute("active", p_feature.IsSelfActive() ? 1 : 0);
 			std::vector<std::string> hidden;
-			if (Core::SceneSystem::Scene* scene = p_feature.GetScene()) {
+			if (Ecs::Scene* scene = p_feature.GetScene()) {
 				collectHiddenActors(*scene, p_feature.GetEntity(), hidden);
 			}
 			if (!hidden.empty()) {
@@ -1896,7 +1896,7 @@ namespace MOON
 			Feature* feature = features[i];
 			feature->SetActive(activeFlags[i]);
 			// The names are the children of the entity's render object, resolved through the rows.
-			Core::SceneSystem::Scene* anchorScene = feature->GetScene();
+			Ecs::Scene* anchorScene = feature->GetScene();
 			for (const std::string& name : hiddenNames[i]) {
 				if (anchorScene == nullptr) {
 					break;
@@ -1921,7 +1921,7 @@ namespace MOON
 		// The node the features hang under comes before them: their own pose is
 		// relative to it, so it has to be in the file for a moved body to keep the
 		// place it was put in.
-		if (Core::SceneSystem::Scene* scene = p_body->GetScene()) {
+		if (Ecs::Scene* scene = p_body->GetScene()) {
 			writePose(*body, *scene, p_body->GetEntity());
 		}
 		for (Feature* feature : features) {
@@ -2004,7 +2004,7 @@ namespace MOON
 		}
 		// The copy is put where the body it came from sits, before its features are
 		// built: they hang under this node, so the node has to have its place first.
-		if (Core::SceneSystem::Scene* scene = newBody->GetScene()) {
+		if (Ecs::Scene* scene = newBody->GetScene()) {
 			readPose(*bodyNode, *scene, newBody->GetEntity());
 		}
 		if (!readBody(*bodyNode)) {
@@ -2138,7 +2138,7 @@ namespace MOON
 			// built: they hang under the body's node, so its placement is what they
 			// are relative to and what has to be in place for them to come back where
 			// they were.
-			if (Core::SceneSystem::Scene* scene
+			if (Ecs::Scene* scene
 				= newBody != nullptr ? newBody->GetScene() : nullptr) {
 				readPose(*bodyNode, *scene, newBody->GetEntity());
 			}

@@ -12,7 +12,7 @@ namespace MOON
 	* Core::SceneSystem::HitRes), and an entity id carries its generation, so a selection left
 	* behind by a destroyed object can be told apart from a live one instead of silently
 	* resolving to whatever took its slot. The editor object is a lookup away
-	* (Core::SceneSystem::Scene::GetActor) and stays the thing the tree and the property panel
+	* (Ecs::Scene::GetActor) and stays the thing the tree and the property panel
 	* work with.
 	*/
 	struct SelectID

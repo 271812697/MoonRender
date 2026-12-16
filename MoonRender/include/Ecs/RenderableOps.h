@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // The renderable row of an entity, as free functions.
 //
@@ -17,32 +17,32 @@
 #include <Rendering/Geometry/BoundingSphere.h>
 
 namespace Rendering::Resources { class Model; }
-namespace Core::SceneSystem { class Scene; }
+namespace Ecs { class Scene; }
 
 namespace Ecs
 {
 	/** The entity's renderable row, made on demand - what the component used to make when it was
 	 * added to an actor that is in a scene.
 	 * @return 0 when the entity is not in the scene. */
-	RenderableManager::Instance EnsureRenderable(Core::SceneSystem::Scene& p_scene, Entity p_entity);
+	RenderableManager::Instance EnsureRenderable(Ecs::Scene& p_scene, Entity p_entity);
 
 	/// The entity's model, or nullptr when it has no row or no model.
-	::Rendering::Resources::Model* ModelOf(Core::SceneSystem::Scene& p_scene, Entity p_entity);
+	::Rendering::Resources::Model* ModelOf(Ecs::Scene& p_scene, Entity p_entity);
 
 	/// Puts a model on the entity's renderable row, making the row when there is none.
 	void SetModel(
-		Core::SceneSystem::Scene& p_scene,
+		Ecs::Scene& p_scene,
 		Entity p_entity,
 		::Rendering::Resources::Model* p_model);
 
 	void SetFrustumBehaviour(
-		Core::SceneSystem::Scene& p_scene,
+		Ecs::Scene& p_scene,
 		Entity p_entity,
 		RenderableManager::EFrustumBehaviour p_behaviour);
 
 	/// The model's bounding box in world space (what the inspector showed), or an empty box when
 	/// there is no model.
 	::Rendering::Geometry::bbox ModelBoundingBox(
-		Core::SceneSystem::Scene& p_scene,
+		Ecs::Scene& p_scene,
 		Entity p_entity);
 }

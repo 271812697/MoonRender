@@ -1,4 +1,4 @@
-#include <ranges>
+﻿#include <ranges>
 #include <Ecs/MaterialOps.h>
 #include <Core/Rendering/EngineDrawableDescriptor.h>
 #include <Rendering/Backend/BackendResources.h>
@@ -29,8 +29,8 @@ void Editor::Rendering::PointRenderPass::Draw(::Rendering::Data::PipelineState p
 	auto const selectedEntity = debugSceneDescriptor.selectedEntity;
 	if (!selectedEntity.isNull())
 	{
-		auto const& renderables = scene.GetRenderableManager();
-		auto const& transforms = scene.GetTransformManager();
+		auto const& renderables = scene.GetManagers().GetRenderableManager();
+		auto const& transforms = scene.GetManagers().GetTransformManager();
 		auto const renderable = renderables.GetInstance(selectedEntity);
 		auto* selectModel = renderable ? renderables.GetModel(renderable) : nullptr;
 		auto const transform = transforms.GetInstance(selectedEntity);

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "GizmoBehaviour.h"
 #include <Rendering/View/AViewControllable.h>
 #include "PickingRenderPass.h"
@@ -12,6 +12,7 @@
 namespace Core::SceneSystem
 {
 	class SceneManager;
+	class BvhService;
 }
 namespace Editor::Panels
 {
@@ -26,7 +27,8 @@ namespace Editor::Panels
 
 		virtual void Update(float p_deltaTime) override;
 		virtual void InitFrame() override;
-		virtual ::Core::SceneSystem::Scene* GetScene();
+		virtual ::Ecs::Scene* GetScene();
+		::Core::SceneSystem::BvhService* GetBvhService() override;
 		/** Fits the selection (an entity's shape, not an object: stage C of
 		 * docs/FeatureRebuild.md), looking from p_dir. */
 		void FitToSelectedEntity(const Maths::FVector3& dir);

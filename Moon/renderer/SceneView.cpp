@@ -1,5 +1,7 @@
-#include <Ecs/MaterialOps.h>
+﻿#include <Ecs/MaterialOps.h>
 #include <Ecs/RenderableOps.h>
+#include <Core/Engine.h>
+#include <Core/SceneSystem/BvhService.h>
 #include <Core/SceneSystem/Intersection.h>
 #include "DebugSceneRenderer.h"
 #include "GridRenderPass.h"
@@ -95,12 +97,14 @@ void Editor::Panels::SceneView::Update(float p_deltaTime)
 	TickRequestedFit();
 	// A viewport is updated while no project is open too (the start page, right after a project is
 	// closed): there is no scene to tick then, and nothing below has one to work on either.
-	::Core::SceneSystem::Scene* const scene = GetScene();
+	::Ecs::Scene* const scene = GetScene();
 	if (scene == nullptr) {
 		::MOON::EcsContext::Instance().UpdateTopoShapes(p_deltaTime);
 		return;
 	}
-	scene->Update(p_deltaTime);
+	GetService(Editor::Core::Context).engine.Update(p_deltaTime);
+	// The engine only owns the rows; drop the members whose id the deferred destroy took.
+	scene->Gc();
 	// The topology shapes are Moon-side handles, so the engine's per-actor update cannot reach
 	// them: they are ticked here, by entity, while the scene ticks its actors (stage C of
 	// docs/FeatureRebuild.md - this is what lets TopoActor go).
@@ -109,7 +113,7 @@ void Editor::Panels::SceneView::Update(float p_deltaTime)
 	// is built by MoonDocument::open, which never went through the scene parser that used to be
 	// the only place creating it, so those documents were drawn with the directional light alone.
 	// Idempotent, so a scene that already has it is left untouched.
-	::MOON::EnsureViewportLights(GetScene());
+	::MOON::EnsureViewportLights(m_sceneManager.GetEngine(), GetScene());
 	// The rig is moved through the transform columns: the lights are entities of the scene,
 	// and where they stand is a row - the editor object that used to be asked for its
 	// transform is not part of moving a light.
@@ -117,13 +121,13 @@ void Editor::Panels::SceneView::Update(float p_deltaTime)
 	if (headLight.isNull()) {
 		return;
 	}
-	::Ecs::TransformManager& transforms = scene->GetTransformManager();
+	::Ecs::TransformManager& transforms = scene->GetManagers().GetTransformManager();
 	transforms.SetWorldPosition(transforms.GetInstance(headLight), m_camera.GetPosition());
 	if (HasSelectedEntity()) {
 		// The light rig is a set of named actors of the scene, and one of them being the
 		// selection is what keeps it where the user put it instead of on the rig.
 		const std::string& name =
-			GetScene()->GetEntityInfoManager().GetName(GetSelectedEntity());
+			GetScene()->GetManagers().GetEntityInfoManager().GetName(GetSelectedEntity());
 		if (name == "PointLight1" || name == "PointLight2" || name == "PointLight3" || name == "PointLight4") {
 			return;
 		}
@@ -213,9 +217,14 @@ void Editor::Panels::SceneView::InitFrame()
 	);
 }
 
-Core::SceneSystem::Scene* Editor::Panels::SceneView::GetScene()
+Ecs::Scene* Editor::Panels::SceneView::GetScene()
 {
 	return m_sceneManager.GetCurrentScene();
+}
+
+Core::SceneSystem::BvhService* Editor::Panels::SceneView::GetBvhService()
+{
+	return m_sceneManager.GetBvhService();
 }
 
 void Editor::Panels::SceneView::FitToSelectedEntity(const Maths::FVector3& dir)
@@ -297,8 +306,8 @@ bool Editor::Panels::SceneView::GetSelectionSphere(
 	// that fits the selection (the view cube above all) silently does nothing whenever
 	// a face is selected. The chain is the same one the actor hierarchy uses
 	// (Actor::SetParent sets the transform's parent).
-	auto const& renderables = scene->GetRenderableManager();
-	auto const& transforms = scene->GetTransformManager();
+	auto const& renderables = scene->GetManagers().GetRenderableManager();
+	auto const& transforms = scene->GetManagers().GetTransformManager();
 
 	auto entity = mTargetEntity;
 	auto instance = transforms.GetInstance(entity);
@@ -345,14 +354,14 @@ bool Editor::Panels::SceneView::GetSceneSphere(
 
 	// entity-first: the models live in the scene's RenderableManager, the pose in the
 	// TransformManager's columns (the actor's transform is the same row when attached).
-	auto const& renderables = scene->GetRenderableManager();
-	auto const& transforms = scene->GetTransformManager();
+	auto const& renderables = scene->GetManagers().GetRenderableManager();
+	auto const& transforms = scene->GetManagers().GetTransformManager();
 	for (::Ecs::Entity entity : scene->GetEntities())
 	{
 		auto const renderable = renderables.GetInstance(entity);
 		if (!renderable) continue;
 
-		if (!scene->GetEntityInfoManager().IsActive(entity)) continue;
+		if (!scene->GetManagers().GetEntityInfoManager().IsActive(entity)) continue;
 
 		auto model = renderables.GetModel(renderable);
 		if (model == nullptr) continue;
@@ -436,7 +445,8 @@ void Editor::Panels::SceneView::ApplyFitPose(
 	// numbers that matter are the sphere that was used and whether the scene query
 	// had bounds at all (a build made before the model existed leaves none).
 	{
-		const auto* sceneBvh = GetScene() != nullptr ? GetScene()->GetBvh() : nullptr;
+		const auto* bvhService = GetBvhService();
+		const auto* sceneBvh = bvhService != nullptr ? bvhService->m_sceneBvh : nullptr;
 		const bool hasQueryBounds = sceneBvh != nullptr && sceneBvh->m_bounds.isValid();
 		CORE_INFO(
 			"[Camera] fit: center ({0}, {1}, {2}) radius {3} -> target ({4}, {5}, {6}), "
@@ -468,17 +478,14 @@ void Editor::Panels::SceneView::BuildBvh()
 	// file that was just read, so this is the place a load can ask for them. The
 	// caller has to be inside the render loop: BvhService::Process copies the mesh
 	// domain palettes through the GL context.
-	if (auto* scene = GetScene())
+	if (auto* service = GetBvhService())
 	{
-		scene->BuildSceneBvh();
+		service->BuildSceneBvh();
 		// The renderer keeps no logger of its own, so whatever it had to leave out while
 		// indexing the scene is reported here, by the side that can say it.
-		if (auto* service = scene->GetBvhService())
+		for (const std::string& problem : service->buildProblems)
 		{
-			for (const std::string& problem : service->buildProblems)
-			{
-				CORE_WARN("[BvhService] {0}", problem);
-			}
+			CORE_WARN("[BvhService] {0}", problem);
 		}
 	}
 }
@@ -561,12 +568,12 @@ bool Editor::Panels::SceneView::HasModelToFrame()
 	{
 		return false;
 	}
-	auto const& renderables = scene->GetRenderableManager();
+	auto const& renderables = scene->GetManagers().GetRenderableManager();
 	for (::Ecs::Entity entity : scene->GetEntities())
 	{
 		auto const renderable = renderables.GetInstance(entity);
 		if (!renderable) continue;
-		if (!scene->GetEntityInfoManager().IsActive(entity))
+		if (!scene->GetManagers().GetEntityInfoManager().IsActive(entity))
 			continue;
 		auto* model = renderables.GetModel(renderable);
 		if (model != nullptr && model->GetBoundingSphere().radius > 0.0f)
@@ -582,12 +589,12 @@ bool Editor::Panels::SceneView::HasTrianglesToQuery()
 	{
 		return false;
 	}
-	auto const& renderables = scene->GetRenderableManager();
+	auto const& renderables = scene->GetManagers().GetRenderableManager();
 	for (::Ecs::Entity entity : scene->GetEntities())
 	{
 		auto const renderable = renderables.GetInstance(entity);
 		if (!renderable) continue;
-		if (!scene->GetEntityInfoManager().IsActive(entity))
+		if (!scene->GetManagers().GetEntityInfoManager().IsActive(entity))
 			continue;
 		auto* model = renderables.GetModel(renderable);
 		if (model == nullptr)
@@ -650,16 +657,20 @@ bool Editor::Panels::SceneView::MouseHit(Maths::FVector3& out)
 {
 	auto[x,y]=input.GetMousePosition();
 	auto ray = GetCamera()->GetMouseRay(x, y);
+	auto* bvh = GetBvhService();
+	if (bvh == nullptr) {
+		return false;
+	}
 	::Core::SceneSystem::HitRes res;
 	bool flag=MOON::DebugSettings::instance().getOrDefault<bool>("BvhRayHit",false);
 	if (!flag) { 
-		if (GetScene()->RayIteratorHit(ray, res)){
+		if (bvh->RayIteratorHit(ray, res)){
 			out=res.hitPoint;
 			return true;
 		}
 		return false;
 	}
-	if (GetScene()->RayHit(ray, res)) {
+	if (bvh->RayHit(ray, res)) {
 		out = res.hitPoint;
 		return true;
 	}
@@ -671,8 +682,8 @@ bool Editor::Panels::SceneView::MouseClipHit(Maths::FVector3& out, const Maths::
 	auto [x, y] = input.GetMousePosition();
 	auto ray = GetCamera()->GetMouseRay(x, y);
 	::Core::SceneSystem::HitRes res;
-	
-	if (GetScene()->ClipRayHit(ray,clipPlane,res)) {
+	auto* bvh = GetBvhService();
+	if (bvh != nullptr && bvh->ClipRayHit(ray, clipPlane, res)) {
 		out = res.hitPoint;
 		return true;
 	}
@@ -937,7 +948,7 @@ void Editor::Panels::SceneView::ResolvePendingClick()
 		{
 			// The gizmo drags the selected entity; its pose is a row of the transform manager.
 			m_gizmoOperations.StartPicking(
-				scene.GetTransformManager(),
+				scene.GetManagers().GetTransformManager(),
 				mTargetEntity,
 				m_camera.GetPosition(),
 				m_currentOperation,

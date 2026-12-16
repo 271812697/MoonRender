@@ -1,4 +1,4 @@
-// Headless benchmark for the scene storage.
+﻿// Headless benchmark for the entity/scene storage.
 //
 // Same constraints as scene_test: links the real MoonRender library, no OpenGL context, so it can
 // run anywhere. It measures what the ECS rewrite is about - creating entities, reading and writing
@@ -7,10 +7,9 @@
 //
 // Build: see CMakeLists.txt (scene_bench target).
 
-#include <Core/SceneSystem/Scene.h>
+#include <Core/Engine.h>
 #include <Ecs/RenderableOps.h>
-
-#include <Ecs/ManagerSet.h>
+#include <Ecs/Scene.h>
 
 #include <chrono>
 #include <cstdio>
@@ -37,9 +36,9 @@ int main(int argc, char** argv)
 		return 1;
 	}
 
-	Ecs::ManagerSet managers;
-	Core::SceneSystem::Scene* scene = new Core::SceneSystem::Scene(managers);
-	Ecs::TransformManager& transforms = scene->GetTransformManager();
+	Core::Engine engine;
+	Ecs::Scene scene(engine.GetManagers());
+	Ecs::TransformManager& transforms = engine.GetTransformManager();
 	std::vector<::Ecs::Entity> entities;
 	entities.reserve(count);
 
@@ -51,9 +50,10 @@ int main(int argc, char** argv)
 	for (int i = 0; i < count; ++i)
 	{
 		auto s0 = Clock::now();
-		::Ecs::Entity const entity = scene->CreateEntity("Actor" + std::to_string(i));
+		::Ecs::Entity const entity = engine.CreateEntity("Actor" + std::to_string(i));
+		scene.AddEntity(entity);
 		auto s1 = Clock::now();
-		Ecs::EnsureRenderable(*scene, entity);
+		Ecs::EnsureRenderable(scene, entity);
 		auto s2 = Clock::now();
 		transforms.SetLocalPosition(
 			transforms.GetInstance(entity), { static_cast<float>(i), 0.0f, 0.0f });
@@ -85,23 +85,24 @@ int main(int argc, char** argv)
 	size_t found = 0;
 	for (::Ecs::Entity const entity : entities)
 	{
-		found += scene->GetRenderableManager().HasComponent(entity) ? 1 : 0;
+		found += engine.GetRenderableManager().HasComponent(entity) ? 1 : 0;
 	}
 	auto t4 = Clock::now();
 
-	// ---- per-frame update: the scene's own tick (the delayed destroys) ---------------------
+	// ---- per-frame update: the engine's tick (the deferred destroys) -----------------------
 	constexpr int kFrames = 10;
 	auto u0 = Clock::now();
 	for (int f = 0; f < kFrames; ++f)
 	{
-		scene->Update(1.0f / 60.0f);
+		engine.Update(1.0f / 60.0f);
 	}
 	auto u1 = Clock::now();
 
 	// ---- destroy: every row of the entity, then its id ------------------------------------
 	for (::Ecs::Entity const entity : entities)
 	{
-		scene->RemoveEntity(entity);
+		scene.RemoveEntity(entity);
+		engine.DestroyEntity(entity);
 	}
 	auto t5 = Clock::now();
 
@@ -127,8 +128,8 @@ int main(int argc, char** argv)
 	std::printf("  update    %8.3f ms/frame (%d frames, %.3f us/entity)\n", update, kFrames, update / count * 1000.0);
 	std::printf("  destroy   %8.2f ms  (%6.2f us/entity)\n", destroy, destroy / count * 1000.0);
 	std::printf("  entities left: %zu, transforms left: %zu\n",
-		scene->GetEntities().size(), transforms.GetComponentCount());
+		scene.GetEntities().size(), transforms.GetComponentCount());
 
 	std::fflush(stdout);
-	std::_Exit(0);
+	return 0;
 }

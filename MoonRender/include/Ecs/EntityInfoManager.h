@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // EntityInfoManager: the editor-facing data of an entity - its name, its tag, and whether it is
 // active - so the renderer and the editor can ask an entity instead of reaching for the old
@@ -11,7 +11,7 @@
 // scene asks (rendering, lights, post-process stack, framing, BVH).
 //
 //   Ecs::Entity e = ...;
-//   auto& infos = world.GetEntityInfoManager();
+//   auto& infos = world.GetManagers().GetEntityInfoManager();
 //   infos.SetName(e, "Wall");
 //   infos.SetActiveSelf(e, false);   // e and its descendants stop rendering / updating
 

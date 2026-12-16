@@ -1,6 +1,8 @@
-#include <tinyxml2.h>
+﻿#include <tinyxml2.h>
 #include <tracy/Tracy.hpp>
-#include <Core/SceneSystem/Scene.h>
+#include <Core/Engine.h>
+#include <Core/SceneSystem/SceneUtils.h>
+#include <Ecs/Scene.h>
 #include <map>
 #include <algorithm>
 #include <cmath>
@@ -66,8 +68,24 @@ namespace
 
 namespace Core::ECS::Components
 {
-	CTopoShape::CTopoShape(::Ecs::Entity p_entity, Core::SceneSystem::Scene* p_scene)
-		: m_entity(p_entity), m_scene(p_scene), m_staging(std::make_unique<Part::TopoShapeData>())
+	namespace
+	{
+		/// Creates a topology entity through the engine and enters it in the scene.
+		::Ecs::Entity CreateTopoEntity(Core::Engine* p_engine, Ecs::Scene& p_scene,
+			const std::string& p_name, const std::string& p_tag)
+		{
+			if (p_engine == nullptr)
+			{
+				return {};
+			}
+			::Ecs::Entity const entity = p_engine->CreateEntity(p_name, p_tag);
+			p_scene.AddEntity(entity);
+			return entity;
+		}
+	}
+
+	CTopoShape::CTopoShape(::Ecs::Entity p_entity, Core::Engine* p_engine, Ecs::Scene* p_scene)
+		: m_entity(p_entity), m_engine(p_engine), m_scene(p_scene), m_staging(std::make_unique<Part::TopoShapeData>())
 	{
         //switchHighLightMode(HighLightOption::Mode mode)
 	}
@@ -112,7 +130,7 @@ namespace Core::ECS::Components
 		return *m_staging;
 	}
 
-	void CTopoShape::OnAttachToScene(Core::SceneSystem::Scene& p_scene)
+	void CTopoShape::OnAttachToScene(Ecs::Scene& p_scene)
 	{
 		// The Moon-side manager is process-level (see core/EcsContext.h): it does not need the
 		// scene, which is only a set of entities (the engine's ManagerSet is where the scene
@@ -156,7 +174,7 @@ namespace Core::ECS::Components
 		/** The material the faces of an entity's shape are drawn with: the one the "AllFaces"
 		 * render anchor carries, or null while the entity has none. */
 		::Rendering::Data::MaterialInstance* FaceMaterialOf(
-			Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+			Ecs::Scene& p_scene, ::Ecs::Entity p_entity)
 		{
 			::Ecs::Entity const faces = ::Ecs::ChildEntityByName(p_scene, p_entity, "AllFaces");
 			if (faces.isNull()) {
@@ -328,7 +346,7 @@ namespace Core::ECS::Components
         // shape was built.
         Maths::FMatrix4 world = Maths::FMatrix4::Identity;
         if (m_scene != nullptr) {
-            ::Ecs::TransformManager& transforms = m_scene->GetTransformManager();
+            ::Ecs::TransformManager& transforms = m_scene->GetManagers().GetTransformManager();
             ::Ecs::TransformManager::Instance const instance = transforms.GetInstance(m_entity);
             if (instance != 0) {
                 world = transforms.GetWorldMatrix(instance);
@@ -424,7 +442,7 @@ namespace Core::ECS::Components
                         // and the group it hangs under is a parent row (stage C of
                         // docs/FeatureRebuild.md - no editor object takes part).
                         ::Ecs::Entity const faceEntity =
-                            scene->CreateEntity("Face_" + std::to_string(i), "TopoFace");
+                            CreateTopoEntity(m_engine, *scene, "Face_" + std::to_string(i), "TopoFace");
                         const auto& ss = D().faceSolidShell[i];
                         ::Ecs::SetParent(*scene, faceEntity,
                             getOrCreateTopoGroup(ss.second, "Faces"));
@@ -635,7 +653,7 @@ namespace Core::ECS::Components
                         // small enough for the float the shader carries (stage C of
                         // docs/FeatureRebuild.md).
                         ::Ecs::Entity const edgeEntity =
-                            scene->CreateEntity("Edge_" + std::to_string(i), "TopoEdge");
+                            CreateTopoEntity(m_engine, *scene, "Edge_" + std::to_string(i), "TopoEdge");
                         ::Ecs::SetParent(*scene, edgeEntity,
                             getOrCreateTopoGroup(shells[s], "Edges"));
                         D().edgeActors.push_back(edgeEntity);
@@ -734,8 +752,8 @@ namespace Core::ECS::Components
                     float subVertexId = 0.0f;
                     for (size_t s = 0; s < shells.size(); ++s) {
                         // Entity leaf, scene-allocated picking id - the same rule as faces and edges.
-                        ::Ecs::Entity const vertexEntity = scene.CreateEntity(
-                            "Vertex_" + std::to_string(i - 1), "TopoVertex");
+                        ::Ecs::Entity const vertexEntity = CreateTopoEntity(
+                            m_engine, scene, "Vertex_" + std::to_string(i - 1), "TopoVertex");
                         ::Ecs::SetParent(scene, vertexEntity,
                             getOrCreateTopoGroup(shells[s], "Vertices"));
                         D().vertexActors.push_back(vertexEntity);
@@ -856,7 +874,7 @@ namespace Core::ECS::Components
         std::vector<::Ecs::Entity> fallbacks;
         for (const ::Ecs::Entity entity : D().topoGroupList) {
             if (!entity.isNull() && scene.HasEntity(entity)) {
-                const std::string& tag = scene.GetEntityInfoManager().GetTag(entity);
+                const std::string& tag = scene.GetManagers().GetEntityInfoManager().GetTag(entity);
                 if (tag == "Shell") {
                     shells.push_back(entity);
                 }
@@ -871,10 +889,12 @@ namespace Core::ECS::Components
         toDestroy.insert(toDestroy.end(), shells.begin(), shells.end());
         toDestroy.insert(toDestroy.end(), solids.begin(), solids.end());
         toDestroy.insert(toDestroy.end(), fallbacks.begin(), fallbacks.end());
-        // By entity: RemoveEntity releases the rows and tells the Moon side, so the shape row
-        // of a leaf does not outlive it (stage C of docs/FeatureRebuild.md).
-        for (const ::Ecs::Entity entity : toDestroy) {
-            scene.RemoveEntity(entity);
+        // By entity: the tree destroy takes the rows and the id and tells the Moon side, so the
+        // shape row of a leaf does not outlive it (stage C of docs/FeatureRebuild.md).
+        if (m_engine != nullptr) {
+            for (const ::Ecs::Entity entity : toDestroy) {
+                Core::SceneSystem::DestroyEntityTree(*m_engine, scene, entity);
+            }
         }
         D().faceActors.clear();
         D().edgeActors.clear();
@@ -1002,7 +1022,7 @@ namespace Core::ECS::Components
 
     ::Ecs::Entity CTopoShape::getOrCreateTopoGroup(int shellIndex, const std::string& fallbackName)
     {
-        Core::SceneSystem::Scene* scene = m_scene;
+        Ecs::Scene* scene = m_scene;
         if (scene == nullptr) {
             return {};
         }
@@ -1016,7 +1036,7 @@ namespace Core::ECS::Components
             // fallback group (e.g. "Faces" / "Edges").
             ::Ecs::Entity& groupEntity = D().fallbackGroups[fallbackName];
             if (groupEntity.isNull()) {
-                groupEntity = scene->CreateEntity(fallbackName, "TopoGroup");
+                groupEntity = CreateTopoEntity(m_engine, *scene, fallbackName, "TopoGroup");
                 ::Ecs::SetParent(*scene, groupEntity, m_entity);
                 D().topoGroupList.push_back(groupEntity);
             }
@@ -1033,7 +1053,7 @@ namespace Core::ECS::Components
                 const std::string solidName = "Solid_" + std::to_string(solidIdx);
                 ::Ecs::Entity solidEntity = D().solidGroups[solidIdx];
                 if (solidEntity.isNull()) {
-                    solidEntity = scene->CreateEntity(solidName, "Solid");
+                    solidEntity = CreateTopoEntity(m_engine, *scene, solidName, "Solid");
                     ::Ecs::SetParent(*scene, solidEntity, m_entity);
                     D().topoGroupList.push_back(solidEntity);
                     D().solidGroups[solidIdx] = solidEntity;
@@ -1042,7 +1062,7 @@ namespace Core::ECS::Components
             }
 
             const std::string shellName = "Shell_" + std::to_string(shellIndex);
-            shellEntity = scene->CreateEntity(shellName, "Shell");
+            shellEntity = CreateTopoEntity(m_engine, *scene, shellName, "Shell");
             ::Ecs::SetParent(*scene, shellEntity, parentEntity);
             D().topoGroupList.push_back(shellEntity);
             D().shellGroups[shellIndex] = shellEntity;
@@ -1053,7 +1073,7 @@ namespace Core::ECS::Components
         // their own empty parent entities ("Faces" / "Edges") per shell.
         ::Ecs::Entity group = ::Ecs::ChildEntityByName(*scene, shellEntity, fallbackName.c_str());
         if (group.isNull()) {
-            group = scene->CreateEntity(fallbackName, "TopoGroup");
+            group = CreateTopoEntity(m_engine, *scene, fallbackName, "TopoGroup");
             ::Ecs::SetParent(*scene, group, shellEntity);
             D().topoGroupList.push_back(group);
         }
@@ -1220,7 +1240,7 @@ namespace Core::ECS::Components
 			int id = D().curOpaqueChildMeshIndex[i];
             if (id < static_cast<int>(D().faceActors.size())
                 && m_scene != nullptr
-                && m_scene->GetEntityInfoManager().IsActive(D().faceActors[id])) {
+                && m_scene->GetManagers().GetEntityInfoManager().IsActive(D().faceActors[id])) {
 				D().curOpaqueChildMesh.push_back(D().childMeshInfos[id]);
             }   
         }
@@ -1228,7 +1248,7 @@ namespace Core::ECS::Components
 			int id = D().curTransparentChildMeshIndex[i];
             if (id < static_cast<int>(D().faceActors.size())
                 && m_scene != nullptr
-                && m_scene->GetEntityInfoManager().IsActive(D().faceActors[id])) {
+                && m_scene->GetManagers().GetEntityInfoManager().IsActive(D().faceActors[id])) {
 				D().curTransparentChildMesh.push_back(D().childMeshInfos[id]);
             }
         }
@@ -1261,7 +1281,7 @@ namespace Core::ECS::Components
         for (size_t i = 0; i < edgeCount; ++i) {
             bool visible = false;
             for (const ::Ecs::Entity leaf : D().edgeLeafActors[i]) {
-                if (m_scene == nullptr || m_scene->GetEntityInfoManager().IsActive(leaf)) {
+                if (m_scene == nullptr || m_scene->GetManagers().GetEntityInfoManager().IsActive(leaf)) {
                     visible = true;
                     break;
                 }
@@ -1296,7 +1316,7 @@ namespace Core::ECS::Components
         for (size_t i = 0; i < vertexCount; ++i) {
             bool visible = false;
             for (const ::Ecs::Entity leaf : D().vertexLeafActors[i]) {
-                if (m_scene == nullptr || m_scene->GetEntityInfoManager().IsActive(leaf)) {
+                if (m_scene == nullptr || m_scene->GetManagers().GetEntityInfoManager().IsActive(leaf)) {
                     visible = true;
                     break;
                 }
@@ -1316,7 +1336,7 @@ namespace Core::ECS::Components
 namespace MOON
 {
 	Core::ECS::Components::CTopoShape* TopoShapeHandleOf(
-		Core::SceneSystem::Scene& p_scene, ::Ecs::Entity p_entity)
+		Ecs::Scene& p_scene, ::Ecs::Entity p_entity)
 	{
 		// Asked by entity alone: no editor object takes part in finding a shape any more
 		// (stage C of docs/FeatureRebuild.md).

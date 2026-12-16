@@ -15,7 +15,7 @@
 #include <Core/Global/ServiceLocator.h>
 #include <Core/ResourceManagement/MaterialManager.h>
 #include <Core/ResourceManagement/ModelManager.h>
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
 #include <Core/SceneSystem/BvhService.h>
 #include "stb_image/stb_image_resize.h"
 #include <fstream>
@@ -150,7 +150,7 @@ namespace Core::SceneSystem
 	const auto rgb = DomainHsvToRgb(hue, 0.38f, 0.95f);
 	return Maths::FVector4{ rgb.x, rgb.y, rgb.z, 1.0f };
 	}
-	BvhService::BvhService(Scene* sc):scene(sc)
+	BvhService::BvhService(Ecs::Scene* sc):scene(sc)
 	{
 	}
 	void BvhService::AddMaterial(::Rendering::Data::MaterialInstance* material)
@@ -1149,6 +1149,136 @@ namespace Core::SceneSystem
 		}
 		return res;
 	}
+	void BvhService::BuildSceneBvh()
+	{
+		ZoneScoped;
+		if (scene == nullptr)
+		{
+			return;
+		}
+		Clear();
+		std::vector<::Rendering::Geometry::bbox> bounds;
+		std::vector<MeshInstance> meshInstances;
+		std::vector<::Rendering::Data::MaterialInstance*> matrialLists;
+		std::vector<::Rendering::Resources::Mesh*> sceneMeshes;
+
+		Ecs::ManagerSet const& managers = scene->GetManagers();
+		for (Ecs::Entity entity : scene->GetEntities())
+		{
+			auto const renderable = managers.GetRenderableManager().GetInstance(entity);
+			if (!renderable)
+			{
+				continue;
+			}
+
+			if (managers.GetEntityInfoManager().IsActive(entity))
+			{
+				if (managers.GetEntityInfoManager().GetName(entity) == "Skysphere") {
+					continue;
+				}
+
+				auto model = managers.GetRenderableManager().GetModel(renderable);
+				// the material list is a manager row, not a component handle
+				auto const materialInstance = managers.GetMaterialManager().GetInstance(entity);
+				if (model != nullptr && materialInstance != 0) {
+					auto const& materials = managers.GetMaterialManager().Get(materialInstance).materials;
+					auto const& transforms = managers.GetTransformManager();
+					auto matrix = transforms.GetWorldMatrix(transforms.GetInstance(entity));
+					for (auto& m : model->GetMeshes()) {
+						bool isTriMesh = m->GetPrimitiveMode() == ::Rendering::Settings::EPrimitiveMode::TRIANGLES;
+						auto meshInstaceBox = m->GetBoundingBox().transform(matrix);
+						if (isTriMesh && meshInstaceBox.isValid()) {
+							bounds.push_back(meshInstaceBox);
+
+							//figure out the matId
+							int materialId = -1;
+							if (isTriMesh) {
+								auto meshMat = materials.at(m->GetMaterialIndex()[0]);
+								for (int j = 0; j < matrialLists.size(); j++) {
+									if (matrialLists[j] == meshMat) {
+										materialId = j;
+										break;
+									}
+								}
+								if (materialId == -1) {
+									materialId = static_cast<int>(matrialLists.size());
+									matrialLists.push_back(meshMat);
+									AddMaterial(meshMat);
+								}
+							}
+
+							//figure out the meshId in the sceneMeshes if not find,push back the mesh to sceneMeshes
+							int meshId = -1;
+							for (int j = 0; j < sceneMeshes.size(); j++) {
+								if (sceneMeshes[j] == m) {
+									meshId = j;
+									break;
+								}
+							}
+							if (meshId == -1) {
+								meshId = static_cast<int>(sceneMeshes.size());
+								sceneMeshes.push_back(m);
+							}
+							//push back the mesh instance
+							MeshInstance meshInstance(entity, meshId, matrix, materialId);
+							meshInstances.push_back(meshInstance);
+						}
+					}
+				}
+			}
+		}
+		// Build BVH
+		//
+		// Only the scene's own BVHs are built here, from the instance boxes. The per-mesh
+		// BVHs - which the path tracer walks for its node array, and which are the expensive
+		// half of a load - are built by the ray tracing itself, the first time it runs after
+		// the scene changed (see BvhService::BuildTracingData): nothing else needs them.
+		if (meshInstances.size() > 0) {
+			Process(bounds, sceneMeshes, meshInstances, /*p_buildTracingData*/ false);
+		}
+	}
+
+	::Rendering::Geometry::bbox BvhService::GetSceneBoundingBox()
+	{
+		computeBoundingBox();
+		return m_sceneBoundingBox;
+	}
+
+	void BvhService::computeBoundingBox()
+	{
+		m_sceneBoundingBox = ::Rendering::Geometry::bbox();
+		// The BVH is the cheap answer, but only when it holds bounds: a BVH that was built
+		// while the scene had no triangle mesh in it keeps the default (empty) box, and
+		// handing that out as the scene box gives every caller infinities to work with.
+		if (m_sceneBvh && m_sceneBvh->m_bounds.isValid()) {
+			m_sceneBoundingBox = m_sceneBvh->Bounds();
+		}
+		else if (scene != nullptr)
+		{
+			Ecs::ManagerSet const& managers = scene->GetManagers();
+			for (Ecs::Entity entity : scene->GetEntities())
+			{
+				auto const renderable = managers.GetRenderableManager().GetInstance(entity);
+				if (!renderable)
+				{
+					continue;
+				}
+
+				if (managers.GetEntityInfoManager().IsActive(entity))
+				{
+					auto model = managers.GetRenderableManager().GetModel(renderable);
+					if (model) {
+						auto const& transforms = managers.GetTransformManager();
+						auto matrix = transforms.GetWorldMatrix(transforms.GetInstance(entity));
+						for (auto& m : model->GetMeshes()) {
+							m_sceneBoundingBox.grow(m->GetBoundingBox().transform(matrix));
+						}
+					}
+				}
+			}
+		}
+	}
+
 	BvhService::~BvhService() {
 		delete m_sceneBvh;
 		delete m_sceneTriBvh;

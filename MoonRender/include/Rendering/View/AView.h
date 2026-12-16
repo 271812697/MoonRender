@@ -11,6 +11,9 @@
 namespace Rendering::Context {
 	class Driver;
 }
+namespace Core::SceneSystem {
+	class BvhService;
+}
 namespace Editor {
 	namespace Panels
 	{
@@ -25,6 +28,7 @@ namespace Editor {
 				const std::string& p_title,
 				::Rendering::Context::Driver& p_driver
 			);
+			virtual ~AView() = default;
 
 			virtual void Update(float p_deltaTime);
 			virtual void InitFrame();
@@ -79,7 +83,10 @@ namespace Editor {
 		 * is engine-side: framing is a view operation, so the hook lives on the view base. The
 		 * editor's view overrides it with the picking-aware version; a plain view does nothing. */
 		virtual void FitToFocus(const Maths::FVector3& p_direction) { (void)p_direction; }
-			virtual ::Core::SceneSystem::Scene* GetScene() = 0;
+			virtual ::Ecs::Scene* GetScene() = 0;
+			/** The scene query service of this view's scene, when it has one (the scene view does,
+			 * the material preview does not). The scene itself is only the entity set. */
+			virtual ::Core::SceneSystem::BvhService* GetBvhService() { return nullptr; }
 			std::pair<uint16_t, uint16_t> GetSafeSize() const;
 		    ::Core::Rendering::SceneRenderer& GetRenderer() ;
 			void Resize(int width, int height);

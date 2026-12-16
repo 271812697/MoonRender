@@ -14,7 +14,8 @@
 #include <string>
 #include <vector>
 
-namespace Core::SceneSystem { class Scene; }
+namespace Core { class Engine; }
+namespace Ecs { class Scene; }
 
 namespace MOON { 
 	class SketcherObj;
@@ -31,7 +32,7 @@ namespace MOON {
 		// rows (or ask the anchor actor) rather than keeping a copy, so there is one truth per
 		// fact and a rename or a visibility change can never go stale.
 		::Ecs::Entity GetEntity() const { return m_entity; }
-		Core::SceneSystem::Scene* GetScene() const { return m_scene; }
+		Ecs::Scene* GetScene() const { return m_scene; }
 		/** The editor-facing identity, read from the scene's row (Ecs::EntityInfoManager). */
 		const std::string& GetName() const;
 		const std::string& GetTag() const;
@@ -250,7 +251,8 @@ namespace MOON {
 		/** The entity this feature is, and the scene its rows live in - what everything above
 		 * is keyed by. */
 		::Ecs::Entity m_entity;
-		Core::SceneSystem::Scene* m_scene = nullptr;
+		Core::Engine* m_engine = nullptr;
+		Ecs::Scene* m_scene = nullptr;
 		// No editor object is kept: the feature is its entity and its rows, and the shape is the
 		// context's, keyed by that entity (stage C of docs/FeatureRebuild.md).
 	};
