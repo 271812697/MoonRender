@@ -3,6 +3,7 @@
 #include "core/component/CTopoShape.h"
 #include "core/component/TopoRenderAnchor.h"
 #include "core/EcsContext.h"
+#include "core/FeatureEntity.h"
 #include "feature/FeatureManager.h"
 
 #include <Core/Engine.h>
@@ -22,6 +23,7 @@ namespace MOON
 		::Ecs::Entity p_entity,
 		const std::string& p_name)
 	{
+		FeatureEntity::SceneLock lock;
 		if (p_entity.isNull() || !p_scene.HasEntity(p_entity))
 		{
 			return nullptr;
@@ -42,7 +44,9 @@ namespace MOON
 
 		// Every entity with a presentation handle takes it with it when the scene/engine
 		// removes it. The FeatureManager row is dropped on the same event: an entity that no
-		// longer exists must not be looked up as a feature.
+		// longer exists must not be looked up as a feature. The hook runs after the entity's
+		// rows are gone; it is reached from the editor thread or from a discretization job,
+		// and both hold SceneLock, so the maps here are safe to touch.
 		p_engine.SetEntityRemovedHook(
 			[](::Ecs::Entity p_removed)
 			{
@@ -54,16 +58,20 @@ namespace MOON
 
 	Core::ECS::Components::CTopoShape* TopoShapePresentation::Find(::Ecs::Entity p_entity) const
 	{
+		FeatureEntity::SceneLock lock;
 		auto it = m_handles.find(p_entity);
 		return it != m_handles.end() ? it->second.get() : nullptr;
 	}
 
 	void TopoShapePresentation::Release(::Ecs::Entity p_entity)
 	{
+		FeatureEntity::SceneLock lock;
 		if (p_entity.isNull())
 		{
 			return;
 		}
+		// Drop any pending discretization/visibility state of the entity.
+		FeatureEntity::CancelDiscretization(p_entity);
 		if (auto it = m_handles.find(p_entity); it != m_handles.end())
 		{
 			m_handles.erase(it);
@@ -72,15 +80,16 @@ namespace MOON
 
 	void TopoShapePresentation::Refresh(::Ecs::Entity p_entity)
 	{
+		FeatureEntity::SceneLock lock;
 		if (auto* handle = Find(p_entity))
 		{
-			handle->SyncShape();
 			handle->discretizationShape();
 		}
 	}
 
 	void TopoShapePresentation::Update(float p_deltaTime)
 	{
+		FeatureEntity::SceneLock lock;
 		// Over a copy: an update may create topology entities (and the scene's removal hook
 		// may erase a handle while we are walking).
 		std::vector<::Ecs::Entity> entities;
@@ -96,7 +105,6 @@ namespace MOON
 			{
 				continue;
 			}
-			handle->SyncShape();
 			handle->OnUpdate(p_deltaTime);
 		}
 	}

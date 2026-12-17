@@ -15,6 +15,23 @@ namespace Rendering::Data
 {
 	namespace
 	{
+		void ReleaseProgram(
+			Rendering::Backend::ResourceHandle<Rendering::Backend::HwProgram> p_handle)
+		{
+			if (!static_cast<bool>(p_handle))
+			{
+				return;
+			}
+			if (Rendering::Context::Driver* const driver = Rendering::Context::Driver::TryGet())
+			{
+				driver->DestroyProgramObject(p_handle);
+			}
+			else
+			{
+				Rendering::Backend::GetHandleAllocator().Deallocate(p_handle);
+			}
+		}
+
 		Rendering::HAL::ShaderProgram* Resolve(
 			const Rendering::Backend::ResourceHandle<Rendering::Backend::HwProgram>& p_handle)
 		{
@@ -38,7 +55,7 @@ namespace Rendering::Data
 
 	Program::~Program()
 	{
-		Rendering::Backend::Records::DestroyProgram(m_handle);
+		ReleaseProgram(m_handle);
 	}
 
 	Program::Program(Program&& p_other) noexcept
@@ -56,7 +73,7 @@ namespace Rendering::Data
 	{
 		if (this != &p_other)
 		{
-			Rendering::Backend::Records::DestroyProgram(m_handle);
+			ReleaseProgram(m_handle);
 			m_handle = p_other.m_handle;
 			m_attachedShaders = std::move(p_other.m_attachedShaders);
 			m_descriptorSlots = std::move(p_other.m_descriptorSlots);

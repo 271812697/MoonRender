@@ -236,8 +236,6 @@ namespace MOON {
 			}
 			mInternal->rolledBack = false;
 			feature->makeDone();
-			// The external presentation layer rebuilds the mesh from the feature's shape.
-			FeatureEntity::RefreshPresentation(*feature);
 			//clear preview
 			const ::Ecs::Entity preview = scene->FindEntityByName("TopoShapePreview");
 			if (!preview.isNull()) {

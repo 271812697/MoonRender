@@ -284,25 +284,6 @@ namespace MOON
 			}
 		}
 
-		/** The child entity called p_name below p_entity, or a null entity. */
-		::Ecs::Entity findChildEntity(
-			Ecs::Scene& p_scene,
-			::Ecs::Entity p_entity,
-			const std::string& p_name)
-		{
-			::Ecs::EntityInfoManager& infos = p_scene.GetManagers().GetEntityInfoManager();
-			for (const ::Ecs::Entity child : ::Ecs::ChildrenOf(p_scene, p_entity)) {
-				if (infos.GetName(child) == p_name) {
-					return child;
-				}
-				const ::Ecs::Entity found = findChildEntity(p_scene, child, p_name);
-				if (!found.isNull()) {
-					return found;
-				}
-			}
-			return {};
-		}
-
 		// ------------------------------------------------------------------- colour
 		/** Reads the colour a feature's faces are drawn with.
 		 *
@@ -1860,7 +1841,6 @@ namespace MOON
 			}
 			try {
 				feature->makeDone();
-				FeatureEntity::RefreshPresentation(*feature);
 			}
 			catch (const Base::Exception& e) {
 				CORE_ERROR("[MoonDocument] {0}: {1}", feature->GetName(), e.what());
@@ -1879,17 +1859,12 @@ namespace MOON
 		for (int i = 0; i < static_cast<int>(features.size()); ++i) {
 			Feature* feature = features[i];
 			FeatureEntity::SetActive(*feature, activeFlags[i]);
-			// The names are the children of the entity's render object, resolved through the rows.
-			Ecs::Scene* anchorScene = FeatureEntity::CurrentScene();
-			for (const std::string& name : hiddenNames[i]) {
-				if (anchorScene == nullptr) {
-					break;
-				}
-				const ::Ecs::Entity host
-					= findChildEntity(*anchorScene, FeatureEntity::EntityOf(*feature), name);
-				if (!host.isNull()) {
-					::Ecs::SetActiveRecursive(*anchorScene, host, false);
-				}
+			// The topology children are created by the asynchronous discretizer; it applies
+			// these names to the existing anchors/job result and remembers the ones that
+			// only exist after the tessellation lands.
+			if (!hiddenNames[i].empty()) {
+				FeatureEntity::SetHiddenActors(
+					FeatureEntity::EntityOf(*feature), hiddenNames[i]);
 			}
 		}
 		return true;
@@ -1919,6 +1894,7 @@ namespace MOON
 
 	void MoonDocument::close()
 	{
+		FeatureEntity::SceneLock lock;
 		// The bodies are taken out of the list in one piece, and the sketches leave the
 		// sketch manager before the bodies go: a stale pointer there is a crash the next
 		// time a drawing tool asks about it. This is the order open() takes the bodies
@@ -2053,6 +2029,7 @@ namespace MOON
 
 	bool MoonDocument::open(const std::string& p_path)
 	{
+		FeatureEntity::SceneLock lock;
 		tinyxml2::XMLDocument doc;
 		{
 			FILE* stream = openStream(p_path, /*p_write=*/false);

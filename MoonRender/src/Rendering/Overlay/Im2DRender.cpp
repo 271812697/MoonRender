@@ -103,15 +103,27 @@ public:
 
 	~Internal()
 	{
-		// Everything left is freed through the backend records: the GL name is queued to the side
-		// that owns the context (DeferredDeleter), the record goes now. The atlas and white textures
-		// belong to their front-end objects, so dropping them does the same.
+		// The overlay's raw handles are destroyed through the driver while the module is running,
+		// so the executor deletes them after the last recorded overlay draw. After the module is
+		// gone there is nothing left on the GPU to delete, so only the handle records are freed.
+		// The atlas and white textures belong to their front-end objects and do the same.
 		m_fontAtlases.clear();
 		m_whiteTexture.reset();
-		::Rendering::Backend::Records::DestroyBuffer(m_vertexBuffer);
-		::Rendering::Backend::Records::DestroyBuffer(m_indexBuffer);
-		::Rendering::Backend::Records::DestroyVertexArray(m_vertexArray);
-		::Rendering::Backend::Records::DestroyProgram(m_programHandle);
+		if (::Rendering::Context::Driver* const driver
+			= ::Rendering::Context::Driver::TryGet())
+		{
+			if (static_cast<bool>(m_vertexBuffer)) { driver->DestroyBufferObject(m_vertexBuffer); }
+			if (static_cast<bool>(m_indexBuffer)) { driver->DestroyBufferObject(m_indexBuffer); }
+			if (static_cast<bool>(m_vertexArray)) { driver->DestroyVertexArrayObject(m_vertexArray); }
+			if (static_cast<bool>(m_programHandle)) { driver->DestroyProgramObject(m_programHandle); }
+		}
+		else
+		{
+			::Rendering::Backend::GetHandleAllocator().Deallocate(m_vertexBuffer);
+			::Rendering::Backend::GetHandleAllocator().Deallocate(m_indexBuffer);
+			::Rendering::Backend::GetHandleAllocator().Deallocate(m_vertexArray);
+			::Rendering::Backend::GetHandleAllocator().Deallocate(m_programHandle);
+		}
 	}
 
 	/** Creates the overlay's objects (by command) and loads the font.

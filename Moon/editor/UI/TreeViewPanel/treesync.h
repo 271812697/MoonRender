@@ -1,6 +1,7 @@
 #pragma once
 #include <Ecs/Entity.h>
 
+#include <mutex>
 #include <vector>
 
 namespace MOON
@@ -57,6 +58,9 @@ namespace MOON
 	private:
 		TreeViewSync() = default;
 
+		/** Guards the queues: topology work can queue changes from a JobSystem thread while the
+		 * viewport flushes them on the editor thread. */
+		mutable std::mutex m_mutex;
 		std::vector<::Ecs::Entity> m_added;
 		std::vector<::Ecs::Entity> m_removed;
 		std::vector<::Ecs::Entity> m_modified;

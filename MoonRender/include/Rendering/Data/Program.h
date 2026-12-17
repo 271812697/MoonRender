@@ -42,7 +42,8 @@ namespace Rendering::Data
 
 		explicit Program(const Rendering::Data::DescriptorSetInfo& p_bindings);
 
-		/** Frees the record now and queues the GL deletion to the side that owns the context. */
+		/** Records a destroy command while the driver is running; once the module is gone,
+		 * releases the handle record directly. */
 		~Program();
 
 		Program(const Program&) = delete;

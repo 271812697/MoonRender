@@ -559,7 +559,6 @@ namespace MOON {
         // the topology tree had no leaves.
         MOON::FeatureOps::Execute(*mInternal->feature);
         mInternal->feature->makeDone();
-        MOON::FeatureOps::RefreshShapeDisplay(*mInternal->feature);
         // The document owns the sketch from here on - it is in the body and in the
         // tree - so closing the panel must not drop it (see dropUncommittedFeature).
         mInternal->committed = true;
@@ -1008,4 +1007,3 @@ namespace MOON {
         return QWidget::eventFilter(watched, event);
     }
 }
-

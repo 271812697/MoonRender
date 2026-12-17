@@ -1,14 +1,11 @@
 #include <Rendering/Backend/BackendResources.h>
 
-#include <Rendering/Backend/DeferredDeleter.h>
 #include <Rendering/HAL/ShaderProgram.h>
 #include <Rendering/HAL/Buffer.h>
 #include <Rendering/HAL/Framebuffer.h>
 #include <Rendering/HAL/Renderbuffer.h>
 #include <Rendering/HAL/Texture.h>
 #include <Rendering/HAL/VertexArray.h>
-
-#include <glad/glad.h>
 
 namespace Rendering::Backend::Records
 {
@@ -143,122 +140,4 @@ namespace Rendering::Backend::Records
 		return object != nullptr ? object->GetID() : 0u;
 	}
 
-	void DestroyBuffer(ResourceHandle<HwBufferObject> p_handle)
-	{
-		HandleAllocator& allocator = GetHandleAllocator();
-		Rendering::HAL::Buffer* const buffer = allocator.HandleCast<Rendering::HAL::Buffer>(p_handle);
-		if (buffer == nullptr)
-		{
-			return;
-		}
-
-		// The record is freed at once (its destructor touches no GL), and the GL half - the name
-		// and the fence - is queued to the side that owns the context, like every other deletion
-		// here.
-		const uint32_t name = buffer->GetID();
-		void* const fence = buffer->GetFence();
-
-		allocator.Deallocate(p_handle);
-
-		if (fence != nullptr)
-		{
-			DeferredDeleter::Push([fence] { glDeleteSync(static_cast<GLsync>(fence)); });
-		}
-
-		if (name != 0u)
-		{
-			// The deletion is GL too: it goes where the context is.
-			DeferredDeleter::Push([name] { glDeleteBuffers(1, &name); });
-		}
-	}
-
-	void DestroyVertexArray(ResourceHandle<HwVertexArray> p_handle)
-	{
-		HandleAllocator& allocator = GetHandleAllocator();
-		Rendering::HAL::VertexArray* const array =
-			allocator.HandleCast<Rendering::HAL::VertexArray>(p_handle);
-		if (array == nullptr)
-		{
-			return;
-		}
-
-		const uint32_t name = array->GetID();
-		allocator.Deallocate(p_handle);
-
-		if (name != 0u)
-		{
-			DeferredDeleter::Push([name] { glDeleteVertexArrays(1, &name); });
-		}
-	}
-
-	void DestroyFramebuffer(ResourceHandle<HwFramebuffer> p_handle)
-	{
-		HandleAllocator& allocator = GetHandleAllocator();
-		Rendering::HAL::Framebuffer* const framebuffer =
-			allocator.HandleCast<Rendering::HAL::Framebuffer>(p_handle);
-		if (framebuffer == nullptr)
-		{
-			return;
-		}
-
-		const uint32_t name = framebuffer->GetID();
-		allocator.Deallocate(p_handle);
-
-		if (name != 0u)
-		{
-			DeferredDeleter::Push([name] { glDeleteFramebuffers(1, &name); });
-		}
-	}
-
-	void DestroyRenderbuffer(ResourceHandle<HwRenderbuffer> p_handle)
-	{
-		HandleAllocator& allocator = GetHandleAllocator();
-		Rendering::HAL::Renderbuffer* const renderbuffer =
-			allocator.HandleCast<Rendering::HAL::Renderbuffer>(p_handle);
-		if (renderbuffer == nullptr)
-		{
-			return;
-		}
-
-		const uint32_t name = renderbuffer->GetID();
-		allocator.Deallocate(p_handle);
-
-		if (name != 0u)
-		{
-			DeferredDeleter::Push([name] { glDeleteRenderbuffers(1, &name); });
-		}
-	}
-
-	void DestroyProgram(ResourceHandle<HwProgram> p_handle)
-	{
-		HandleAllocator& allocator = GetHandleAllocator();
-		Rendering::HAL::ShaderProgram* const program =
-			allocator.HandleCast<Rendering::HAL::ShaderProgram>(p_handle);
-		if (program == nullptr)
-		{
-			return;
-		}
-
-		const uint32_t name = program->GetID();
-		allocator.Deallocate(p_handle);
-
-		if (name != 0u)
-		{
-			DeferredDeleter::Push([name] { glDeleteProgram(name); });
-		}
-	}
-
-	void DestroyTexture(ResourceHandle<HwTexture> p_handle)
-	{
-		HandleAllocator& allocator = GetHandleAllocator();
-		if (allocator.HandleCast<Rendering::HAL::Texture>(p_handle) == nullptr)
-		{
-			return;
-		}
-
-		// The object's destructor deletes the GL texture, so it runs at the next drain, with the
-		// context current - which is also when the slot is freed. Until then the handle stays
-		// reserved, so the slot cannot be handed to someone else and destroyed twice.
-		DeferredDeleter::Push([p_handle] { GetHandleAllocator().Deallocate(p_handle); });
-	}
 }

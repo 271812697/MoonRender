@@ -1,5 +1,6 @@
 ﻿#include "feature/Feature.h"
 
+#include "core/FeatureComputeService.h"
 #include "core/log.h"
 #include "feature/FeatureBaseProfile.h"
 #include "feature/FeatureBody.h"
@@ -12,10 +13,21 @@
 #include <Standard_Failure.hxx>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 namespace MOON
 {
+	namespace
+	{
+		std::atomic<Feature::ShapeCommitCallback> s_shapeCommitCallback{ nullptr };
+	}
+
+	void Feature::SetShapeCommitCallback(ShapeCommitCallback p_callback)
+	{
+		s_shapeCommitCallback.store(p_callback, std::memory_order_release);
+	}
+
 	void FeatureTransform::Reset() noexcept
 	{
 		m_localMatrix = Maths::FMatrix4::Identity;
@@ -67,13 +79,15 @@ namespace MOON
 
 	Part::TopoShape Feature::getWorldTopoShape()
 	{
-		Part::TopoShape shape = GetTopoShape();
-		if (shape.isNull())
-		{
+		return FeatureComputeService::Get().RunSyncValue([this]() {
+			Part::TopoShape shape = GetTopoShape();
+			if (shape.isNull())
+			{
+				return shape;
+			}
+			applyWorldTransform(*this, shape);
 			return shape;
-		}
-		applyWorldTransform(*this, shape);
-		return shape;
+		});
 	}
 
 	void Feature::applyWorldTransform(Feature& p_feature, Part::TopoShape& p_shape)
@@ -133,22 +147,24 @@ namespace MOON
 
 	void Feature::refineResultShape()
 	{
-		Part::TopoShape& shape = GetTopoShape();
-		if (!isRefineActive() || shape.isNull())
-		{
-			return;
-		}
-		try
-		{
-			shape.setShape(shape.makeElementRefine());
-		}
-		catch (const Standard_Failure& err)
-		{
-			CORE_ERROR(
-				"[Feature] {0}: the shape could not be refined ({1}); it is used as it is",
-				GetName(),
-				err.GetMessageString());
-		}
+		FeatureComputeService::Get().RunSyncValue([this]() {
+			Part::TopoShape& shape = GetTopoShape();
+			if (!isRefineActive() || shape.isNull())
+			{
+				return;
+			}
+			try
+			{
+				shape.setShape(shape.makeElementRefine());
+			}
+			catch (const Standard_Failure& err)
+			{
+				CORE_ERROR(
+					"[Feature] {0}: the shape could not be refined ({1}); it is used as it is",
+					GetName(),
+					err.GetMessageString());
+			}
+		});
 	}
 
 	SketcherObj* Feature::findBaseSketch()
@@ -237,12 +253,17 @@ namespace MOON
 	{
 		// The commit point of a feature's result: the shape is refined and the features built
 		// on top of it are rebuilt. Tessellation, topology entities and picking belong to the
-		// external presentation layer, which notices the new shape through ShapeRevision().
+		// external presentation layer, which is notified here through the shape-commit
+		// callback and schedules the work asynchronously (see FeatureEntity).
 		refineResultShape();
-		// This is the commit point the presentation layer watches: a task panel calls
-		// execute() on every mouse move (preview), and only makeDone() means the result is
-		// committed and the displayed mesh should follow the feature's shape.
 		MarkShapeChanged();
+		// Called before the dependents are rebuilt: the callback only bumps the generation and
+		// queues a background shape build on the feature compute service (on a worker it takes SceneLock
+		// briefly), so the feature chain does not wait for tessellation.
+		if (ShapeCommitCallback const callback
+			= s_shapeCommitCallback.load(std::memory_order_acquire)) {
+			callback(*this);
+		}
 		if (m_body != nullptr)
 		{
 			m_body->populateFeature(this);

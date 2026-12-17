@@ -34,9 +34,9 @@ namespace Rendering::HAL
 		TBuffer(Settings::EBufferType p_type, BackendConstructionTag);
 
 		/**
-		* Destroys the buffer. Does not touch GL: the name and the fence are deleted by
-		* Backend::Records::DestroyBuffer, which queues them to the side that owns the context, so
-		* this destructor can run on any thread (it runs wherever the slot is freed).
+		* Destroys the record. Does not touch GL: the name and the fence are freed by
+		* OpenGLDriver::DestroyBufferObject where the context is, so this destructor can run
+		* wherever the slot is released.
 		*/
 		~TBuffer() = default;
 
@@ -95,8 +95,7 @@ namespace Rendering::HAL
 		uint32_t GetID() const;
 
 		/** The GLsync of the most recent fence, or null when none is active. Read by
-		 * Backend::Records::DestroyBuffer, which queues the fence's deletion to the side that owns
-		 * the context. */
+		 * OpenGLDriver::DestroyBufferObject, which frees the fence where the context is. */
 		void* GetFence() const;
 
 

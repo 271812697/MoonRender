@@ -13,6 +13,28 @@ namespace Rendering::Data
 {
 	using Rendering::Backend::BuildVertexLayout;
 
+	namespace
+	{
+		/** Records the backend destruction on the running driver, ordered after the draws that
+		 * still name the array; once the module is gone the handle record is released directly. */
+		void ReleaseVertexArray(
+			Rendering::Backend::ResourceHandle<Rendering::Backend::HwVertexArray> p_handle)
+		{
+			if (!static_cast<bool>(p_handle))
+			{
+				return;
+			}
+			if (Rendering::Context::Driver* const driver = Rendering::Context::Driver::TryGet())
+			{
+				driver->DestroyVertexArrayObject(p_handle);
+			}
+			else
+			{
+				Rendering::Backend::GetHandleAllocator().Deallocate(p_handle);
+			}
+		}
+	}
+
 	VertexArrayObject::VertexArrayObject()
 	{
 		// Filament's createVertexArray: the driver reserves the handle and records the create that
@@ -22,9 +44,7 @@ namespace Rendering::Data
 
 	VertexArrayObject::~VertexArrayObject()
 	{
-		// Teardown through the records: the GL name is queued to the side that owns the context, so
-		// this is safe from any thread and after the module is gone (see Data::BufferObject).
-		Rendering::Backend::Records::DestroyVertexArray(m_handle);
+		ReleaseVertexArray(m_handle);
 	}
 
 	VertexArrayObject::VertexArrayObject(VertexArrayObject&& p_other) noexcept
@@ -39,7 +59,7 @@ namespace Rendering::Data
 	{
 		if (this != &p_other)
 		{
-			Rendering::Backend::Records::DestroyVertexArray(m_handle);
+			ReleaseVertexArray(m_handle);
 
 			m_handle = p_other.m_handle;
 			m_attributeCount = p_other.m_attributeCount;

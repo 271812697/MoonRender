@@ -20,8 +20,9 @@ namespace Core::ECS::Components
 	 * use the loose shape member instead.
 	 *
 	 * It is owned by MOON::TopoShapePresentation, not by EcsContext and not by the Feature.
-	 * The discretization mesh/entity creation and the picking helpers below are deliberately on
-	 * this external side so the feature classes stay independent of rendering and picking. */
+	 * The asynchronous mesh/topology-entity work lives in MOON::FeatureEntity; this
+	 * class keeps the picking/highlight state and the per-frame overlays for now. Both are on
+	 * the external side so the feature classes stay independent of rendering and picking. */
 	class CTopoShape
 	{
 	public:
@@ -29,6 +30,11 @@ namespace Core::ECS::Components
 		~CTopoShape();
 		::Ecs::Entity GetEntity() const { return m_entity; }
 		Ecs::Scene* GetScene() const { return m_scene; }
+		Core::Engine* GetEngine() const { return m_engine; }
+		/** The presentation state. The external FeatureEntity discretization tool fills it when a
+		 * tessellation lands; picking/highlighting read it from here. */
+		Part::TopoShapeViewData& ViewData() { return m_data; }
+		Part::TopoShapeViewData const& ViewData() const { return m_data; }
 		/** The name/tag of the entity, from the scene's row (see Ecs::EntityInfoOps). */
 		std::string GetName() const;
 		std::string GetTag() const;
@@ -55,11 +61,11 @@ namespace Core::ECS::Components
 		void ClearDomainHoverColor();
 		void OnUpdate(float p_deltaTime);
 		void OnStart();
-		/** Checks the feature's shape revision and marks the faces/edges/vertices for a
-		 * rebuild when the shape changed since the last sync. Entities without a Feature keep
-		 * their loose shape and callers discretize it explicitly (see discretizationShape). */
-		void SyncShape();
 		void updateChildBuffer();
+		/** Rebuilds the visible face/edge/vertex index subsets from the current active flags
+		 * (after a discretization landed or the hidden state changed). The mesh work lives
+		 * in the FeatureEntity discretization tool. */
+		void RefreshVisibility();
 		std::vector<std::pair<int, int>>GetChildMeshInfo();
 		void setChildsMeshTransParent(const std::vector<int>& childs,bool updateBuffer=true);
 		/** The shape this handle presents: the Feature's shape when the entity has one, the
@@ -79,6 +85,9 @@ namespace Core::ECS::Components
 		void clearSelectLines();
 		void clearHoverVertex();
 		void clearSelectVertex();
+		/** Legacy entry points: the mesh/topology generation now lives in the external
+		 * FeatureEntity discretization tool. These request a full asynchronous rebuild of this
+		 * entity's shape; the latest request wins when an older job finishes later. */
 		void discretizationFaceShape();
 		void discretizationEdgeShape();
 		void discretizationVertexShape();
@@ -86,17 +95,10 @@ namespace Core::ECS::Components
 	private:
 		Part::TopoShapeViewData& D();
 		Part::TopoShapeViewData const& D() const;
-		void updateChildMesh();
-		void updateEdgeMesh();
-		void updateVertexMesh();
-		void rebuildTopologyTree();
 		/** Writes the colour table (defaults + candidates + hover) into the face material. */
 		void ApplyDomainColors();
 		/** The line segments of one edge of the batched line mesh, in the shape's own space. */
 		std::vector<Maths::FVector3> EdgeLineSegments(int p_edgeIndex) const;
-		/** The topology group entity (Faces / Edges / Vertices, or Solid_k / Shell_k), made when it
-		 * is not there yet. */
-		::Ecs::Entity getOrCreateTopoGroup(int shellIndex, const std::string& fallbackName);
 
 		::Ecs::Entity m_entity;
 		Core::Engine* m_engine = nullptr;
@@ -104,8 +106,6 @@ namespace Core::ECS::Components
 		/** The shape presented for an entity that has no Feature (a preview / loose shape). */
 		Part::TopoShape m_looseShape;
 		Part::TopoShapeViewData m_data;
-		/// The feature shape revision last discretized; 0 until the first sync.
-		std::uint64_t m_presentedRevision = 0;
 	};
 }
 namespace MOON

@@ -6,6 +6,7 @@
 
 #include "Sketcher/SketcherObj.h"
 #include "core/FeatureEntity.h"
+#include "core/FeatureComputeService.h"
 #include "core/component/CTopoShape.h"
 #include "core/component/TopoShapePresentation.h"
 #include "feature/ChamferFeature.h"
@@ -155,6 +156,7 @@ namespace MOON
 			const std::string& p_tag,
 			int p_addSubType)
 		{
+			FeatureEntity::SceneLock lock;
 			Entry const* entry = FindCreateEntry(p_type);
 			if (entry == nullptr) {
 				return nullptr;
@@ -198,11 +200,14 @@ namespace MOON
 
 		bool Execute(Feature& p_feature)
 		{
+			FeatureEntity::SceneLock lock;
 			// Modelling reads the pose of the features it is built on, and those poses are a
 			// cache of the entities' transform rows: refresh them before building.
 			FeatureEntity::SyncAllPoses();
-			// The operation each type is lives in its own virtual execute().
-			return p_feature.execute();
+			// The operation each type is lives in its own virtual execute(); the shape work runs
+			// on the compute service thread, which serializes it with every other shape operation.
+			return FeatureComputeService::Get().RunSyncValue(
+				[&p_feature]() { return p_feature.execute(); });
 		}
 
 		// ------------------------------------------------------------ datum plane
@@ -1521,23 +1526,25 @@ namespace MOON
 		Part::TopoShape BaseSolidShape(Feature& p_feature)
 		{
 			FeatureEntity::SyncAllPoses();
-			// Walk down the base chain: the feature a pad/pocket/... is built on is normally the
-			// body itself (a face of it was picked), and then the first step answers. When the
-			// base is the profile sketch - a feature made from a sketch, which is how a sketch
-			// drawn on a face is used - its shape is a face, and the body is what that sketch
-			// sits on. Nothing below holds a solid for a first pad on a sketch on a datum plane,
-			// and that is the empty answer (the pad is then its own shape).
-			for (Feature* base = p_feature.getBaseFeature(); base != nullptr;
-				base = base->getBaseFeature()) {
-				Part::TopoShape shape = base->getWorldTopoShape();
-				if (shape.isNull()) {
-					continue;
+			return FeatureComputeService::Get().RunSyncValue([&p_feature]() {
+				// Walk down the base chain: the feature a pad/pocket/... is built on is normally
+				// the body itself (a face of it was picked), and then the first step answers. When
+				// the base is the profile sketch - a feature made from a sketch, which is how a
+				// sketch drawn on a face is used - its shape is a face, and the body is what that
+				// sketch sits on. Nothing below holds a solid for a first pad on a sketch on a
+				// datum plane, and that is the empty answer (the pad is then its own shape).
+				for (Feature* base = p_feature.getBaseFeature(); base != nullptr;
+					base = base->getBaseFeature()) {
+					Part::TopoShape shape = base->getWorldTopoShape();
+					if (shape.isNull()) {
+						continue;
+					}
+					if (shape.countSubShapes(TopAbs_SOLID) > 0) {
+						return shape;
+					}
 				}
-				if (shape.countSubShapes(TopAbs_SOLID) > 0) {
-					return shape;
-				}
-			}
-			return Part::TopoShape();
+				return Part::TopoShape();
+			});
 		}
 
 		Feature* FeatureOfEntity(::Ecs::Entity p_entity)

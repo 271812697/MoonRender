@@ -25,7 +25,8 @@ namespace Rendering::HAL
 		*/
 		TRenderbuffer(BackendConstructionTag);
 
-		/** Does not touch GL: the name is deleted by Backend::Records::DestroyRenderbuffer. */
+/** Does not touch GL: the name is freed by OpenGLDriver::DestroyRenderbufferObject where the
+ * context is. */
 		~TRenderbuffer() = default;
 
 		/** Binds the renderbuffer (some drivers want it current before it is attached). */

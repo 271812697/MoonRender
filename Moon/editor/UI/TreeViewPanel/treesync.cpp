@@ -15,6 +15,7 @@ namespace MOON
 
 	void TreeViewSync::Add(::Ecs::Entity p_entity)
 	{
+		std::lock_guard<std::mutex> lock(m_mutex);
 		if (!p_entity.isNull())
 		{
 			m_added.push_back(p_entity);
@@ -23,6 +24,7 @@ namespace MOON
 
 	void TreeViewSync::Remove(::Ecs::Entity p_entity)
 	{
+		std::lock_guard<std::mutex> lock(m_mutex);
 		if (!p_entity.isNull())
 		{
 			m_removed.push_back(p_entity);
@@ -31,6 +33,7 @@ namespace MOON
 
 	void TreeViewSync::Update(::Ecs::Entity p_entity)
 	{
+		std::lock_guard<std::mutex> lock(m_mutex);
 		if (!p_entity.isNull())
 		{
 			m_modified.push_back(p_entity);
@@ -39,19 +42,42 @@ namespace MOON
 
 	void TreeViewSync::Refresh()
 	{
+		std::lock_guard<std::mutex> lock(m_mutex);
 		m_refresh = true;
 	}
 
 	bool TreeViewSync::IsPending() const
 	{
+		std::lock_guard<std::mutex> lock(m_mutex);
 		return !m_added.empty() || !m_removed.empty() || !m_modified.empty() || m_refresh;
 	}
 
 	bool TreeViewSync::Flush()
 	{
-		if (!IsPending())
+		std::vector<::Ecs::Entity> added;
+		std::vector<::Ecs::Entity> removed;
+		std::vector<::Ecs::Entity> modified;
+		bool refresh = false;
 		{
-			return false;
+			std::lock_guard<std::mutex> lock(m_mutex);
+			const bool hasOperations
+				= !m_added.empty() || !m_removed.empty() || !m_modified.empty();
+			refresh = m_refresh;
+			if (!hasOperations && !refresh)
+			{
+				return false;
+			}
+			if (hasOperations)
+			{
+				added.swap(m_added);
+				removed.swap(m_removed);
+				modified.swap(m_modified);
+				// A refresh asked for while operations are flushed stays for the next flush.
+			}
+			else
+			{
+				m_refresh = false;
+			}
 		}
 
 		// Nothing is ever provided before the editor has built its panels, and an actor can
@@ -59,6 +85,7 @@ namespace MOON
 		// being kept against a tree that may never come.
 		if (!::Core::Global::ServiceLocator::IsProvided<TreeViewPanel>())
 		{
+			std::lock_guard<std::mutex> lock(m_mutex);
 			m_added.clear();
 			m_removed.clear();
 			m_modified.clear();
@@ -66,24 +93,17 @@ namespace MOON
 			return false;
 		}
 
-		const bool hasOperations = !m_added.empty() || !m_removed.empty() || !m_modified.empty();
+		const bool hasOperations = !added.empty() || !removed.empty() || !modified.empty();
 		if (hasOperations)
 		{
 			std::vector<TreeViewPanel::Operation> operations;
-			operations.push_back(TreeViewPanel::Operation(TreeViewPanel::OperationType::Add, m_added));
-			operations.push_back(TreeViewPanel::Operation(TreeViewPanel::OperationType::Remove, m_removed));
-			operations.push_back(TreeViewPanel::Operation(TreeViewPanel::OperationType::Update, m_modified));
+			operations.push_back(TreeViewPanel::Operation(TreeViewPanel::OperationType::Add, added));
+			operations.push_back(TreeViewPanel::Operation(TreeViewPanel::OperationType::Remove, removed));
+			operations.push_back(TreeViewPanel::Operation(TreeViewPanel::OperationType::Update, modified));
 			GetTreeView.updateEntitiesInTree(operations);
-			m_added.clear();
-			m_removed.clear();
-			m_modified.clear();
-			// A refresh asked for in the same frame waits for the next one: the rows just
-			// added are part of the scene the refresh walks, and rebuilding now would add
-			// them a second time.
 			return true;
 		}
 
-		m_refresh = false;
 		CORE_INFO("[Viewer] refreshing the tree view");
 		GetTreeView.updateTreeViewSceneRoot();
 		CORE_INFO("[Viewer] tree view refreshed");

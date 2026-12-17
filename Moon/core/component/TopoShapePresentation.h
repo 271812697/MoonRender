@@ -2,11 +2,13 @@
 
 // TopoShapePresentation: the external presentation layer of topology shapes.
 //
-// It owns the CTopoShape handles keyed by entity and drives their per-frame update. A feature
-// entity's shape is read from its Feature through FeatureManager; an entity without a Feature
-// (a preview or other loose shape) uses the CTopoShape's own loose shape. The ECS itself and
-// EcsContext know nothing about shapes or tessellation: the only feature↔entity link stored
-// there is FeatureManager.
+// It owns the CTopoShape handles keyed by entity and drives their per-frame update (domain
+// colours, hover/selection overlays). The asynchronous tessellation and the topology/mesh
+// installation live in FeatureEntity's job, which takes FeatureEntity::SceneLock while it
+// touches these handles. A feature entity's shape is read from its
+// Feature through FeatureManager; an entity without a Feature (a preview or other loose shape)
+// uses the CTopoShape's own loose shape. The ECS itself and EcsContext know nothing about
+// shapes or tessellation: the only feature↔entity link stored there is FeatureManager.
 //
 //   auto* handle = TopoShapePresentation::Instance().Ensure(engine, scene, entity, name);
 //   handle = TopoShapePresentation::Instance().Find(entity);
@@ -53,12 +55,10 @@ namespace MOON
 		 * the owner's entity tree. */
 		void Release(::Ecs::Entity p_entity);
 
-		/** Marks the shape of p_entity for a rebuild and asks the handle to sync from its
-		 * Feature first. */
+		/** Requests a fresh asynchronous rebuild of p_entity's current shape. */
 		void Refresh(::Ecs::Entity p_entity);
 
-		/** Syncs every handle against its Feature's shape revision and runs its per-frame
-		 * update (domain colours, hover/selection overlays, pending mesh rebuilds). */
+		/** Runs the per-frame update of every handle (domain colours, hover/selection overlays). */
 		void Update(float p_deltaTime);
 
 		size_t Count() const noexcept { return m_handles.size(); }

@@ -336,7 +336,6 @@ namespace MOON
 		// shape" of the modelling panels (that one hides everything below).
 		FeatureOps::Execute(*mInternal->plane);
 		mInternal->plane->makeDone();
-		FeatureOps::RefreshShapeDisplay(*mInternal->plane);
 		clearPreviewShape();
 	}
 

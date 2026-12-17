@@ -226,7 +226,6 @@ namespace MOON
 		}
 		FeatureOps::Execute(*mInternal->line);
 		mInternal->line->makeDone();
-		FeatureOps::RefreshShapeDisplay(*mInternal->line);
 		clearPreview();
 	}
 

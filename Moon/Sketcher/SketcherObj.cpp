@@ -3,6 +3,7 @@
 #include "Geometry.h"
 
 #include "base/Tools.h"
+#include "core/FeatureComputeService.h"
 #include "core/log.h"
 #include "core/TopoNameDebug.h"
 
@@ -181,41 +182,45 @@ namespace MOON {
     }
     void SketcherObj::makeDone()
     {
-        doneWireShape = toShape();
-        doneFaceShape = Part::TopoShape();
-        if (!doneWireShape.isEmpty()) {
-            // Only the wires that enclose a region go to the face maker: it refuses the whole
-            // set as soon as one of them is open ("Wire is not closed"), and a sketch in
-            // progress is a closed profile with a line beside it. The others are still curves
-            // of the sketch - see getDoneFreeWires().
-            std::vector<Part::TopoShape> closedWires;
-            for (const Part::TopoShape& wire : doneWires()) {
-                if (BRep_Tool::IsClosed(wire.getShape())) {
-                    closedWires.push_back(wire);
+        // Building the wire/face is OCCT shape work: run it on the compute service thread so it never
+        // overlaps a tessellation build.
+        FeatureComputeService::Get().RunSync([this]() {
+            doneWireShape = toShape();
+            doneFaceShape = Part::TopoShape();
+            if (!doneWireShape.isEmpty()) {
+                // Only the wires that enclose a region go to the face maker: it refuses the whole
+                // set as soon as one of them is open ("Wire is not closed"), and a sketch in
+                // progress is a closed profile with a line beside it. The others are still curves
+                // of the sketch - see getDoneFreeWires().
+                std::vector<Part::TopoShape> closedWires;
+                for (const Part::TopoShape& wire : doneWires()) {
+                    if (BRep_Tool::IsClosed(wire.getShape())) {
+                        closedWires.push_back(wire);
+                    }
+                }
+                if (!closedWires.empty()) {
+                    try
+                    {
+                        // Given the wire shape's hasher, like the whole shape used to be: the face
+                        // and its edges are then named the way they always were.
+                        Part::TopoShape faces(0, doneWireShape.Hasher);
+                        faces.makeElementFace(
+                            closedWires, nullptr, "Part::FaceMakerBullseye");
+                        doneFaceShape = faces;
+                    }
+                    catch (Part::NullShapeException&)
+                    {
+                        CORE_ERROR("the shape is null ,can't make a face");
+                    }
+                    catch (Base::ValueError&e) {
+                        CORE_ERROR(e.what());
+                    }
                 }
             }
-            if (!closedWires.empty()) {
-                try
-                {
-                    // Given the wire shape's hasher, like the whole shape used to be: the face
-                    // and its edges are then named the way they always were.
-                    Part::TopoShape faces(0, doneWireShape.Hasher);
-                    faces.makeElementFace(
-                        closedWires, nullptr, "Part::FaceMakerBullseye");
-                    doneFaceShape = faces;
-                }
-                catch (Part::NullShapeException&)
-                {
-                    CORE_ERROR("the shape is null ,can't make a face");
-                }
-                catch (Base::ValueError&e) {
-                    CORE_ERROR(e.what());
-                }
-            }
-        }
-        // Leaving the edit session (camera, tools) is the widget's business: it is the
-        // one that calls this when the user commits the sketch, see
-        // SketcherObjWidget::finishEdit().
+            // Leaving the edit session (camera, tools) is the widget's business: it is the
+            // one that calls this when the user commits the sketch, see
+            // SketcherObjWidget::finishEdit().
+        });
     }
 
     std::vector<Part::TopoShape> SketcherObj::doneWires() const

@@ -99,9 +99,9 @@ namespace Rendering::Backend
 			return object;
 		}
 
-		/** Runs the object's destructor and frees the slot. For GL resources this has to happen on
-		 * the side that owns the context, which is why callers queue it (DeferredDeleter) rather
-		 * than calling it here from anywhere. */
+		/** Runs the object's destructor and frees the slot. For a GL resource the driver's
+		 * Destroy*Object runs this on the executor, after the draws that still name it; the
+		 * destructors themselves do not touch GL. */
 		template <typename D>
 		void Deallocate(ResourceHandle<D> p_handle)
 		{

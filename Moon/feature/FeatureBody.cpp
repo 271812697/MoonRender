@@ -10,6 +10,7 @@
 #include "feature/PolarPatternFeature.h"
 #include "feature/SketcherFeature.h"
 #include "core/log.h"
+#include "core/FeatureComputeService.h"
 #include "core/callbackManager.h"
 #include "TopoShape.h"
 #include <Core/Engine.h>
@@ -356,7 +357,8 @@ namespace MOON {
 		// say), which is not a Standard_Failure - and a feature that is asked to build
 		// before its own input exists runs into one of them while a document is read.
 		try {
-			if (!p_feature->execute()) {
+			if (!FeatureComputeService::Get().RunSyncValue(
+				[p_feature]() { return p_feature->execute(); })) {
 				CORE_ERROR("[FeatureBody] {0} could not be built", p_feature->GetName());
 			}
 		}

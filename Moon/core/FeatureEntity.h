@@ -16,8 +16,10 @@
 #include <Ecs/Entity.h>
 
 #include <string>
+#include <vector>
 
 namespace Ecs { class Scene; }
+namespace Core::ECS::Components { class CTopoShape; }
 namespace MOON
 {
 	class Feature;
@@ -25,6 +27,28 @@ namespace MOON
 
 	namespace FeatureEntity
 	{
+		/** Guards the scene, ECS rows, FeatureManager and presentation maps while they are read
+		 * or written.
+		 *
+		 * The editor thread holds it for every UI event and for recording a frame; a
+		 * discretization apply job holds it while it installs its result. While any SceneLock is
+		 * held the feature compute service defers background jobs, so the editor does not run
+		 * shape operations next to a build. The render thread never takes it: draw commands
+		 * carry backend resource handles, and resource destruction is a command of its own.
+		 * Recursive, so a guarded entry point can call another one. */
+		class SceneLock final
+		{
+		public:
+			SceneLock();
+			~SceneLock();
+			SceneLock(SceneLock const&) = delete;
+			SceneLock& operator=(SceneLock const&) = delete;
+		};
+
+		/** Registers FeatureEntity as the Feature shape-commit observer. Called once during
+		 * application start-up, before any feature is built. */
+		void Initialize();
+
 		/// The entity p_feature is attached to, or a null entity when it is not attached.
 		::Ecs::Entity EntityOf(Feature const& p_feature);
 		Feature* FeatureOfEntity(::Ecs::Entity p_entity);
@@ -34,7 +58,8 @@ namespace MOON
 		/** Creates the entity of p_feature, puts it in the scene under its body's node, attaches
 		 * it to FeatureManager, gives it a TopoShapePresentation handle and a tree row, and
 		 * copies its pose into the feature. Idempotent: an already attached feature returns
-		 * its entity. Returns a null entity when there is no scene. */
+		 * its entity. Returns a null entity when there is no scene. If the feature already has
+		 * a shape when it is created, its asynchronous discretization is requested too. */
 		::Ecs::Entity Create(Feature& p_feature);
 
 		/** Takes the entity of p_feature out of the scene and the tree. The Feature object
@@ -60,8 +85,47 @@ namespace MOON
 		void SyncPoseForEntity(::Ecs::Entity p_entity);
 		void SyncAllPoses();
 
-		/** Asks the presentation layer to pick up the feature's new shape now instead of on
-		 * the next frame. */
+		/** Requests an asynchronous rebuild of the feature's displayed shape. Used for shapes
+		 * changed without makeDone() (a cancelled panel restoring its parameters); normal
+		 * commits are picked up by the Feature shape-commit hook. */
 		void RefreshPresentation(Feature const& p_feature);
+
+		// ---- asynchronous TopoShape discretization ------------------------------------
+		// Flow:
+		//   feature created with a shape / makeDone() commits a new TopoShape
+		//     -> RequestDiscretization():
+		//          bumps the entity's generation and queues ONE background build on the feature
+		//          thread; the feature chain returns right away
+		//   FeatureComputeService (the single worker thread for feature-chain TopoShape work):
+		//          runs feature execute/refine steps the editor waits for, and between editor
+		//          events tessellates the shape handle taken through FeatureManager (no
+		//          TopoShape snapshot) with no other shape work running beside it
+		//   the apply job (JobSystem):
+		//          takes SceneLock, drops itself if a newer request superseded it, runs the
+		//          whole former CTopoShape update (topology child entities, meshes/models, view
+		//          data, visible subsets) and releases the lock
+		//
+		// The editor thread holds SceneLock while it handles events and records frames. The
+		// apply job only takes it to install; tessellation itself is shape-thread work, so
+		// neither the feature chain nor the UI waits for it. There is no per-frame update step.
+
+		/** Schedules the discretization of p_feature's current shape. Usually called by the
+		 * Feature shape-commit hook (makeDone) and when a feature is created with a shape. */
+		void RequestDiscretization(Feature& p_feature);
+
+		/** Schedules the discretization of an entity's shape - the Feature's shape for a
+		 * feature entity, the loose shape for a preview/annotation entity. */
+		void RequestDiscretization(::Ecs::Entity p_entity);
+
+		/** Drops the pending discretization state of an entity that left the scene. */
+		void CancelDiscretization(::Ecs::Entity p_entity);
+
+		/** Rebuilds p_handle's visible face/edge/vertex index subsets (eye toggles, SetActive). */
+		void RefreshVisibility(Core::ECS::Components::CTopoShape& p_handle);
+
+		/** Restores the document's hidden nodes once the asynchronous topology entities
+		 * exist. */
+		void SetHiddenActors(
+			::Ecs::Entity p_entity, const std::vector<std::string>& p_names);
 	}
 }

@@ -2,12 +2,35 @@
 
 #include <cstdint>
 
-#include <Rendering/Backend/BackendResources.h>
 #include <Rendering/Backend/BufferDescriptor.h>
+#include <Rendering/Backend/HandleAllocator.h>
 #include <Rendering/Context/Driver.h>
 
 namespace Rendering::Data
 {
+	namespace
+	{
+		/** Records the backend destruction on the running driver, where it is ordered after every
+		 * draw that still names the buffer. If the module (and with it the context) is already
+		 * gone, there is no GPU object left to delete: the handle record is released directly. */
+		void ReleaseBuffer(
+			Rendering::Backend::ResourceHandle<Rendering::Backend::HwBufferObject> p_handle)
+		{
+			if (!static_cast<bool>(p_handle))
+			{
+				return;
+			}
+			if (Rendering::Context::Driver* const driver = Rendering::Context::Driver::TryGet())
+			{
+				driver->DestroyBufferObject(p_handle);
+			}
+			else
+			{
+				Rendering::Backend::GetHandleAllocator().Deallocate(p_handle);
+			}
+		}
+	}
+
 	BufferObject::BufferObject(Settings::EBufferType p_type) : m_type(p_type)
 	{
 		// Filament's createBufferObject: the driver reserves the handle and records the command that
@@ -18,11 +41,10 @@ namespace Rendering::Data
 
 	BufferObject::~BufferObject()
 	{
-		// Teardown does not go through the driver: the slot is freed here and the GL name is queued
-		// to the side that owns the context (Backend::Records::DestroyBuffer). That keeps releasing
-		// a buffer safe from any thread and after the module - and with it the driver - is gone,
-		// which is where the long lived singletons (the overlay, the uniform pool) let theirs go.
-		Rendering::Backend::Records::DestroyBuffer(m_handle);
+		// One recorded command: the executor frees the handle and its GL name where the context is,
+		// after the draws that were recorded before this point. Deleting a mesh on the main or a
+		// job thread therefore needs no wait for the render thread.
+		ReleaseBuffer(m_handle);
 	}
 
 	BufferObject::BufferObject(BufferObject&& p_other) noexcept
@@ -38,7 +60,7 @@ namespace Rendering::Data
 	{
 		if (this != &p_other)
 		{
-			Rendering::Backend::Records::DestroyBuffer(m_handle);
+			ReleaseBuffer(m_handle);
 
 			m_handle = p_other.m_handle;
 			m_type = p_other.m_type;

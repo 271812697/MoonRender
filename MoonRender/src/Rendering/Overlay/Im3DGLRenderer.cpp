@@ -30,17 +30,22 @@ namespace
 
 Rendering::Overlay::Im3DGLRenderer::~Im3DGLRenderer()
 {
-	// The names live on the executor: freeing the slot queues the GL deletion there.
+	// Destroy on the executor while the module is running; once it is gone, free the records.
+	auto* const driver = ::Rendering::Context::Driver::TryGet();
 	if (m_vertexArrayHandle != 0)
 	{
-		::Rendering::Backend::Records::DestroyVertexArray(
-			::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwVertexArray>{ m_vertexArrayHandle });
+		const ::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwVertexArray> handle{
+			m_vertexArrayHandle };
+		if (driver != nullptr) { driver->DestroyVertexArrayObject(handle); }
+		else { ::Rendering::Backend::GetHandleAllocator().Deallocate(handle); }
 		m_vertexArrayHandle = 0;
 	}
 	if (m_vertexBufferHandle != 0)
 	{
-		::Rendering::Backend::Records::DestroyBuffer(
-			::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwBufferObject>{ m_vertexBufferHandle });
+		const ::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwBufferObject> handle{
+			m_vertexBufferHandle };
+		if (driver != nullptr) { driver->DestroyBufferObject(handle); }
+		else { ::Rendering::Backend::GetHandleAllocator().Deallocate(handle); }
 		m_vertexBufferHandle = 0;
 	}
 }

@@ -28,6 +28,23 @@
 #include "editor/UI/HomePanel/RecentProjects.h"
 #include "editor/View/sceneview/viewerwidget.h"
 #include "feature/MoonDocument.h"
+#include "core/FeatureEntity.h"
+#include "core/FeatureComputeService.h"
+
+/** The editor's Qt application: every UI event runs under the scene lock, so a
+ * discretization job only installs its topology while the editor thread is not using the
+ * scene (see FeatureEntity::SceneLock). */
+class MoonApplication final : public QApplication
+{
+public:
+	using QApplication::QApplication;
+
+	bool notify(QObject* p_receiver, QEvent* p_event) override
+	{
+		MOON::FeatureEntity::SceneLock lock;
+		return QApplication::notify(p_receiver, p_event);
+	}
+};
 
 int main(int argc, char* argv[])
 {
@@ -107,7 +124,7 @@ int main(int argc, char* argv[])
 	// group too (see Editor::Core::RenderModuleHost). It has to be set before the
 	// application exists.
 	QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
-	QApplication app(argc, argv);
+	MoonApplication app(argc, argv);
 	// TEMPORARY PROBE: MOON_MENU_SHOT=<png> opens the first menu and grabs the screen, so a menu
 	// can be reviewed without anyone clicking. Remove with the other probes.
 	if (const char* p_menuShot = std::getenv("MOON_MENU_SHOT"); p_menuShot != nullptr && *p_menuShot != '\0') {
@@ -151,6 +168,8 @@ int main(int argc, char* argv[])
 	Part::GeometryTypeInit();
 	//test jobsystem
 	MOON::System::JobSystem::OnInit(2);
+	MOON::FeatureEntity::Initialize();
+	MOON::FeatureComputeService::Get().Init();
 	
 	QApplication::setFont(font);
 	// The window/taskbar icon: a crescent moon, after the project's name. Every top-level
@@ -196,6 +215,9 @@ int main(int argc, char* argv[])
 			QTimer::singleShot(delay, &app, [] { QCoreApplication::quit(); });
 		}
 		res = QApplication::exec();
+		// The editor is done; keep discretization jobs out while the last frame is grabbed
+		// and the document is torn down.
+		MOON::FeatureEntity::SceneLock cleanupLock;
 		// The picture of the document that is open is taken here, the way closing a project
 		// takes one: the viewport is still drawing it, so what is grabbed is how it was left.
 		// A document that was only ever opened has no picture otherwise - the one its card is
@@ -229,6 +251,9 @@ int main(int argc, char* argv[])
 		// are held in a static list, and one that outlives its scene has nothing left to take
 		// the node it is shown by out of.
 		MOON::MoonDocument::close();
+		// The feature compute service is done with the shapes: stop it before the editor (and
+		// its renderer) goes down.
+		MOON::FeatureComputeService::Get().Shutdown();
 	}
 	// Last, once no widget is left: the job system joins its workers on the way out (see
 	// JobSystem::InternalState::stop()), which only means anything if nothing can queue

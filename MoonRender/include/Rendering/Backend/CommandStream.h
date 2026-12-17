@@ -20,7 +20,6 @@
 #include <Rendering/Backend/DrawMeshRequest.h>
 #include <Rendering/Data/PipelineState.h>
 #include <Rendering/Data/Framebuffer.h>
-#include <Rendering/Resources/IMesh.h>
 #include <Rendering/Settings/EBlendingEquation.h>
 #include <Rendering/Settings/EBlendingFactor.h>
 #include <Rendering/Settings/ECullFace.h>
@@ -191,7 +190,9 @@ namespace Rendering::Backend
 	 * - it reserves space in the ring and constructs the command for one OpenGLDriver method,
 	 * carrying that method's pointer and its arguments. The executor never learns any of this.
 	 *
-	 * One of these exists per driver, and it is only ever written from the thread that records.
+	 * One of these exists per driver. Recording calls must be serialized by the owner: the editor
+	 * holds its scene lock across frame recording and feature-job installs, so a draw recorded
+	 * before a mesh is destroyed always reaches the ring before that mesh's destroy command.
 	 */
 	class CommandStream
 	{

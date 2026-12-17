@@ -538,6 +538,22 @@ namespace MOON {
 							break;
 						}
 					}
+					// Toggling a body, a Feature row or a topology group changes the effective
+					// visibility of every shape below it; those batches live on the descendant
+					// entities' handles, not on the node that was clicked. Refresh each handle
+					// in the toggled subtree as well.
+					std::vector<::Ecs::Entity> stack;
+					stack.push_back(entity);
+					while (!stack.empty()) {
+						const ::Ecs::Entity cur = stack.back();
+						stack.pop_back();
+						if (auto* handle = MOON::TopoShapeHandleOf(*scene, cur)) {
+							handle->updateChildBuffer();
+						}
+						for (const ::Ecs::Entity child : ::Ecs::ChildrenOf(*scene, cur)) {
+							stack.push_back(child);
+						}
+					}
 				}
 			}
 		}

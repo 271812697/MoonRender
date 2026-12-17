@@ -89,7 +89,7 @@ namespace Part
 		// are active (IsActive already accounts for inactive ancestors).
 		::Rendering::Resources::Mesh* lineMesh = nullptr;
 		/** The batched vertices of the shape: one point per topological vertex, on
-		 * the "AllVertices" render child of the actor (see updateVertex). */
+		 * the "AllVertices" render child of the actor. */
 		::Rendering::Resources::Mesh* vertexMesh = nullptr;
 		std::vector<std::pair<int, int>> edgeIndexRanges;
 		std::vector<std::vector<::Ecs::Entity>> edgeLeafActors;
@@ -98,10 +98,6 @@ namespace Part
 		 when we generate childMeshInfos
 		*/
 		std::vector<int> domainIndexToFaceChildIndex;
-		bool updateFace = false;
-		bool updateEdge = false;
-		bool updateVertex = false;
-		bool updateChildMesh = false;
 		bool hoverLine = false;
 		bool hoverVertex = false;
 		int hoverVertexId = -1;

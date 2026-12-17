@@ -41,9 +41,9 @@ namespace Rendering::Data
 		/** Asks the driver for a handle and records the creation of its backend object. */
 		explicit BufferObject(Settings::EBufferType p_type);
 
-		/** Frees the record now and queues the GL deletion to the side that owns the context, so
-		 * this is safe from any thread - including after the module (and its driver) is gone,
-		 * which is where the long lived singletons release their buffers. */
+		/** Records a destroy command while the driver is running, so the executor frees the
+		 * backend object after the draws that still name it; after the module (and its driver) is
+		 * gone, releases the record directly. */
 		~BufferObject();
 
 		BufferObject(const BufferObject&) = delete;

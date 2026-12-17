@@ -11,6 +11,23 @@ namespace Rendering::Data
 {
 	namespace
 	{
+		void ReleaseTexture(
+			Rendering::Backend::ResourceHandle<Rendering::Backend::HwTexture> p_handle)
+		{
+			if (!static_cast<bool>(p_handle))
+			{
+				return;
+			}
+			if (Rendering::Context::Driver* const driver = Rendering::Context::Driver::TryGet())
+			{
+				driver->DestroyTextureObject(p_handle);
+			}
+			else
+			{
+				Rendering::Backend::GetHandleAllocator().Deallocate(p_handle);
+			}
+		}
+
 		/** The number of bytes one pixel of p_format/p_type takes: the CPU mirror's size, and the
 		 * size of a sub-image upload. */
 		size_t PixelBytes(
@@ -36,10 +53,7 @@ namespace Rendering::Data
 	{
 		if (static_cast<bool>(m_handle))
 		{
-			// Teardown goes through the records, not the driver: the slot is freed here and the GL
-			// name is queued to the side that owns the context, so this is safe from any thread and
-			// after the module is gone (see Data::BufferObject).
-			Rendering::Backend::Records::DestroyTexture(m_handle);
+			ReleaseTexture(m_handle);
 			m_handle.clear();
 		}
 	}
@@ -62,7 +76,7 @@ namespace Rendering::Data
 		{
 			if (static_cast<bool>(m_handle))
 			{
-				Rendering::Backend::Records::DestroyTexture(m_handle);
+				ReleaseTexture(m_handle);
 			}
 
 			m_handle = p_other.m_handle;

@@ -410,7 +410,9 @@ namespace MOON
 		 * draws and picks it), or nullptr when it has none. */
 		Core::ECS::Components::CTopoShape* FeatureShapeHandle(Feature const& p_feature);
 		/** Asks the external presentation layer to rebuild the meshes of the feature's shape
-		 * now. Does nothing when the entity has no presentation handle. */
+		 * asynchronously (a JobSystem tessellation is scheduled). Used for shapes that changed
+		 * without going through makeDone() (a cancelled panel restoring its parameters). Does
+		 * nothing when the entity has no presentation handle. */
 		void RefreshShapeDisplay(Feature const& p_feature);
 		/// The feature's world-space origin, and its world axes (0 forward, 1 up, 2 right).
 		Maths::FVector3 FeatureWorldPosition(Feature const& p_feature);

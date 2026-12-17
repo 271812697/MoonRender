@@ -9,8 +9,8 @@
 #include "renderer/RenderModuleHost.h"
 #include "renderer/SceneView.h"
 #include "renderer/Context.h"
+#include "core/FeatureEntity.h"
 #include "Interactive/Im3DRenderer.h"
-#include "Rendering/Backend/DeferredDeleter.h"
 
 #include "Interactive/Interactive/RenderWindowInteractor.h"
 #include "Core/Global/ServiceLocator.h"
@@ -137,6 +137,7 @@ namespace MOON
 
 	void ViewportFrame::HandleEvent(QEvent* p_event)
 	{
+		MOON::FeatureEntity::SceneLock lock;
 		if (auto* view = View())
 		{
 			::Editor::Panels::InputEvent inputEvent;
@@ -183,6 +184,9 @@ namespace
 		{
 			return result;
 		}
+		// The frame reads the scene and records draw commands; a discretization job waits for
+		// this lock before replacing topology/meshes.
+		MOON::FeatureEntity::SceneLock lock;
 
 		SyncViewSize();
 

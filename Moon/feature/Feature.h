@@ -109,9 +109,9 @@ namespace MOON
 
 		// ---- the shape ---------------------------------------------------------------
 		// The feature owns its Part::TopoShape. execute() may rewrite it as often as a task
-		// panel drags its parameters; makeDone() is the commit point and bumps the revision,
-		// which is how the external presentation layer notices that the displayed mesh is
-		// stale. MarkShapeChanged() lets a caller that writes the shape directly commit it.
+		// panel drags its parameters; makeDone() is the commit point and notifies the external
+		// presentation through the shape-commit callback below. ShapeRevision() is a monotonic
+		// commit counter kept for observers that compare revisions instead of subscribing.
 		Part::TopoShape& GetTopoShape() { return m_topoShape; }
 		Part::TopoShape const& GetTopoShape() const { return m_topoShape; }
 		void setTopoShape(Part::TopoShape shape);
@@ -134,10 +134,17 @@ namespace MOON
 		SketcherObj* findBaseSketch();
 		virtual Part::TopoShape getToolShape();
 		virtual bool isToolSubtractive() const { return false; }
-		/** Commits a computed result: refines the shape and rebuilds what depends on it.
-		 * Display discretization is not part of it - the external presentation layer picks
-		 * the new shape up from ShapeRevision(). */
+		/** Commits a computed result: refines the shape, notifies the external shape-commit
+		 * observer (the asynchronous display discretizer), then rebuilds what depends on it.
+		 * No mesh/topology-entity work happens here. */
 		void makeDone();
+
+		/** Called by makeDone() after refining the result shape. It lets the external
+		 * presentation start its asynchronous work without Feature knowing about entities,
+		 * scenes or rendering. May be called from a worker thread; the observer is responsible
+		 * for taking its scene lock before it touches ECS/scene state. */
+		using ShapeCommitCallback = void(*)(Feature&);
+		static void SetShapeCommitCallback(ShapeCommitCallback p_callback);
 
 		/** The feature's pose cache, filled by the external bridge. */
 		FeatureTransform transform;
