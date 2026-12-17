@@ -1,5 +1,6 @@
 ﻿#include "editor/UI/TaskPanel/LinearPatternTask.h"
 #include "core/FeatureEntity.h"
+#include "core/geometry/GeometryService.h"
 #include "feature/Feature.h"
 #include "feature/FeatureBody.h"
 #include "feature/FeatureLinks.h"
@@ -14,13 +15,8 @@
 #include "editor/UI/TaskPanel/OriginalsList.h"
 #include "editor/UI/PropertyPanel/Collapsiblegroupboxwidget.h"
 
-#include <BRepAdaptor_Curve.hxx>
-#include <BRepAdaptor_Surface.hxx>
-#include <GeomAbs_Shape.hxx>
-#include <Precision.hxx>
-#include <TopoDS.hxx>
+#include <Standard_Failure.hxx>
 #include <gp_Dir.hxx>
-#include <gp_Vec.hxx>
 
 #include <algorithm>
 #include <exception>
@@ -358,15 +354,16 @@ namespace MOON {
         }
 
         try {
-            const TopoDS_Edge refEdge = TopoDS::Edge(edge[1].getShape());
-            BRepAdaptor_Curve adapt(refEdge);
-            if (adapt.GetType() != GeomAbs_Line) {
+            const Geometry::GeometryResult result
+                = GeometryService::Get().QueryCurveAxis(edge[1].getShape());
+            if (!result.ok
+                || result.curveKind != static_cast<int32_t>(Geometry::CurveKind::Line)) {
                 CORE_WARN(
                     "[LinearPattern] {0}: the direction edge must be a straight line",
                     feature->GetName());
                 return;
             }
-            const gp_Dir direction = adapt.Line().Direction();
+            const gp_Dir direction(result.direction.x, result.direction.y, result.direction.z);
             if (mInternal->pickedDirection == 2) {
                 FeatureOps::SetLinearDirection(*feature, 2, direction);
                 FeatureOps::SetLinearDirectionType2(
@@ -395,22 +392,16 @@ namespace MOON {
         }
 
         try {
-            TopoDS_Shape shape = face[1].getShape();
-            if (shape.ShapeType() != TopAbs_FACE) {
-                if (!face[1].hasSubShape(TopAbs_FACE)) {
-                    return;
-                }
-                shape = face[1].getSubShape(TopAbs_FACE, 1);
-            }
-            BRepAdaptor_Surface adapt(TopoDS::Face(shape));
-            if (adapt.GetType() != GeomAbs_Plane) {
+            const Geometry::GeometryResult result
+                = GeometryService::Get().QueryFacePlane(face[1].getShape());
+            if (!result.ok) {
                 CORE_WARN(
                     "[LinearPattern] {0}: the picked face is not planar, it cannot give "
                     "a direction",
                     feature->GetName());
                 return;
             }
-            const gp_Dir direction = adapt.Plane().Axis().Direction();
+            const gp_Dir direction(result.direction.x, result.direction.y, result.direction.z);
             if (mInternal->pickedDirection == 2) {
                 FeatureOps::SetLinearDirection(*feature, 2, direction);
                 FeatureOps::SetLinearDirectionType2(

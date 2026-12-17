@@ -15,7 +15,6 @@
 #include "core/component/CTopoShape.h"
 #include "TopoShape.h"
 
-#include <BRepPrimAPI_MakeBox.hxx>
 #include <Precision.hxx>
 
 namespace MOON {

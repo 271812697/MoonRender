@@ -1,13 +1,13 @@
 ﻿#include "editor/UI/TaskPanel/PadInteraction.h"
 #include "core/FeatureEntity.h"
+#include "core/geometry/GeometryService.h"
 
 #include <algorithm>
 
-#include <BRepAdaptor_Surface.hxx>
-#include <BRepGProp_Face.hxx>
-#include <BRepLProp_SLProps.hxx>
-#include <TopoDS.hxx>
-#include <TopoDS_Face.hxx>
+#include <gp_Ax3.hxx>
+#include <gp_Dir.hxx>
+#include <gp_Pnt.hxx>
+#include <gp_Vec.hxx>
 
 #include "TopoShape.h"
 #include "core/ViewTool.h"
@@ -115,13 +115,21 @@ namespace MOON
 	{
 		// The plane comes from the face that was picked: at this point nothing has been built, so
 		// there is no feature to ask for a profile yet.
-		gp_Pln plane;
-		if (p_face.isNull() || !p_face.findPlane(plane))
+		if (p_face.isNull())
+		{
+			return;
+		}
+		const Geometry::GeometryResult result
+			= GeometryService::Get().QueryFacePlane(p_face.getShape());
+		if (!result.ok)
 		{
 			return;
 		}
 		m_offeredFromPick = true;
-		m_plane = plane;
+		m_plane = gp_Pln(gp_Ax3(
+			gp_Pnt(result.point.x, result.point.y, result.point.z),
+			gp_Dir(result.direction.x, result.direction.y, result.direction.z),
+			gp_Dir(result.xAxis.x, result.xAxis.y, result.xAxis.z)));
 		m_hasPlane = true;
 		m_handles->Attach(m_plane, m_type == ExtrudeType::Additive);
 		// The identity value: a pad of no length is the shape that was picked, so nothing is built
@@ -183,27 +191,29 @@ namespace MOON
 		// The plane the handles stand on: an offer has already placed them on the picked face.
 		if (!m_hasPlane)
 		{
-			if (!faceShape.findPlane(m_plane))
+			const Geometry::GeometryResult result
+				= GeometryService::Get().QueryFacePlane(faceShape.getShape());
+			if (result.ok)
 			{
-				const TopoDS_Face face = TopoDS::Face(faceShape.getShape());
-				BRepAdaptor_Surface adapt(face);
-				const double u = adapt.FirstUParameter()
-					+ (adapt.LastUParameter() - adapt.FirstUParameter()) / 2.0;
-				const double v = adapt.FirstVParameter()
-					+ (adapt.LastVParameter() - adapt.FirstVParameter()) / 2.0;
-				BRepLProp_SLProps prop(adapt, u, v, 2, Precision::Confusion());
-				if (prop.IsNormalDefined())
-				{
-					gp_Pnt pnt;
-					gp_Vec vec;
-					BRepGProp_Face(face).Normal(u, v, pnt, vec);
-					m_plane = gp_Pln(pnt, gp_Dir(vec));
-					m_hasPlane = true;
-				}
+				m_plane = gp_Pln(gp_Ax3(
+					gp_Pnt(result.point.x, result.point.y, result.point.z),
+					gp_Dir(result.direction.x, result.direction.y, result.direction.z),
+					gp_Dir(result.xAxis.x, result.xAxis.y, result.xAxis.z)));
+				m_hasPlane = true;
 			}
 			else
 			{
-				m_hasPlane = true;
+				// A face that is not a plane still says which way it faces: the normal at its
+				// middle is enough to stand the handles on.
+				const Geometry::GeometryResult normal
+					= GeometryService::Get().QueryFaceNormal(faceShape.getShape());
+				if (normal.ok)
+				{
+					m_plane = gp_Pln(
+						gp_Pnt(normal.point.x, normal.point.y, normal.point.z),
+						gp_Dir(normal.direction.x, normal.direction.y, normal.direction.z));
+					m_hasPlane = true;
+				}
 			}
 			if (m_hasPlane && !m_offeredFromPick)
 			{
@@ -259,9 +269,18 @@ namespace MOON
 		if (m_hasPlane == false)
 		{
 			const Part::TopoShape faceShape = FeatureOps::ProfileFace(*m_feature);
-			if (!faceShape.isNull() && faceShape.findPlane(m_plane))
+			if (!faceShape.isNull())
 			{
-				m_hasPlane = true;
+				const Geometry::GeometryResult result
+					= GeometryService::Get().QueryFacePlane(faceShape.getShape());
+				if (result.ok)
+				{
+					m_plane = gp_Pln(gp_Ax3(
+						gp_Pnt(result.point.x, result.point.y, result.point.z),
+						gp_Dir(result.direction.x, result.direction.y, result.direction.z),
+						gp_Dir(result.xAxis.x, result.xAxis.y, result.xAxis.z)));
+					m_hasPlane = true;
+				}
 			}
 		}
 		if (!m_hasPlane)

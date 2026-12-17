@@ -3,6 +3,7 @@
 #include <string>
 #include <unordered_map>
 #include <set>
+#include "core/geometry/GeometryHandles.h"
 #include "TopoShape.h"
 #include "Sketcher/SketchePlane2D.h"
 #include "Sketcher/Datatypes/Constraint.h"
@@ -342,6 +343,8 @@ namespace MOON {
 		/** Marks the sketch as finished: the wire (and the face made from it) is what
 		 * the features above build on. Called when the sketch is closed. */
 		void makeDone();
+		/** Handle the geometry task system knows this sketch by. Bound while it is alive. */
+		Geometry::SketchHandle GetGeometryHandle() const noexcept { return m_geometryHandle; }
 		Part::TopoShape getDoneFaceShape() const { return doneFaceShape; }
 		Part::TopoShape getDoneWireShape() const { return doneWireShape; }
 		/** The curves of the sketch that the faces do not cover - the open wires, and every
@@ -541,7 +544,10 @@ namespace MOON {
 		 * does, and nothing ever removes them - so an empty list of references still
 		 * leaves a sketch that can be constrained to the origin and the axes. */
 		void ensureAxisGeometry();
+		/** Builds doneWireShape/doneFaceShape. Runs on the geometry backend thread (or inline
+		 * when no service is running). */
+		void BuildShapesOnGeometryThread();
+		Geometry::SketchHandle m_geometryHandle;
 	};
 }
-
 

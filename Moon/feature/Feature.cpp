@@ -1,6 +1,6 @@
 ﻿#include "feature/Feature.h"
 
-#include "core/FeatureComputeService.h"
+#include "core/geometry/GeometryService.h"
 #include "core/log.h"
 #include "feature/FeatureBaseProfile.h"
 #include "feature/FeatureBody.h"
@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <exception>
 
 namespace MOON
 {
@@ -42,6 +43,7 @@ namespace MOON
 		: m_name(p_name), m_tag(p_tag)
 	{
 		transform.Reset();
+		m_geometryHandle = GeometryService::Get().BindFeature(*this);
 
 		// A feature is made into the body that is active. The entity that carries it in the
 		// scene (and the presentation of its shape) is created by the external bridge, not
@@ -60,6 +62,8 @@ namespace MOON
 
 	Feature::~Feature()
 	{
+		GeometryService::Get().UnbindFeature(m_geometryHandle);
+		m_geometryHandle = {};
 		if (m_body != nullptr)
 		{
 			m_body->removeFeature(this);
@@ -79,15 +83,17 @@ namespace MOON
 
 	Part::TopoShape Feature::getWorldTopoShape()
 	{
-		return FeatureComputeService::Get().RunSyncValue([this]() {
-			Part::TopoShape shape = GetTopoShape();
-			if (shape.isNull())
-			{
-				return shape;
-			}
-			applyWorldTransform(*this, shape);
+		if (GeometryService::Get().IsRunning() && !GeometryService::Get().IsGeometryThread())
+		{
+			return GeometryService::Get().QueryWorldTopoShape(m_geometryHandle);
+		}
+		Part::TopoShape shape = GetTopoShape();
+		if (shape.isNull())
+		{
 			return shape;
-		});
+		}
+		applyWorldTransform(*this, shape);
+		return shape;
 	}
 
 	void Feature::applyWorldTransform(Feature& p_feature, Part::TopoShape& p_shape)
@@ -147,24 +153,38 @@ namespace MOON
 
 	void Feature::refineResultShape()
 	{
-		FeatureComputeService::Get().RunSyncValue([this]() {
-			Part::TopoShape& shape = GetTopoShape();
-			if (!isRefineActive() || shape.isNull())
-			{
-				return;
-			}
+		if (GeometryService::Get().IsRunning()
+			&& !GeometryService::Get().IsGeometryThread() && m_geometryHandle)
+		{
 			try
 			{
-				shape.setShape(shape.makeElementRefine());
+				GeometryService::Get().RefineFeature(m_geometryHandle);
+				return;
 			}
-			catch (const Standard_Failure& err)
+			catch (const std::exception& err)
 			{
 				CORE_ERROR(
-					"[Feature] {0}: the shape could not be refined ({1}); it is used as it is",
-					GetName(),
-					err.GetMessageString());
+					"[Feature] {0}: the refine command failed ({1}); the shape is used as it is",
+					GetName(), err.what());
+				return;
 			}
-		});
+		}
+		Part::TopoShape& shape = GetTopoShape();
+		if (!isRefineActive() || shape.isNull())
+		{
+			return;
+		}
+		try
+		{
+			shape.setShape(shape.makeElementRefine());
+		}
+		catch (const Standard_Failure& err)
+		{
+			CORE_ERROR(
+				"[Feature] {0}: the shape could not be refined ({1}); it is used as it is",
+				GetName(),
+				err.GetMessageString());
+		}
 	}
 
 	SketcherObj* Feature::findBaseSketch()
@@ -209,11 +229,23 @@ namespace MOON
 
 	Part::TopoShape Feature::getBaseTopoFaceShape()
 	{
+		if (GeometryService::Get().IsRunning()
+			&& !GeometryService::Get().IsGeometryThread())
+		{
+			std::vector<Part::TopoShape> shapes
+				= GeometryService::Get().QueryBaseSubShapes(GetGeometryHandle());
+			return shapes.empty() ? Part::TopoShape() : shapes.front();
+		}
 		return resolveBaseSubShape(0);
 	}
 
 	std::vector<Part::TopoShape> Feature::getBaseTopoFaceShapes()
 	{
+		if (GeometryService::Get().IsRunning()
+			&& !GeometryService::Get().IsGeometryThread())
+		{
+			return GeometryService::Get().QueryBaseSubShapes(GetGeometryHandle());
+		}
 		std::vector<Part::TopoShape> ret;
 		ret.reserve(subValues.size());
 		for (int i = 0; i < static_cast<int>(subValues.size()); i++)
@@ -225,11 +257,23 @@ namespace MOON
 
 	Part::TopoShape Feature::getBaseTopoEdgeShape()
 	{
+		if (GeometryService::Get().IsRunning()
+			&& !GeometryService::Get().IsGeometryThread())
+		{
+			std::vector<Part::TopoShape> shapes
+				= GeometryService::Get().QueryBaseSubShapes(GetGeometryHandle());
+			return shapes.empty() ? Part::TopoShape() : shapes.front();
+		}
 		return resolveBaseSubShape(0);
 	}
 
 	std::vector<Part::TopoShape> Feature::getBaseTopoEdgeShapes()
 	{
+		if (GeometryService::Get().IsRunning()
+			&& !GeometryService::Get().IsGeometryThread())
+		{
+			return GeometryService::Get().QueryBaseSubShapes(GetGeometryHandle());
+		}
 		std::vector<Part::TopoShape> ret;
 		ret.reserve(subValues.size());
 		for (int i = 0; i < static_cast<int>(subValues.size()); i++)
@@ -258,8 +302,8 @@ namespace MOON
 		refineResultShape();
 		MarkShapeChanged();
 		// Called before the dependents are rebuilt: the callback only bumps the generation and
-		// queues a background shape build on the feature compute service (on a worker it takes SceneLock
-		// briefly), so the feature chain does not wait for tessellation.
+		// queues a background tessellation command on the geometry backend (on a worker it takes
+		// SceneLock briefly), so the feature chain does not wait for tessellation.
 		if (ShapeCommitCallback const callback
 			= s_shapeCommitCallback.load(std::memory_order_acquire)) {
 			callback(*this);

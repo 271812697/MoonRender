@@ -3,11 +3,10 @@
 
 #include "Interactive/MathUtil/MathUtil.h"
 #include "core/component/CTopoShape.h"
+#include "core/geometry/GeometryService.h"
 #include "feature/Feature.h"
 #include "feature/FeatureOps.h"
 #include "TopoShape.h"
-
-#include <BRepPrimAPI_MakeSphere.hxx>
 
 namespace MOON {
 	
@@ -26,15 +25,10 @@ namespace MOON {
 
 	void PrimitiveSphere::createTopoShape()
 	{	
-		BRepPrimAPI_MakeSphere mkSphere(
-			radius
-		);
-		TopoDS_Shape ResultShape = mkSphere.Shape();
-	
+		const Geometry::GeometryResult sphere
+			= GeometryService::Get().MakeSphere(radius);
 		Feature* topoActor = FeatureOps::Create("Feature3D", "SphereFeature", "Sphere", 0);
 		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
-
-		topo.setShape(ResultShape,false);
 
 		Eigen::Matrix4f mat3 = Coord3(translation, Eigen::Matrix3f::Identity(), { 1,1,1 });
 		Eigen::Matrix4f mat =  mat3;
@@ -45,7 +39,9 @@ namespace MOON {
 			mat(3, 0), mat(3, 1), mat(3, 2), mat(3, 3)
 		);
 		
-		topo.setTransform(mm);
+		const Geometry::GeometryResult transformed
+			= GeometryService::Get().TransformShape(sphere.shape.getShape(), mm);
+		topo.setShape(transformed.shape.getShape(), false);
 		topoActor->makeDone();
 	}
 

@@ -17,6 +17,7 @@
 #include <Maths/FMatrix4.h>
 #include <Maths/FQuaternion.h>
 #include <Maths/FVector3.h>
+#include "core/geometry/GeometryHandles.h"
 #include "TopoShape.h"
 
 #include <cstdint>
@@ -87,6 +88,9 @@ namespace MOON
 		const std::string& GetTag() const { return m_tag; }
 		void SetName(const std::string& p_name) { m_name = p_name; }
 		void SetTag(const std::string& p_tag) { m_tag = p_tag; }
+		/** The handle the geometry task system knows this feature by. Bound while the feature is
+		 * alive; commands carry the handle instead of a Feature pointer. */
+		Geometry::FeatureHandle GetGeometryHandle() const noexcept { return m_geometryHandle; }
 
 		// ---- the feature's own state --------------------------------------------------
 		void setBaseFeature(Feature* f) { m_baseFeature = f; }
@@ -160,6 +164,7 @@ namespace MOON
 	private:
 		std::string m_name;
 		std::string m_tag;
+		Geometry::FeatureHandle m_geometryHandle;
 		Part::TopoShape m_topoShape;
 		Part::TopoShape m_previewShape;
 		std::uint64_t m_shapeRevision = 0;

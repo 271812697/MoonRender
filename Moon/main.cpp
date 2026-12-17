@@ -5,6 +5,7 @@
 #include "core/log.h"
 #include "GeometryInit.h"
 #include "core/JobSystem.h"
+#include "core/geometry/GeometryService.h"
 #include <QApplication>
 #include <QMenuBar>
 #include <QScreen>
@@ -29,7 +30,6 @@
 #include "editor/View/sceneview/viewerwidget.h"
 #include "feature/MoonDocument.h"
 #include "core/FeatureEntity.h"
-#include "core/FeatureComputeService.h"
 
 /** The editor's Qt application: every UI event runs under the scene lock, so a
  * discretization job only installs its topology while the editor thread is not using the
@@ -169,7 +169,7 @@ int main(int argc, char* argv[])
 	//test jobsystem
 	MOON::System::JobSystem::OnInit(2);
 	MOON::FeatureEntity::Initialize();
-	MOON::FeatureComputeService::Get().Init();
+	MOON::GeometryService::Get().Init();
 	
 	QApplication::setFont(font);
 	// The window/taskbar icon: a crescent moon, after the project's name. Every top-level
@@ -251,9 +251,9 @@ int main(int argc, char* argv[])
 		// are held in a static list, and one that outlives its scene has nothing left to take
 		// the node it is shown by out of.
 		MOON::MoonDocument::close();
-		// The feature compute service is done with the shapes: stop it before the editor (and
-		// its renderer) goes down.
-		MOON::FeatureComputeService::Get().Shutdown();
+		// The geometry task system is done with the shapes: stop its backend thread before the
+		// editor (and its renderer) goes down.
+		MOON::GeometryService::Get().Shutdown();
 	}
 	// Last, once no widget is left: the job system joins its workers on the way out (see
 	// JobSystem::InternalState::stop()), which only means anything if nothing can queue

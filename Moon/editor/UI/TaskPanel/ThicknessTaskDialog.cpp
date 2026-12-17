@@ -1,22 +1,16 @@
 ﻿#include "editor/UI/TaskPanel/ThicknessTaskDialog.h"
 #include "core/FeatureEntity.h"
+#include "core/geometry/GeometryService.h"
 #include "Widgets/SliderFloatProperty.h"
 #include "Widgets/EnumProperty.h"
 #include "Widgets/BoolProperty.h"
 #include "TopoShape.h"
 #include "core/ViewTool.h"
-#include "core/log.h"
 #include "Interactive/Widgets/AxisTranslationWidget.h"
 #include "feature/Feature.h"
 #include "feature/FeatureOps.h"
 #include "feature/FeatureType.h"
 #include "feature/ThicknessFeature.h"
-#include "App/GizmoHelper.h"
-#include "base/BoundBox.h"
-#include <GeomAbs_Shape.hxx>
-#include <BRep_Tool.hxx>
-#include <TopoDS.hxx>
-#include <TopExp_Explorer.hxx>
 namespace MOON {
 	namespace
 	{
@@ -131,29 +125,6 @@ namespace MOON {
 		}
 	}
 
-    std::vector<Part::TopoShape> getContinuousEdges(const Part::TopoShape& shape,const Part::TopoShape& face) {
-        std::vector<Part::TopoShape> ret;
-        auto addEdge = [&](const TopoDS_Shape& subShape) {
-            auto faces = shape.findAncestorsShapes(subShape, TopAbs_FACE);
-            if (faces.size() != 2) {
-                CORE_WARN(": skip edge ");
-                return;
-            }
-            const TopoDS_Shape& face1 = faces.front();
-            const TopoDS_Shape& face2 = faces.back();
-            GeomAbs_Shape cont
-                = BRep_Tool::Continuity(TopoDS::Edge(subShape), TopoDS::Face(face1), TopoDS::Face(face2));
-            if (cont != GeomAbs_C0) {
-                CORE_WARN( ": skip edge that is not C0 continuous");
-                return;
-            }
-            ret.push_back(subShape);
-        };
-        for (TopExp_Explorer exp(face.getShape(), TopAbs_EDGE); exp.More(); exp.Next()) {
-            addEdge(exp.Current());
-        }
-        return ret;
-    }
     class ThicknessTaskDialog::Internal {
     public:
         Internal(ThicknessTaskDialog*s):self(s){
@@ -176,23 +147,35 @@ namespace MOON {
 
                     Part::TopoShape baseShape = feature->getBaseTopoShape();
                     Part::TopoShape baseFace = feature->getBaseTopoFaceShape();
-                    double boxLen = baseFace.getBoundBoxOptimal().CalcDiagonalLength();
+                    const Geometry::GeometryResult boxResult
+                        = GeometryService::Get().MeasureShape(
+                            baseFace.getShape(),
+                            Geometry::ShapeMeasureKind::BoxDiagonal);
+                    const double boxLen = boxResult.ok ? boxResult.value : 0.0;
                     ThicknessParams::SetScale(feature, static_cast<float>(boxLen * 0.01));
                     ThicknessParams::SetValue(feature, static_cast<float>(boxLen * 0.02));
-                    std::vector<Part::TopoShape>shapes=getContinuousEdges(baseShape,baseFace);
-                    Part::TopoShape edge = shapes[0];
-                    DraggerPlacementProps props = getDraggerPlacementFromEdgeAndFace(edge, baseFace);
-                    // The handle stands on the face that was picked and points the way the
-                    // thickness opens; the feature's row is where that is remembered, so a
-                    // reopened document puts the same handle back.
-                    ThicknessParams::SetDir(feature, Maths::FVector3(
-                        static_cast<float>(-props.dir.x),
-                        static_cast<float>(-props.dir.y),
-                        static_cast<float>(-props.dir.z)));
-                    ThicknessParams::SetMidPoint(feature, Maths::FVector3(
-                        static_cast<float>(props.position.x),
-                        static_cast<float>(props.position.y),
-                        static_cast<float>(props.position.z)));
+                    const std::vector<Part::TopoShape> edges = GeometryService::Get()
+                        .QueryContinuousEdges(baseShape.getShape(), baseFace.getShape())
+                        .shapes;
+                    if (!edges.empty()) {
+                        Part::TopoShape edge = edges[0];
+                        const Geometry::GeometryResult placement
+                            = GeometryService::Get().QueryDraggerPlacement(
+                                edge.getShape(), baseFace.getShape());
+                        if (placement.ok) {
+                            // The handle stands on the face that was picked and points the way the
+                            // thickness opens; the feature's row is where that is remembered, so a
+                            // reopened document puts the same handle back.
+                            ThicknessParams::SetDir(feature, Maths::FVector3(
+                                static_cast<float>(-placement.direction.x),
+                                static_cast<float>(-placement.direction.y),
+                                static_cast<float>(-placement.direction.z)));
+                            ThicknessParams::SetMidPoint(feature, Maths::FVector3(
+                                static_cast<float>(placement.point.x),
+                                static_cast<float>(placement.point.y),
+                                static_cast<float>(placement.point.z)));
+                        }
+                    }
                 }
             }
             if (feature) {  

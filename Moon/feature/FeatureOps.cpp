@@ -6,7 +6,7 @@
 
 #include "Sketcher/SketcherObj.h"
 #include "core/FeatureEntity.h"
-#include "core/FeatureComputeService.h"
+#include "core/geometry/GeometryService.h"
 #include "core/component/CTopoShape.h"
 #include "core/component/TopoShapePresentation.h"
 #include "feature/ChamferFeature.h"
@@ -204,10 +204,9 @@ namespace MOON
 			// Modelling reads the pose of the features it is built on, and those poses are a
 			// cache of the entities' transform rows: refresh them before building.
 			FeatureEntity::SyncAllPoses();
-			// The operation each type is lives in its own virtual execute(); the shape work runs
-			// on the compute service thread, which serializes it with every other shape operation.
-			return FeatureComputeService::Get().RunSyncValue(
-				[&p_feature]() { return p_feature.execute(); });
+			// The operation each type is lives in its own virtual execute(); the geometry backend
+			// runs it on the single shape thread, addressed by the feature's geometry handle.
+			return GeometryService::Get().ExecuteFeature(p_feature.GetGeometryHandle());
 		}
 
 		// ------------------------------------------------------------ datum plane
@@ -1516,8 +1515,15 @@ namespace MOON
 		{
 			FeatureEntity::SyncAllPoses();
 			// Profile-based features are FeatureBaseProfile: the sketch-or-sub-shape lookup
-			// lives in its getProfileFace().
+			// lives in its getProfileFace(), which the geometry backend evaluates because it
+			// may build the face from the sketch and the feature's pose.
 			if (auto* profile = dynamic_cast<FeatureBaseProfile*>(&p_feature)) {
+				if (GeometryService::Get().IsRunning()
+					&& !GeometryService::Get().IsGeometryThread())
+				{
+					return GeometryService::Get().QueryProfileFace(
+						p_feature.GetGeometryHandle());
+				}
 				return profile->getProfileFace();
 			}
 			return Part::TopoShape();
@@ -1526,25 +1532,14 @@ namespace MOON
 		Part::TopoShape BaseSolidShape(Feature& p_feature)
 		{
 			FeatureEntity::SyncAllPoses();
-			return FeatureComputeService::Get().RunSyncValue([&p_feature]() {
-				// Walk down the base chain: the feature a pad/pocket/... is built on is normally
-				// the body itself (a face of it was picked), and then the first step answers. When
-				// the base is the profile sketch - a feature made from a sketch, which is how a
-				// sketch drawn on a face is used - its shape is a face, and the body is what that
-				// sketch sits on. Nothing below holds a solid for a first pad on a sketch on a
-				// datum plane, and that is the empty answer (the pad is then its own shape).
-				for (Feature* base = p_feature.getBaseFeature(); base != nullptr;
-					base = base->getBaseFeature()) {
-					Part::TopoShape shape = base->getWorldTopoShape();
-					if (shape.isNull()) {
-						continue;
-					}
-					if (shape.countSubShapes(TopAbs_SOLID) > 0) {
-						return shape;
-					}
-				}
-				return Part::TopoShape();
-			});
+			// Walk down the base chain: the feature a pad/pocket/... is built on is normally the
+			// body itself (a face of it was picked), and then the first step answers. When the
+			// base is the profile sketch - a feature made from a sketch, which is how a sketch
+			// drawn on a face is used - its shape is a face, and the body is what that sketch
+			// sits on. Nothing below holds a solid for a first pad on a sketch on a datum plane,
+			// and that is the empty answer (the pad is then its own shape). The query runs on the
+			// geometry backend through the feature's handle.
+			return GeometryService::Get().QueryBaseSolidShape(p_feature.GetGeometryHandle());
 		}
 
 		Feature* FeatureOfEntity(::Ecs::Entity p_entity)

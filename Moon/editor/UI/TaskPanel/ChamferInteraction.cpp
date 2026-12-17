@@ -1,5 +1,6 @@
 ﻿#include "editor/UI/TaskPanel/ChamferInteraction.h"
 #include "core/FeatureEntity.h"
+#include "core/geometry/GeometryService.h"
 
 #include <algorithm>
 #include <exception>
@@ -14,8 +15,6 @@
 #include "feature/FeatureOps.h"
 #include "Interactive/Interactive/ExecuteCommand.h"
 #include "Interactive/Widgets/AxisTranslationWidget.h"
-#include "base/BoundBox.h"
-#include "App/GizmoHelper.h"
 
 namespace MOON
 {
@@ -215,7 +214,10 @@ namespace MOON
 				setGenerateShapeName("ChamferShape");
 
 				const Part::TopoShape baseShape = m_feature->getBaseTopoShape();
-				const double diagonal = baseShape.getBoundBoxOptimal().CalcDiagonalLength();
+				const Geometry::GeometryResult diagonalResult
+					= GeometryService::Get().MeasureShape(
+						baseShape.getShape(), Geometry::ShapeMeasureKind::BoxDiagonal);
+				const double diagonal = diagonalResult.ok ? diagonalResult.value : 0.0;
 				// The identity value, like a fillet of no radius: a chamfer of no size is the shape
 				// as it already is. Nothing is previewed yet, and the size the first drag reaches
 				// is what it starts from - so it grows out of the original edge instead of
@@ -422,10 +424,10 @@ namespace MOON
 		{
 			return false;
 		}
-		// Resolving the edge and the two faces next to it is where an exception would come from
-		// (a chamfer whose edges no longer resolve is still an object the user can open), so the
-		// whole placement is guarded - a task without arrows is worse than one without a preview,
-		// but an exception out of here ends the application.
+		// Resolving the edge and the two faces next to it goes through geometry backend queries,
+		// which rethrow their failures; a chamfer whose edges no longer resolve is still an object
+		// the user can open, so the whole placement is guarded - a task without arrows is worse
+		// than one without a preview, but an exception out of here ends the application.
 		try
 		{
 			Part::TopoShape baseShape = m_feature->getBaseTopoShape();
@@ -435,28 +437,29 @@ namespace MOON
 				return false;
 			}
 			Part::TopoShape edge = edges[0];
-			auto [face1, face2] = getAdjacentFacesFromEdge(edge, baseShape);
-			const DraggerPlacementProps props1 = getDraggerPlacementFromEdgeAndFace(edge, face1);
-			const DraggerPlacementProps props2 = getDraggerPlacementFromEdgeAndFace(edge, face2);
+			// A failed query means no handles rather than an exception out of here.
+			const Geometry::GeometryResult adjacent
+				= GeometryService::Get().QueryAdjacentFacesFromEdge(
+					edge.getShape(), baseShape.getShape());
+			if (!adjacent.ok || adjacent.shapes.size() != 2)
+			{
+				return false;
+			}
+			const Geometry::GeometryResult props1 = GeometryService::Get().QueryDraggerPlacement(
+				edge.getShape(), adjacent.shapes[0].getShape());
+			const Geometry::GeometryResult props2 = GeometryService::Get().QueryDraggerPlacement(
+				edge.getShape(), adjacent.shapes[1].getShape());
+			if (!props1.ok || !props2.ok)
+			{
+				return false;
+			}
 			// The arrows stand where the chamfer face meets each of the two faces next to
 			// the edge; the feature's row is where that is remembered, so a reopened
 			// document puts the same handles back (see FeatureOps::ChamferOrigin1).
-			FeatureOps::SetChamferOrigin1(*m_feature, Maths::FVector3(
-				static_cast<float>(props1.position.x),
-				static_cast<float>(props1.position.y),
-				static_cast<float>(props1.position.z)));
-			FeatureOps::SetChamferDir1(*m_feature, Maths::FVector3(
-				static_cast<float>(props1.dir.x),
-				static_cast<float>(props1.dir.y),
-				static_cast<float>(props1.dir.z)));
-			FeatureOps::SetChamferOrigin2(*m_feature, Maths::FVector3(
-				static_cast<float>(props2.position.x),
-				static_cast<float>(props2.position.y),
-				static_cast<float>(props2.position.z)));
-			FeatureOps::SetChamferDir2(*m_feature, Maths::FVector3(
-				static_cast<float>(props2.dir.x),
-				static_cast<float>(props2.dir.y),
-				static_cast<float>(props2.dir.z)));
+			FeatureOps::SetChamferOrigin1(*m_feature, props1.point);
+			FeatureOps::SetChamferDir1(*m_feature, props1.direction);
+			FeatureOps::SetChamferOrigin2(*m_feature, props2.point);
+			FeatureOps::SetChamferDir2(*m_feature, props2.direction);
 		}
 		catch (const Standard_Failure& e)
 		{
@@ -509,7 +512,10 @@ namespace MOON
 			setGenerateShapeName("ChamferShape");
 
 			const Part::TopoShape baseShape = m_feature->getBaseTopoShape();
-			const double diagonal = baseShape.getBoundBoxOptimal().CalcDiagonalLength();
+			const Geometry::GeometryResult diagonalResult
+				= GeometryService::Get().MeasureShape(
+					baseShape.getShape(), Geometry::ShapeMeasureKind::BoxDiagonal);
+			const double diagonal = diagonalResult.ok ? diagonalResult.value : 0.0;
 			FeatureOps::SetChamferLen(*m_feature, static_cast<float>(diagonal * 0.01));
 			m_minBuildSize = std::max(static_cast<double>(FeatureOps::ChamferLen(*m_feature)), kSmallestSize);
 			FeatureOps::SetChamferSize(*m_feature, static_cast<float>(diagonal * kDefaultSizeShare));

@@ -6,6 +6,7 @@
 #include "core/component/CTopoShape.h"
 #include "core/FeatureEntity.h"
 #include "core/EcsContext.h"
+#include "core/geometry/GeometryService.h"
 #include "feature/Feature.h"
 #include "feature/FeatureManager.h"
 #include <Ecs/RenderableOps.h>
@@ -351,11 +352,25 @@ namespace Core::ECS::Components
 
     Part::TopoShape CTopoShape::GetTopoFace(int childFaceId)
     {
+        if (MOON::GeometryService::Get().IsRunning()
+            && !MOON::GeometryService::Get().IsGeometryThread())
+        {
+            return MOON::GeometryService::Get().QuerySubShape(
+                GetTopoShape().getShape(), static_cast<int32_t>(TopAbs_FACE),
+                childFaceId + 1);
+        }
         return GetTopoShape().getSubTopoShape(TopAbs_FACE, childFaceId + 1);
     }
 
     Part::TopoShape CTopoShape::GetTopoEdge(int childFaceId)
     {
+        if (MOON::GeometryService::Get().IsRunning()
+            && !MOON::GeometryService::Get().IsGeometryThread())
+        {
+            return MOON::GeometryService::Get().QuerySubShape(
+                GetTopoShape().getShape(), static_cast<int32_t>(TopAbs_EDGE),
+                childFaceId + 1);
+        }
         return GetTopoShape().getSubTopoShape(TopAbs_EDGE, childFaceId + 1);
     }
 
@@ -363,6 +378,13 @@ namespace Core::ECS::Components
     {
         // Same enumeration the vertex batch is built with (TopExp::MapShapes), so
         // the index of a "Vertex_<i>" leaf is the index used here.
+        if (MOON::GeometryService::Get().IsRunning()
+            && !MOON::GeometryService::Get().IsGeometryThread())
+        {
+            return MOON::GeometryService::Get().QuerySubShape(
+                GetTopoShape().getShape(), static_cast<int32_t>(TopAbs_VERTEX),
+                childVertexId + 1);
+        }
         return GetTopoShape().getSubTopoShape(TopAbs_VERTEX, childVertexId + 1);
     }
 

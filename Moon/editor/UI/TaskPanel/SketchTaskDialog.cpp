@@ -1,5 +1,6 @@
 ﻿#include "SketchTaskDialog.h"
 #include "core/FeatureEntity.h"
+#include "core/geometry/GeometryService.h"
 #include "TaskBox.h"
 #include "editor/UI/PropertyPanel/Collapsiblegroupboxwidget.h"
 #include "Sketcher/SketcherObjManager.h"
@@ -21,7 +22,6 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QGroupBox>
-#include <gp_Pln.hxx>
 #include <QListWidget>
 #include <QStringList>
 #include <QTimer>
@@ -149,13 +149,23 @@ namespace MOON {
                     feature->setBaseFeature(baseFeature);
                     feature->setSubValues(subValues);
                     Part::TopoShape face = feature->getBaseTopoFaceShape();
-                    gp_Pln pln;
-                    face.findPlane(pln);
+                    const Geometry::GeometryResult result
+                        = GeometryService::Get().QueryFacePlane(face.getShape());
+                    // A face that gives no plane keeps the fallback the default gp_Pln used
+                    // to stand for: origin (0, 0, 0), +Z normal and +X/+Y in-plane axes.
                     SketcherPlane2D plane;
-                    plane.normal = Base::Vector3d{ pln.Axis().Direction().X(),pln.Axis().Direction().Y(),pln.Axis().Direction().Z() };
-                    plane.origin = Base::Vector3d{ pln.Location().X(),pln.Location().Y(),pln.Location().Z() };
-                    plane.xAxis = Base::Vector3d{ pln.XAxis().Direction().X(),pln.XAxis().Direction().Y(),pln.XAxis().Direction().Z() };
-                    plane.yAxis = Base::Vector3d{ pln.YAxis().Direction().X(),pln.YAxis().Direction().Y(),pln.YAxis().Direction().Z() };
+                    if (result.ok) {
+                        plane.normal = Base::Vector3d{ result.direction.x, result.direction.y, result.direction.z };
+                        plane.origin = Base::Vector3d{ result.point.x, result.point.y, result.point.z };
+                        plane.xAxis = Base::Vector3d{ result.xAxis.x, result.xAxis.y, result.xAxis.z };
+                        plane.yAxis = Base::Vector3d{ result.yAxis.x, result.yAxis.y, result.yAxis.z };
+                    }
+                    else {
+                        plane.normal = Base::Vector3d{ 0.0, 0.0, 1.0 };
+                        plane.origin = Base::Vector3d{ 0.0, 0.0, 0.0 };
+                        plane.xAxis = Base::Vector3d{ 1.0, 0.0, 0.0 };
+                        plane.yAxis = Base::Vector3d{ 0.0, 1.0, 0.0 };
+                    }
                     MOON::FeatureOps::SketcherObjectOf(*feature)->setPlane(plane);
                 }
                 else

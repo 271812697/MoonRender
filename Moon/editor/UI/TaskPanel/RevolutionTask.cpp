@@ -1,5 +1,6 @@
 ﻿#include <tracy/Tracy.hpp>
 #include "core/FeatureEntity.h"
+#include "core/geometry/GeometryService.h"
 #include "editor/UI/TaskPanel/RevolutionTask.h"
 #include "Widgets/SliderFloatProperty.h"
 #include "Widgets/EnumProperty.h"
@@ -14,13 +15,9 @@
 #include "feature/FeatureOps.h"
 #include "Interactive/Widgets/ArrowRotateWidget.h"
 
-#include <gp_Vec.hxx>
+#include <gp_Ax1.hxx>
 #include <gp_Dir.hxx>
-
-#include <BRepAdaptor_Curve.hxx>
-#include <TopoDS.hxx>
-#include <GProp_GProps.hxx>
-#include <BRepGProp.hxx>
+#include <gp_Pnt.hxx>
 namespace MOON {
     class RevolutionTask::Internal {
     public:
@@ -62,16 +59,13 @@ namespace MOON {
                         faceShape = FeatureOps::ProfileFace(*feature);
                     }
                 }
-                Part::TopoShape tempShape = faceShape.makeElementFace(nullptr, "Part::FaceMakerCheese");
-                GProp_GProps props;
-                BRepGProp::SurfaceProperties(tempShape.getSubTopoShape(TopAbs_FACE, 1).getShape(), props);
-                gp_Pnt cog = props.CentreOfMass();
-                // The handle stands at the centre of the profile; the feature's row is
-                // where that is remembered (see FeatureOps::RevolveOrigin).
-                FeatureOps::SetRevolveOrigin(*feature, Maths::FVector3(
-                    static_cast<float>(cog.X()),
-                    static_cast<float>(cog.Y()),
-                    static_cast<float>(cog.Z())));
+                const Geometry::GeometryResult center
+                    = GeometryService::Get().QueryProfileCenter(faceShape.getShape());
+                if (center.ok) {
+                    // The handle stands at the centre of the profile; the feature's row is
+                    // where that is remembered (see FeatureOps::RevolveOrigin).
+                    FeatureOps::SetRevolveOrigin(*feature, center.point);
+                }
             }
             if (feature) {  
                 const Maths::FVector3 origin = FeatureOps::RevolveOrigin(*feature);
@@ -229,27 +223,17 @@ namespace MOON {
     {  
         ZoneScoped;
         if (FeatureOps::RevolveAxisType(*mInternal->feature) == 2) {
-            TopoDS_Edge refEdge = TopoDS::Edge(edge[1].getShape());
-            BRepAdaptor_Curve adapt(refEdge);
-            gp_Pnt b;
-            gp_Dir d;
-            GeomAbs_CurveType curveType = adapt.GetType();
-            if (curveType == GeomAbs_Line) {
-                b = adapt.Line().Location();
-                d = adapt.Line().Direction();
+            if (edge.size() < 2 || edge[1].isNull()) {
+                return;
             }
-            else if (curveType == GeomAbs_Circle) {
-                b = adapt.Circle().Location();
-                d = adapt.Circle().Axis().Direction();
+            const Geometry::GeometryResult result
+                = GeometryService::Get().QueryCurveAxis(edge[1].getShape());
+            if (!result.ok) {
+                return;
             }
-            else
-            {
-                double middle = adapt.FirstParameter() + adapt.LastParameter();
-                gp_Vec v;
-                adapt.D1(middle, b, v);
-                d = v;
-            }
-            mInternal->setAxis(gp_Ax1(b, d));
+            mInternal->setAxis(gp_Ax1(
+                gp_Pnt(result.point.x, result.point.y, result.point.z),
+                gp_Dir(result.direction.x, result.direction.y, result.direction.z)));
             previewShape();
         }
     }

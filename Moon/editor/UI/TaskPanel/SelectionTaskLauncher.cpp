@@ -5,9 +5,9 @@
 #include <utility>
 
 #include <TopoDS_Shape.hxx>
-#include <gp_Pln.hxx>
 
 #include "TopoShape.h"
+#include "core/geometry/GeometryService.h"
 #include "core/SelectionManager.h"
 #include "core/ViewTool.h"
 #include "core/log.h"
@@ -39,8 +39,7 @@ namespace MOON
 			{
 				return false;
 			}
-			gp_Pln plane;
-			return p_picked.findPlane(plane);
+			return GeometryService::Get().QueryFacePlane(p_picked.getShape()).ok;
 		}
 
 		std::unique_ptr<FeatureInteraction> makePad()

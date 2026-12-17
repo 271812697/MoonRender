@@ -4,12 +4,11 @@
 #include "Interactive/MathUtil/MathUtil.h"
 
 #include "core/component/CTopoShape.h"
+#include "core/geometry/GeometryService.h"
 #include "feature/Feature.h"
 #include "feature/FeatureOps.h"
 #include "TopoShape.h"
 
-
-#include <BRepPrimAPI_MakeCylinder.hxx>
 
 namespace MOON {
 	
@@ -33,14 +32,11 @@ namespace MOON {
 
 	void PrimitiveCylinder::createTopoShape()
 	{	
-		
-		BRepPrimAPI_MakeCylinder mkCylinder(radiusTop, height);
-		TopoDS_Shape ResultShape = mkCylinder.Shape();
-	
+		const Geometry::GeometryResult cylinder
+			= GeometryService::Get().MakeCylinder(radiusTop, height);
 		Feature* topoActor = FeatureOps::Create("Feature3D", "CylinderFearture", "Cylinder", 0);
 		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
 
-		topo.setShape(ResultShape,false);
 		Eigen::Matrix4f mat1 = Coord3( Eigen::Vector3f(0,0,-1)*height * 0.5, Eigen::Matrix3f::Identity(), { 1,1,1 });
 		
 		Eigen::Matrix4f mat2 = Coord3({ 0,0,0 }, RotationMatrixZ(normal), {1,1,1});
@@ -52,7 +48,9 @@ namespace MOON {
 			mat(2, 0), mat(2, 1), mat(2, 2), mat(2, 3),
 			mat(3, 0), mat(3, 1), mat(3, 2), mat(3, 3)
 		);
-		topo.setTransform(mm);
+		const Geometry::GeometryResult transformed
+			= GeometryService::Get().TransformShape(cylinder.shape.getShape(), mm);
+		topo.setShape(transformed.shape.getShape(), false);
 		topoActor->makeDone();
 	}
 }

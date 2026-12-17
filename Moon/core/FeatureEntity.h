@@ -31,9 +31,9 @@ namespace MOON
 		 * or written.
 		 *
 		 * The editor thread holds it for every UI event and for recording a frame; a
-		 * discretization apply job holds it while it installs its result. While any SceneLock is
-		 * held the feature compute service defers background jobs, so the editor does not run
-		 * shape operations next to a build. The render thread never takes it: draw commands
+		 * discretization apply job holds it while it installs its result. All geometry commands,
+		 * including BuildTessellation, are serialized by the geometry service's FIFO stream; this
+		 * lock only guards the scene/ECS and presentation data. The render thread never takes it: draw commands
 		 * carry backend resource handles, and resource destruction is a command of its own.
 		 * Recursive, so a guarded entry point can call another one. */
 		class SceneLock final
@@ -94,13 +94,13 @@ namespace MOON
 		// Flow:
 		//   feature created with a shape / makeDone() commits a new TopoShape
 		//     -> RequestDiscretization():
-		//          bumps the entity's generation and queues ONE background build on the feature
-		//          thread; the feature chain returns right away
-		//   FeatureComputeService (the single worker thread for feature-chain TopoShape work):
-		//          runs feature execute/refine steps the editor waits for, and between editor
-		//          events tessellates the shape handle taken through FeatureManager (no
-		//          TopoShape snapshot) with no other shape work running beside it
-		//   the apply job (JobSystem):
+		//          bumps the entity's generation and queues ONE background BuildTessellation
+		//          command on the geometry backend; the feature chain returns right away
+		//   GeometryService/GeometryDriver (the single geometry worker thread):
+		//          runs feature execute/refine commands the editor waits for, and between editor
+		//          events tessellates the captured OCCT shape handle with no other OCCT work
+		//          running beside it; the finished result goes to the tessellation handler
+		//   OnGeometryTessellationReady -> the apply job (JobSystem):
 		//          takes SceneLock, drops itself if a newer request superseded it, runs the
 		//          whole former CTopoShape update (topology child entities, meshes/models, view
 		//          data, visible subsets) and releases the lock

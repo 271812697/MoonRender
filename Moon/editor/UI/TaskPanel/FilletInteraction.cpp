@@ -1,12 +1,13 @@
 ﻿#include "editor/UI/TaskPanel/FilletInteraction.h"
 #include "core/FeatureEntity.h"
+#include "core/geometry/GeometryService.h"
 
 #include <algorithm>
+#include <cmath>
+#include <exception>
 #include <vector>
 
-#include <BRepGProp.hxx>
-#include <GProp_GProps.hxx>
-#include <Precision.hxx>
+#include <Standard_Failure.hxx>
 #include <TopoDS_Shape.hxx>
 
 #include "TopoShape.h"
@@ -16,8 +17,6 @@
 #include "feature/FeatureOps.h"
 #include "Interactive/Interactive/ExecuteCommand.h"
 #include "Interactive/Widgets/AxisTranslationWidget.h"
-#include "base/BoundBox.h"
-#include "App/GizmoHelper.h"
 
 namespace MOON
 {
@@ -39,12 +38,13 @@ namespace MOON
 				{
 					continue;
 				}
-				GProp_GProps props;
-				BRepGProp::LinearProperties(edge.getShape(), props);
-				const double length = props.Mass();
-				if (length > Precision::Confusion())
+				// The length is measured on the geometry backend; 1.0e-7 is OCCT's confusion
+				// tolerance: a zero-length edge does not limit the radius.
+				const Geometry::GeometryResult result = GeometryService::Get().MeasureShape(
+					edge.getShape(), Geometry::ShapeMeasureKind::Linear);
+				if (result.ok && result.value > 1.0e-7)
 				{
-					radius = std::min(radius, length * 0.25);
+					radius = std::min(radius, result.value * 0.25);
 				}
 			}
 			return static_cast<float>(radius);
@@ -238,7 +238,10 @@ namespace MOON
 
 				const Part::TopoShape baseShape = m_feature->getBaseTopoShape();
 				const std::vector<Part::TopoShape> edges = m_feature->getBaseTopoEdgeShapes();
-				const double diagonal = baseShape.getBoundBoxOptimal().CalcDiagonalLength();
+				const Geometry::GeometryResult diagonalResult
+					= GeometryService::Get().MeasureShape(
+						baseShape.getShape(), Geometry::ShapeMeasureKind::BoxDiagonal);
+				const double diagonal = diagonalResult.ok ? diagonalResult.value : 0.0;
 				FeatureOps::SetFilletLen(*m_feature, static_cast<float>(diagonal * 0.01));
 				m_minBuildRadius = FeatureOps::FilletLen(*m_feature);
 				// The identity value, like a pad's zero length: a fillet of no radius is the shape
@@ -437,28 +440,30 @@ namespace MOON
 			return false;
 		}
 		Part::TopoShape edge = edges[0];
-		auto [face1, face2] = getAdjacentFacesFromEdge(edge, baseShape);
-		const DraggerPlacementProps props1 = getDraggerPlacementFromEdgeAndFace(edge, face1);
-		const DraggerPlacementProps props2 = getDraggerPlacementFromEdgeAndFace(edge, face2);
+		// The adjacent faces and where the arrows sit on them are geometry backend queries: no
+		// OCCT algorithm runs on the UI thread. A failed query leaves the task without handles.
+		const Geometry::GeometryResult adjacent
+			= GeometryService::Get().QueryAdjacentFacesFromEdge(
+				edge.getShape(), baseShape.getShape());
+		if (!adjacent.ok || adjacent.shapes.size() != 2)
+		{
+			return false;
+		}
+		const Geometry::GeometryResult props1 = GeometryService::Get().QueryDraggerPlacement(
+			edge.getShape(), adjacent.shapes[0].getShape());
+		const Geometry::GeometryResult props2 = GeometryService::Get().QueryDraggerPlacement(
+			edge.getShape(), adjacent.shapes[1].getShape());
+		if (!props1.ok || !props2.ok)
+		{
+			return false;
+		}
 		// The arrows stand where the rounded surface meets each of the two faces next to
 		// the edge; the feature's row is where that is remembered, so a reopened document
 		// puts the same handles back (see FeatureOps::FilletOrigin1).
-		FeatureOps::SetFilletOrigin1(*m_feature, Maths::FVector3(
-			static_cast<float>(props1.position.x),
-			static_cast<float>(props1.position.y),
-			static_cast<float>(props1.position.z)));
-		FeatureOps::SetFilletDir1(*m_feature, Maths::FVector3(
-			static_cast<float>(props1.dir.x),
-			static_cast<float>(props1.dir.y),
-			static_cast<float>(props1.dir.z)));
-		FeatureOps::SetFilletOrigin2(*m_feature, Maths::FVector3(
-			static_cast<float>(props2.position.x),
-			static_cast<float>(props2.position.y),
-			static_cast<float>(props2.position.z)));
-		FeatureOps::SetFilletDir2(*m_feature, Maths::FVector3(
-			static_cast<float>(props2.dir.x),
-			static_cast<float>(props2.dir.y),
-			static_cast<float>(props2.dir.z)));
+		FeatureOps::SetFilletOrigin1(*m_feature, props1.point);
+		FeatureOps::SetFilletDir1(*m_feature, props1.direction);
+		FeatureOps::SetFilletOrigin2(*m_feature, props2.point);
+		FeatureOps::SetFilletDir2(*m_feature, props2.direction);
 
 		// No extra world scale: the arrows are sized to a fixed number of pixels by the widget
 		// itself (see AxisTranslationWidget::onUpdate), and scaling their geometry by a share of
@@ -473,9 +478,9 @@ namespace MOON
 		// relation is not linear at all - there the arrow is a scalar control, the way FreeCAD's
 		// dress-up dragger is, and the panel's radius is the number that counts.
 		const double cosAngle = std::clamp(
-			static_cast<double>(props1.dir.x) * props2.dir.x
-				+ static_cast<double>(props1.dir.y) * props2.dir.y
-				+ static_cast<double>(props1.dir.z) * props2.dir.z,
+			static_cast<double>(props1.direction.x) * props2.direction.x
+				+ static_cast<double>(props1.direction.y) * props2.direction.y
+				+ static_cast<double>(props1.direction.z) * props2.direction.z,
 			-1.0, 1.0);
 		m_radiusPerUnit = std::max(std::tan(std::acos(cosAngle) * 0.5), 1.0e-3);
 
@@ -515,7 +520,10 @@ namespace MOON
 
 			Part::TopoShape baseShape = m_feature->getBaseTopoShape();
 			const std::vector<Part::TopoShape> edges = m_feature->getBaseTopoEdgeShapes();
-			const double diagonal = baseShape.getBoundBoxOptimal().CalcDiagonalLength();
+			const Geometry::GeometryResult diagonalResult
+				= GeometryService::Get().MeasureShape(
+					baseShape.getShape(), Geometry::ShapeMeasureKind::BoxDiagonal);
+			const double diagonal = diagonalResult.ok ? diagonalResult.value : 0.0;
 			FeatureOps::SetFilletLen(*m_feature, static_cast<float>(diagonal * 0.01));
 			m_minBuildRadius = FeatureOps::FilletLen(*m_feature);
 			FeatureOps::SetFilletRadius(*m_feature, safeInitialFilletRadius(edges, diagonal));

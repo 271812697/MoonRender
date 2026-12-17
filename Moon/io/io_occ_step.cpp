@@ -6,7 +6,6 @@
 #include <Ecs/RenderableOps.h>
 #include "core/component/CTopoShape.h"
 #include "core/FeatureEntity.h"
-#include "core/FeatureComputeService.h"
 #include "core/JobSystem.h"
 #include "io_occ_step.h"
 #include <Core/Engine.h>
@@ -142,7 +141,8 @@ namespace MOON {
             (void)engine;
             (void)scene;
             // The feature owns the shape; the external bridge creates its entity and the
-            // presentation handle. The shape itself is read on the compute service thread via a job.
+            // presentation handle. The shape itself is read by Feature3D::execute as a geometry
+            // command on the geometry backend.
             Feature* feature = MOON::FeatureOps::Create("Feature3D", "Feature", "Feature", 0);
             Feature3D* topoActor = dynamic_cast<Feature3D*>(feature);
             if (topoActor == nullptr) {
@@ -152,26 +152,16 @@ namespace MOON {
             // own is not something a document can hold, so the file is kept on the
             // feature and it is read again when the document is opened.
             topoActor->SetSourcePath(filePath);
-            static MOON::System::JobSystem::Context ctx;
-            static std::string path;
-            path = filePath;
-	        auto lamda=[=](JobDispatchArgs arg) { 
-                ZoneScopedN("ReadSTEP");
-                // STEP import is OCCT shape work too: run it on the shape thread, serialized
-                // with the feature chain and the other shape operations.
-                const std::string importPath = path;
-                Part::TopoShape shape = FeatureComputeService::Get().RunSyncValue([importPath]() {
-                    Part::TopoShape imported;
-                    imported.importStep(importPath.c_str());
-                    return imported;
-                });
-                // makeDone() updates the scene (FeatureEntity) and dispatches its shape work to
-                // the compute service; take SceneLock for the scene side.
-                MOON::FeatureEntity::SceneLock lock;
-                topoActor->setTopoShape(std::move(shape));
-                topoActor->makeDone();
-		    };
-	        MOON::System::JobSystem::Execute(ctx,lamda);
+			ZoneScopedN("ReadSTEP");
+			// Feature3D::execute reads the STEP file; the command runs it on the geometry
+			// backend, serialized with the feature chain and every other OCCT operation.
+			if (!MOON::FeatureOps::Execute(*topoActor)) {
+				return;
+			}
+			// makeDone() updates the scene (FeatureEntity) and queues the background
+			// tessellation command; take SceneLock for the scene side.
+			MOON::FeatureEntity::SceneLock lock;
+			topoActor->makeDone();
         }
 		Core::Resources::MaterialAsset* LoadTestMat() {
 			static Core::Resources::MaterialAsset* tempMat = nullptr;

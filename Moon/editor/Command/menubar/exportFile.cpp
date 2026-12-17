@@ -4,6 +4,7 @@
 #include "Core/Global/ServiceLocator.h"
 #include "Ecs/Scene.h"
 #include "core/component/CTopoShape.h"
+#include "core/geometry/GeometryService.h"
 #include "TopoShape.h"
 #include "core/log.h"
 #include <QtWidgets/QFileDialog>
@@ -67,16 +68,25 @@ namespace MOON {
 		// ======================
 		// 根据后缀导出不同格式
 		// ======================
+		bool exportable = false;
+		MOON::Geometry::ShapeExportFormat format
+			= MOON::Geometry::ShapeExportFormat::Stl;
 		if (ext == "stl") {
-			topoShape.exportStl(fileName.toStdString().c_str(), true);
+			exportable = true;
+			format = MOON::Geometry::ShapeExportFormat::Stl;
 		}
 		else if (ext == "step" || ext == "stp") {
-			topoShape.exportStep(fileName.toStdString().c_str()); // 你必须有这个接口
+			exportable = true;
+			format = MOON::Geometry::ShapeExportFormat::Step;
+		}
+		if (exportable) {
+			// The export writers traverse the OCCT shape, so they run on the geometry backend.
+			GeometryService::Get().ExportShape(
+				topoShape.getShape(), fileName.toStdString(), format);
 		}
 		CORE_INFO("Exported file {0}", fileName.toStdString());
 	}
 }
-
 
 
 

@@ -1,5 +1,6 @@
 ﻿#include "editor/UI/TaskPanel/PolarPatternTask.h"
 #include "core/FeatureEntity.h"
+#include "core/geometry/GeometryService.h"
 #include "Sketcher/SketcherObjManager.h"
 #include "Sketcher/SketcherObj.h"
 #include "feature/Feature.h"
@@ -16,12 +17,10 @@
 #include "editor/UI/TaskPanel/OriginalsList.h"
 #include "editor/UI/PropertyPanel/Collapsiblegroupboxwidget.h"
 
-#include <BRepAdaptor_Curve.hxx>
-#include <Precision.hxx>
-#include <TopoDS.hxx>
+#include <Standard_Failure.hxx>
+#include <gp_Ax1.hxx>
 #include <gp_Dir.hxx>
 #include <gp_Pnt.hxx>
-#include <gp_Vec.hxx>
 
 #include <algorithm>
 #include <exception>
@@ -272,33 +271,14 @@ namespace MOON {
         }
 
         try {
-            const TopoDS_Edge refEdge = TopoDS::Edge(edge[1].getShape());
-            BRepAdaptor_Curve adapt(refEdge);
-            gp_Pnt base;
-            gp_Dir direction;
-            switch (adapt.GetType()) {
-                case GeomAbs_Line:
-                    base = adapt.Line().Location();
-                    direction = adapt.Line().Direction();
-                    break;
-                case GeomAbs_Circle:
-                    base = adapt.Circle().Location();
-                    direction = adapt.Circle().Axis().Direction();
-                    break;
-                default: {
-                    // Any other curve only says something about the axis through
-                    // the direction it runs in at its middle.
-                    const double middle
-                        = 0.5 * (adapt.FirstParameter() + adapt.LastParameter());
-                    gp_Vec tangent;
-                    adapt.D1(middle, base, tangent);
-                    if (tangent.Magnitude() < Precision::Confusion()) {
-                        return;
-                    }
-                    direction = gp_Dir(tangent);
-                    break;
-                }
+            const Geometry::GeometryResult result
+                = GeometryService::Get().QueryCurveAxis(edge[1].getShape());
+            if (!result.ok) {
+                return;
             }
+            const gp_Pnt base(result.point.x, result.point.y, result.point.z);
+            const gp_Dir direction(
+                result.direction.x, result.direction.y, result.direction.z);
             FeatureOps::SetPolarAxis(*feature, gp_Ax1(base, direction));
             refreshPreview();
         }

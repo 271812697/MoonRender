@@ -1,6 +1,5 @@
 ﻿#include "editor/UI/TaskPanel/HelixTask.h"
 #include "core/FeatureEntity.h"
-#include "core/FeatureComputeService.h"
 
 #include "editor/UI/PropertyPanel/Collapsiblegroupboxwidget.h"
 #include "feature/FeatureLinks.h"
@@ -436,7 +435,7 @@ namespace MOON
 		helix.setSubValues(mInternal->backupReferences);
 		helix.setReferenceNames(mInternal->backupReferenceNames);
 		FeatureOps::SetProfile(helix, mInternal->backupProfile);
-		FeatureComputeService::Get().RunSync([&helix]() { helix.execute(); });
+		FeatureOps::Execute(helix);
 		FeatureOps::RefreshShapeDisplay(helix);
 	}
 
