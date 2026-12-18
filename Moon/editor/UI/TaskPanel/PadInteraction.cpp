@@ -44,12 +44,17 @@ namespace MOON
 		SetVisible(false);
 	}
 
-	PadInteraction::PadInteraction(Feature* p_feature)
+	PadInteraction::PadInteraction(FeatureRef p_feature)
 		: ShapeHelper(p_feature)
 		, m_feature(p_feature)
 		, m_handles(new PadHandleSet())
 	{
-		m_type = p_feature != nullptr && FeatureOps::ExtrudeTypeOf(*p_feature) == 1 ? Subtractive : Additive;
+		if (p_feature)
+		{
+			m_extrudeType = FeatureOps::ExtrudeTypeOf(p_feature);
+			m_dirType = FeatureOps::ExtrudeDirType(p_feature);
+		}
+		m_type = p_feature && m_extrudeType == 1 ? Subtractive : Additive;
 		m_lengthObserver = m_handles->Forward()->AddObserver(PadTaskEvent::LengthChange, this,
 			&PadInteraction::onHandleChanged);
 		m_angleObserver = m_handles->Forward()->AddObserver(PadTaskEvent::AngleChange, this,
@@ -77,7 +82,7 @@ namespace MOON
 		// through Abort(): once committed it belongs to the body.
 	}
 
-	Feature* PadInteraction::GetFeature()
+	FeatureRef PadInteraction::GetFeature()
 	{
 		return m_feature;
 	}
@@ -98,7 +103,7 @@ namespace MOON
 		// otherwise: the reverse arrow is there for "double" / "symmetric", not for the single side
 		// a pad starts in. It used to be switched off in Attach and switched back on here, which is
 		// why two arrows appeared on a single sided pad.
-		m_handles->Reverse()->setActive(m_feature != nullptr && FeatureOps::ExtrudeDirType(*m_feature) == 2);
+		m_handles->Reverse()->setActive(m_feature != nullptr && m_dirType == 2);
 	}
 
 	void PadInteraction::SetBeginCallback(std::function<void()> p_callback)
@@ -111,35 +116,43 @@ namespace MOON
 		m_onParamChanged = std::move(p_callback);
 	}
 
-	void PadInteraction::Attach(const Part::TopoShape& p_face)
+	void PadInteraction::Attach(const PickReference& p_pick)
 	{
 		// The plane comes from the face that was picked: at this point nothing has been built, so
-		// there is no feature to ask for a profile yet.
-		if (p_face.isNull())
+		// there is no feature to ask for a profile yet. The pick is a reference; the backend
+		// resolves it and returns the plane without sending a shape to the UI thread.
+		if (p_pick.kind != PickKind::Face || !p_pick.owner)
 		{
 			return;
 		}
-		const Geometry::GeometryResult result
-			= GeometryService::Get().QueryFacePlane(p_face.getShape());
-		if (!result.ok)
+		const Geometry::GeometryResultHandle query
+			= GeometryService::Get().QueryFeatureReference(
+				p_pick.owner.GetGeometryHandle(),
+				p_pick.reference,
+				Geometry::SubShapeQueryKind::FacePlane);
+		m_attachQuery.WhenReady(query, [this](AsyncGeometryResult p_async)
 		{
-			return;
-		}
-		m_offeredFromPick = true;
-		m_plane = gp_Pln(gp_Ax3(
-			gp_Pnt(result.point.x, result.point.y, result.point.z),
-			gp_Dir(result.direction.x, result.direction.y, result.direction.z),
-			gp_Dir(result.xAxis.x, result.xAxis.y, result.xAxis.z)));
-		m_hasPlane = true;
-		m_handles->Attach(m_plane, m_type == ExtrudeType::Additive);
-		// The identity value: a pad of no length is the shape that was picked, so nothing is built
-		// while only the handles are showing. The arrows are fixed-size gizmos drawn at that spot,
-		// so they stay visible and grabbable all the same.
-		m_handles->Forward()->setLength(0.0f);
-		m_handles->Forward()->setAngle(0.0f);
-		m_handles->Reverse()->setLength(static_cast<float>(kSmallestLength));
-		m_handles->Reverse()->setActive(false);
-		SetVisible(true);
+			if (!p_async.ok || !p_async.result.ok)
+			{
+				return;
+			}
+			const Geometry::GeometryResult& result = p_async.result;
+			m_offeredFromPick = true;
+			m_plane = gp_Pln(gp_Ax3(
+				gp_Pnt(result.point.x, result.point.y, result.point.z),
+				gp_Dir(result.direction.x, result.direction.y, result.direction.z),
+				gp_Dir(result.xAxis.x, result.xAxis.y, result.xAxis.z)));
+			m_hasPlane = true;
+			m_handles->Attach(m_plane, m_type == ExtrudeType::Additive);
+			// The identity value: a pad of no length is the shape that was picked, so nothing is built
+			// while only the handles are showing. The arrows are fixed-size gizmos drawn at that spot,
+			// so they stay visible and grabbable all the same.
+			m_handles->Forward()->setLength(0.0f);
+			m_handles->Forward()->setAngle(0.0f);
+			m_handles->Reverse()->setLength(static_cast<float>(kSmallestLength));
+			m_handles->Reverse()->setActive(false);
+			SetVisible(true);
+		});
 	}
 
 	void PadInteraction::Begin()
@@ -154,7 +167,7 @@ namespace MOON
 			startOnExisting();
 			return;
 		}
-		Feature* feature = FeatureOps::Create("ExtrudeFeature", "extrude", "Pad",
+		FeatureRef feature = FeatureOps::Create("ExtrudeFeature", "extrude", "Pad",
 			m_type == ExtrudeType::Additive ? 0 : 1);
 		m_createdFeature = true;
 		m_feature = feature;
@@ -164,25 +177,36 @@ namespace MOON
 		// Where it grows from: the profile face, resolved the same way the panel always did it -
 		// either the pad sits on the feature the picked face belongs to, or on the last sketch.
 		Part::TopoShape faceShape;
-		Feature* baseFeature = nullptr;
+		bool haveProfile = false;
+		FeatureRef baseFeature;
 		std::vector<std::string> subValues;
 		if (ViewTool::getSelectedBasedFeature(baseFeature, subValues) && baseFeature != nullptr)
 		{
-			feature->setBaseFeature(baseFeature);
-			feature->setSubValues(subValues);
-			faceShape = FeatureOps::ProfileFace(*feature);
+			FeatureOps::SetBaseFeature(feature, baseFeature);
+			FeatureOps::SetSubValues(feature, subValues);
+			haveProfile = true;
+			// An offered pad already has its plane from the picked face (Attach's async query);
+			// do not resolve the profile shape again on the UI thread just to check it exists.
+			if (!m_hasPlane)
+			{
+				faceShape = FeatureOps::ProfileFace(feature);
+			}
 		}
 		else
 		{
-			auto* sketchFeature = SketcherObjManager::instance().GetLastSketcherFeature();
-			if (sketchFeature != nullptr && FeatureBody::Active() != nullptr)
+			FeatureRef sketchFeature = SketcherObjManager::instance().GetLastSketcherFeature();
+			if (sketchFeature && FeatureBody::Active() != nullptr)
 			{
 				FeatureBody::Active()->setBaseFeatureFor(feature);
-				FeatureOps::SetProfile(*feature, sketchFeature);
-				faceShape = FeatureOps::ProfileFace(*feature);
+				FeatureOps::SetProfile(feature, sketchFeature);
+				haveProfile = true;
+				if (!m_hasPlane)
+				{
+					faceShape = FeatureOps::ProfileFace(feature);
+				}
 			}
 		}
-		if (faceShape.isNull())
+		if (!haveProfile || (!m_hasPlane && faceShape.isNull()))
 		{
 			CORE_WARN("[PadInteraction] there is no profile to build on");
 			return;
@@ -192,7 +216,8 @@ namespace MOON
 		if (!m_hasPlane)
 		{
 			const Geometry::GeometryResult result
-				= GeometryService::Get().QueryFacePlane(faceShape.getShape());
+				= GeometryService::Get().TakeResult(
+					GeometryService::Get().QueryFacePlane(faceShape.getShape()));
 			if (result.ok)
 			{
 				m_plane = gp_Pln(gp_Ax3(
@@ -206,7 +231,8 @@ namespace MOON
 				// A face that is not a plane still says which way it faces: the normal at its
 				// middle is enough to stand the handles on.
 				const Geometry::GeometryResult normal
-					= GeometryService::Get().QueryFaceNormal(faceShape.getShape());
+					= GeometryService::Get().TakeResult(
+						GeometryService::Get().QueryFaceNormal(faceShape.getShape()));
 				if (normal.ok)
 				{
 					m_plane = gp_Pln(
@@ -231,23 +257,27 @@ namespace MOON
 		{
 			// The length the drag has already reached: the pad is built at that size, so the shape
 			// grows out of the one that was picked instead of appearing at a default.
-			FeatureOps::SetExtrudeLengthForward(*feature, static_cast<float>(
+			const float forwardLength = static_cast<float>(
 				std::max(static_cast<double>(m_handles->Forward()->getLength()),
-					kSmallestLength)));
-			FeatureOps::SetExtrudeLengthRev(*feature, static_cast<float>(
+					kSmallestLength));
+			const float reverseLength = static_cast<float>(
 				std::max(static_cast<double>(m_handles->Reverse()->getLength()),
-					kSmallestLength)));
-			FeatureOps::SetExtrudeAngleForward(*feature, m_handles->Forward()->getAngle());
-			FeatureOps::SetExtrudeAngleRev(*feature, m_handles->Reverse()->getAngle());
+					kSmallestLength));
+			FeatureOps::SetExtrudeLengthForward(feature, forwardLength);
+			FeatureOps::SetExtrudeLengthRev(feature, reverseLength);
+			FeatureOps::SetExtrudeAngleForward(feature, m_handles->Forward()->getAngle());
+			FeatureOps::SetExtrudeAngleRev(feature, m_handles->Reverse()->getAngle());
+			m_handles->Forward()->setLength(forwardLength);
+			m_handles->Reverse()->setLength(reverseLength);
 		}
 		else
 		{
 			// Started from the task bar: at its default size, so the preview shows what it makes
 			// while the panel is open.
-			FeatureOps::SetExtrudeLengthForward(*feature, static_cast<float>(kDefaultLength));
-			FeatureOps::SetExtrudeLengthRev(*feature, kDefaultLength);
-			FeatureOps::SetExtrudeAngleForward(*feature, 0.0);
-			FeatureOps::SetExtrudeAngleRev(*feature, 0.0);
+			FeatureOps::SetExtrudeLengthForward(feature, static_cast<float>(kDefaultLength));
+			FeatureOps::SetExtrudeLengthRev(feature, kDefaultLength);
+			FeatureOps::SetExtrudeAngleForward(feature, 0.0);
+			FeatureOps::SetExtrudeAngleRev(feature, 0.0);
 			m_handles->Forward()->setLength(static_cast<float>(kDefaultLength));
 			m_handles->Reverse()->setLength(static_cast<float>(kDefaultLength));
 		}
@@ -268,11 +298,12 @@ namespace MOON
 	{
 		if (m_hasPlane == false)
 		{
-			const Part::TopoShape faceShape = FeatureOps::ProfileFace(*m_feature);
+			const Part::TopoShape faceShape = FeatureOps::ProfileFace(m_feature);
 			if (!faceShape.isNull())
 			{
 				const Geometry::GeometryResult result
-					= GeometryService::Get().QueryFacePlane(faceShape.getShape());
+					= GeometryService::Get().TakeResult(
+						GeometryService::Get().QueryFacePlane(faceShape.getShape()));
 				if (result.ok)
 				{
 					m_plane = gp_Pln(gp_Ax3(
@@ -288,11 +319,11 @@ namespace MOON
 			return;
 		}
 		m_handles->Attach(m_plane, m_type == ExtrudeType::Additive);
-		m_handles->Forward()->setLength(FeatureOps::ExtrudeLengthForward(*m_feature));
-		m_handles->Forward()->setAngle(static_cast<float>(FeatureOps::ExtrudeAngleForward(*m_feature)));
-		m_handles->Reverse()->setLength(static_cast<float>(FeatureOps::ExtrudeLengthRev(*m_feature)));
-		m_handles->Reverse()->setAngle(static_cast<float>(FeatureOps::ExtrudeAngleRev(*m_feature)));
-		m_handles->Reverse()->setActive(FeatureOps::ExtrudeDirType(*m_feature) == 2);
+		m_handles->Forward()->setLength(FeatureOps::ExtrudeLengthForward(m_feature));
+		m_handles->Forward()->setAngle(static_cast<float>(FeatureOps::ExtrudeAngleForward(m_feature)));
+		m_handles->Reverse()->setLength(static_cast<float>(FeatureOps::ExtrudeLengthRev(m_feature)));
+		m_handles->Reverse()->setAngle(static_cast<float>(FeatureOps::ExtrudeAngleRev(m_feature)));
+		m_handles->Reverse()->setActive(FeatureOps::ExtrudeDirType(m_feature) == 2);
 		syncHandleDirection();
 		SetVisible(true);
 		m_started = true;
@@ -319,9 +350,8 @@ namespace MOON
 			clearPreviewShape();
 			if (m_createdFeature)
 			{
-				FeatureEntity::RemoveFromScene(*m_feature);
 				setFeature(nullptr);
-				delete m_feature;
+				FeatureEntity::Destroy(m_feature);
 				m_createdFeature = false;
 			}
 			m_feature = nullptr;
@@ -338,8 +368,8 @@ namespace MOON
 			Begin();
 			return;
 		}
-		FeatureOps::SetExtrudeLengthForward(*m_feature, m_handles->Forward()->getLength());
-		FeatureOps::SetExtrudeAngleForward(*m_feature, m_handles->Forward()->getAngle());
+		FeatureOps::SetExtrudeLengthForward(m_feature, m_handles->Forward()->getLength());
+		FeatureOps::SetExtrudeAngleForward(m_feature, m_handles->Forward()->getAngle());
 		previewShape();
 		if (m_onParamChanged)
 		{
@@ -357,14 +387,14 @@ namespace MOON
 		const double baseSign = m_type == ExtrudeType::Additive ? 1.0 : -1.0;
 		// Through the type's accessor: the direction is ExtrudeFeature::finalDir, kept at
 		// double precision (gp_Vec), not as a float vector.
-		FeatureOps::SetExtrudeDirection(*m_feature,
+		FeatureOps::SetExtrudeDirection(m_feature,
 			gp_Vec(baseSign * normal.X(), baseSign * normal.Y(), baseSign * normal.Z()));
 
 		// The operation keeps that direction as the axis and implements "Reverse" by negating
 		// the length, so the prism ends up along -finalDir while a handle set up along +finalDir
 		// would point the wrong way: dragging it forward would grow the shape backwards. Mirror the
 		// handle whenever the direction is reversed, keeping the length and angle the user has.
-		const double handleSign = FeatureOps::ExtrudeDirType(*m_feature) == 1 ? -baseSign : baseSign;
+		const double handleSign = m_dirType == 1 ? -baseSign : baseSign;
 		const float length = m_handles->Forward()->getLength();
 		const float angle = m_handles->Forward()->getAngle();
 		m_handles->Forward()->setUpDir(static_cast<float>(handleSign * normal.X()),
@@ -383,10 +413,10 @@ namespace MOON
 		}
 		switch (p_param)
 		{
-		case Length1: return FeatureOps::ExtrudeLengthForward(*m_feature);
-		case Angle1: return FeatureOps::ExtrudeAngleForward(*m_feature);
-		case Length2: return FeatureOps::ExtrudeLengthRev(*m_feature);
-		case Angle2: return FeatureOps::ExtrudeAngleRev(*m_feature);
+		case Length1: return m_handles->Forward()->getLength();
+		case Angle1: return m_handles->Forward()->getAngle();
+		case Length2: return m_handles->Reverse()->getLength();
+		case Angle2: return m_handles->Reverse()->getAngle();
 		default: return 0.0;
 		}
 	}
@@ -399,8 +429,8 @@ namespace MOON
 		}
 		switch (p_param)
 		{
-		case Mode: return FeatureOps::ExtrudeTypeOf(*m_feature);
-		case Direction: return FeatureOps::ExtrudeDirType(*m_feature);
+		case Mode: return m_extrudeType;
+		case Direction: return m_dirType;
 		default: return 0;
 		}
 	}
@@ -414,19 +444,19 @@ namespace MOON
 		switch (p_param)
 		{
 		case Length1:
-			FeatureOps::SetExtrudeLengthForward(*m_feature, static_cast<float>(p_value));
+			FeatureOps::SetExtrudeLengthForward(m_feature, static_cast<float>(p_value));
 			m_handles->Forward()->setLength(static_cast<float>(p_value));
 			break;
 		case Angle1:
-			FeatureOps::SetExtrudeAngleForward(*m_feature, p_value);
+			FeatureOps::SetExtrudeAngleForward(m_feature, p_value);
 			m_handles->Forward()->setAngle(static_cast<float>(p_value));
 			break;
 		case Length2:
-			FeatureOps::SetExtrudeLengthRev(*m_feature, p_value);
+			FeatureOps::SetExtrudeLengthRev(m_feature, p_value);
 			m_handles->Reverse()->setLength(static_cast<float>(p_value));
 			break;
 		case Angle2:
-			FeatureOps::SetExtrudeAngleRev(*m_feature, p_value);
+			FeatureOps::SetExtrudeAngleRev(m_feature, p_value);
 			m_handles->Reverse()->setAngle(static_cast<float>(p_value));
 			break;
 		default:
@@ -443,12 +473,14 @@ namespace MOON
 		}
 		if (p_param == Mode)
 		{
-			FeatureOps::SetExtrudeTypeOf(*m_feature, p_value);
+			m_extrudeType = p_value;
+			FeatureOps::SetExtrudeTypeOf(m_feature, p_value);
 			previewShape();
 		}
 		else if (p_param == Direction)
 		{
-			FeatureOps::SetExtrudeDirType(*m_feature, p_value);
+			m_dirType = p_value;
+			FeatureOps::SetExtrudeDirType(m_feature, p_value);
 			// Forward/Reverse swap which side of the profile the material grows towards, so the
 			// drag handle has to follow.
 			syncHandleDirection();

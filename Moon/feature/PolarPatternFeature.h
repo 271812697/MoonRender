@@ -44,19 +44,6 @@ namespace MOON
 		virtual ~PolarPatternFeature() override;
 		virtual bool execute() override;
 
-		/** Puts the axis on one of the axes of the sketch the shape below was built
-		 * from, through the origin of that sketch.
-		 *
-		 * A circular pattern normally turns inside the plane of that sketch - the
-		 * normal axis is the default - which is what this feature starts from. The
-		 * sketch the user is editing is used when nothing in the chain below has
-		 * one.
-		 *
-		 * \return false when there is no such sketch, in which case the axis is
-		 *         left as it was.
-		 */
-		bool applySketchAxis(int p_axis);
-
 		int mode = static_cast<int>(TransformMode::Feature);
 		/** The features whose material is patterned in the "feature" mode. Empty in
 		 * the whole shape mode, which patterns the shape below as a whole. */

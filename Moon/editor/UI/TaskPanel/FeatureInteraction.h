@@ -1,4 +1,7 @@
-#pragma once
+﻿#pragma once
+
+#include "feature/FeatureRef.h"
+#include "core/PickReference.h"
 
 #include <functional>
 
@@ -30,8 +33,8 @@ namespace MOON
 	public:
 		virtual ~FeatureInteraction() = default;
 
-		/** Offers the operation on a picked sub-shape: handles only, nothing built. */
-		virtual void Attach(const Part::TopoShape& p_face) = 0;
+		/** Offers the operation on a picked sub-shape reference: handles only, nothing built. */
+		virtual void Attach(const PickReference& p_pick) = 0;
 		/** Starts it for real at the values the handles hold now. */
 		virtual void Begin() = 0;
 		virtual bool HasBegun() const = 0;
@@ -39,7 +42,7 @@ namespace MOON
 		virtual void Commit() = 0;
 		/** Throws it away (the panel's Cancel, or a pick that was replaced). */
 		virtual void Abort() = 0;
-		virtual Feature* GetFeature() = 0;
+		virtual FeatureRef GetFeature() = 0;
 		/** Shows or hides everything this interaction puts in the viewport. */
 		virtual void SetVisible(bool p_visible) = 0;
 		/** Called when Begin() runs: the task is real now and its panel is needed. Set by

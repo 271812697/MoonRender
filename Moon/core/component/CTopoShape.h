@@ -70,7 +70,10 @@ namespace Core::ECS::Components
 		void setChildsMeshTransParent(const std::vector<int>& childs,bool updateBuffer=true);
 		/** The shape this handle presents: the Feature's shape when the entity has one, the
 		 * loose shape otherwise. */
-		Part::TopoShape& GetTopoShape();
+	Part::TopoShape& GetTopoShape();
+	/** A copy of the shape the entity stands for: the backend Feature's current shape for a
+	 * feature entity (queried through the geometry service), or the loose shape otherwise. */
+	Part::TopoShape GetShapeCopy();
 		Part::TopoShape GetTopoFace(int childFaceId);
 		Part::TopoShape GetTopoEdge(int childFaceId);
 		Part::TopoShape GetTopoVertex(int childVertexId);

@@ -2,6 +2,7 @@
 #include <memory>
 
 #include "editor/UI/TaskPanel/ParamTaskDialog.h"
+#include "feature/FeatureRef.h"
 
 namespace MOON {
 	class ChamferInteraction;
@@ -39,7 +40,7 @@ namespace MOON {
 		/** A handle was dragged: the interaction took the value, the number follows. */
 		void refreshSize();
 
-		Feature* feature() const;
+		FeatureRef feature() const;
 
 		std::unique_ptr<ChamferInteraction> m_chamfer;
 		class Internal;

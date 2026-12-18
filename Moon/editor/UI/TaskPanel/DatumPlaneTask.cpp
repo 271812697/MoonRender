@@ -27,12 +27,12 @@ namespace MOON
 	class DatumPlaneTask::Internal
 	{
 	public:
-		Internal(DatumPlaneTask* p_self, Feature* p_feature)
+		Internal(DatumPlaneTask* p_self, FeatureRef p_feature)
 			: self(p_self)
 		{
-			if (p_feature != nullptr) {
-				plane = FeatureOps::IsType(*p_feature, "DatumPlaneFeature")
-					? p_feature : nullptr;
+			if (p_feature) {
+				plane = FeatureOps::IsType(p_feature, "DatumPlaneFeature")
+					? p_feature : FeatureRef{};
 			}
 			else {
 				plane = FeatureOps::Create(
@@ -40,10 +40,10 @@ namespace MOON
 				isCreatedFeature = true;
 				// A new plane starts on the shape the user has selected, so the
 				// panel opens on the body they were working on.
-				Feature* base = nullptr;
+				FeatureRef base;
 				std::vector<std::string> references;
 				if (ViewTool::getSelectedBasedFeature(base, references) && base != nullptr) {
-					plane->setBaseFeature(base);
+					FeatureOps::SetBaseFeature(plane, base);
 				}
 				// The preview and the commit go through the shape helper, so it has
 				// to know the feature this panel created.
@@ -53,17 +53,17 @@ namespace MOON
 				return;
 			}
 
-			backupMode = FeatureOps::DatumPlaneMapModeOf(*plane);
-			backupReferences = plane->getSubValues();
-			backupReferenceNames = plane->getReferenceNames();
-			backupOffset = FeatureOps::DatumPlaneOffset(*plane);
-			backupRotation = FeatureOps::DatumPlaneRotation(*plane);
-			backupAutomaticSize = FeatureOps::DatumPlaneAutomaticSize(*plane);
-			backupLength = FeatureOps::DatumPlaneLength(*plane);
-			backupWidth = FeatureOps::DatumPlaneWidth(*plane);
-			backupOrigin = FeatureOps::DatumPlaneOrigin(*plane);
-			backupNormal = FeatureOps::DatumPlaneNormal(*plane);
-			backupXAxis = FeatureOps::DatumPlaneXAxis(*plane);
+			backupMode = FeatureOps::DatumPlaneMapModeOf(plane);
+			backupReferences = FeatureOps::SubValues(plane);
+			backupReferenceNames = FeatureOps::ReferenceNames(plane);
+			backupOffset = FeatureOps::DatumPlaneOffset(plane);
+			backupRotation = FeatureOps::DatumPlaneRotation(plane);
+			backupAutomaticSize = FeatureOps::DatumPlaneAutomaticSize(plane);
+			backupLength = FeatureOps::DatumPlaneLength(plane);
+			backupWidth = FeatureOps::DatumPlaneWidth(plane);
+			backupOrigin = FeatureOps::DatumPlaneOrigin(plane);
+			backupNormal = FeatureOps::DatumPlaneNormal(plane);
+			backupXAxis = FeatureOps::DatumPlaneXAxis(plane);
 		}
 
 		~Internal()
@@ -76,7 +76,7 @@ namespace MOON
 			const std::vector<DatumPlaneMapMode>& modes
 				= DatumPlaneMapModes();
 			for (int i = 0; i < static_cast<int>(modes.size()); ++i) {
-				if (modes[i] == FeatureOps::DatumPlaneMapModeOf(*plane)) {
+				if (modes[i] == FeatureOps::DatumPlaneMapModeOf(plane)) {
 					return i;
 				}
 			}
@@ -86,7 +86,7 @@ namespace MOON
 		/** What the current mode expects the user to pick, in one line. */
 		QString supportHint() const
 		{
-			switch (FeatureOps::DatumPlaneMapModeOf(*plane)) {
+			switch (FeatureOps::DatumPlaneMapModeOf(plane)) {
 			case DatumPlaneMapMode::Deactivated:
 				return QObject::tr("Nothing to pick: the offset places the plane.");
 			case DatumPlaneMapMode::ObjectXY:
@@ -105,7 +105,7 @@ namespace MOON
 
 		friend DatumPlaneTask;
 		DatumPlaneTask* self = nullptr;
-		Feature* plane = nullptr;
+		FeatureRef plane;
 		bool isCreatedFeature = false;
 		QListWidget* supportList = nullptr;
 		QLabel* supportHintLabel = nullptr;
@@ -124,7 +124,7 @@ namespace MOON
 		Maths::FVector3 backupXAxis{ 1.0f, 0.0f, 0.0f };
 	};
 
-	DatumPlaneTask::DatumPlaneTask(QWidget* parent, Feature* feature)
+	DatumPlaneTask::DatumPlaneTask(QWidget* parent, FeatureRef feature)
 		: ParamTaskDialog(parent), ShapeHelper(feature), mInternal(new Internal(this, feature))
 	{
 		// The plane is a reference, so it is drawn transparent and on top of the
@@ -211,9 +211,9 @@ namespace MOON
 				return;
 			}
 			const int row = mInternal->supportList->currentRow();
-			std::vector<std::string> references = mInternal->plane->getSubValues();
+			std::vector<std::string> references = FeatureOps::SubValues(mInternal->plane);
 			std::vector<std::vector<std::string>> names
-				= mInternal->plane->getReferenceNames();
+				= FeatureOps::ReferenceNames(mInternal->plane);
 			if (row < 0 || row >= static_cast<int>(references.size())) {
 				return;
 			}
@@ -221,8 +221,8 @@ namespace MOON
 			if (row < static_cast<int>(names.size())) {
 				names.erase(names.begin() + row);
 			}
-			mInternal->plane->setSubValues(references);
-			mInternal->plane->setReferenceNames(names);
+			FeatureOps::SetSubValues(mInternal->plane, references);
+			FeatureOps::SetReferenceNames(mInternal->plane, names);
 			refreshSupportList();
 			updatePreview();
 		});
@@ -241,7 +241,7 @@ namespace MOON
 		if (mInternal->plane == nullptr) {
 			return QVariant();
 		}
-		Feature& plane = *mInternal->plane;
+		FeatureRef plane = mInternal->plane;
 		if (propertyName == "Attachment:Map Mode") {
 			QList<QString> labels;
 			for (DatumPlaneMapMode mode : DatumPlaneMapModes()) {
@@ -272,7 +272,7 @@ namespace MOON
 		if (mInternal->plane == nullptr) {
 			return;
 		}
-		Feature& plane = *mInternal->plane;
+		FeatureRef plane = mInternal->plane;
 		bool changed = false;
 		if (propertyName == "Attachment:Map Mode") {
 			const std::vector<DatumPlaneMapMode>& modes
@@ -283,8 +283,8 @@ namespace MOON
 				// A mode that reads fewer references than the last one keeps the
 				// ones it can use, so switching back and forth is not destructive.
 				const int wanted = DatumPlaneRequiredReferenceCount(modes[row]);
-				std::vector<std::string> references = plane.getSubValues();
-				std::vector<std::vector<std::string>> names = plane.getReferenceNames();
+				std::vector<std::string> references = FeatureOps::SubValues(plane);
+				std::vector<std::vector<std::string>> names = FeatureOps::ReferenceNames(plane);
 				if (wanted == 0) {
 					references.clear();
 					names.clear();
@@ -295,8 +295,8 @@ namespace MOON
 						names.resize(wanted);
 					}
 				}
-				plane.setSubValues(references);
-				plane.setReferenceNames(names);
+				FeatureOps::SetSubValues(plane, references);
+				FeatureOps::SetReferenceNames(plane, names);
 				refreshSupportList();
 				changed = true;
 			}
@@ -334,8 +334,7 @@ namespace MOON
 		// A datum is not the tip of the body: the body stays visible and the plane
 		// is added next to it, which is why this does not go through the "final
 		// shape" of the modelling panels (that one hides everything below).
-		FeatureOps::Execute(*mInternal->plane);
-		mInternal->plane->makeDone();
+		FeatureOps::ExecuteAndMakeDoneAsync(mInternal->plane);
 		clearPreviewShape();
 	}
 
@@ -351,17 +350,18 @@ namespace MOON
 			return;
 		}
 		if (mInternal->isCreatedFeature) {
-			FeatureEntity::RemoveFromScene(*mInternal->plane);
-			delete mInternal->plane;
+			// The feature model is owned by the backend FeatureStore; Destroy sends the
+			// DestroyFeature command after detaching the scene/body rows.
+			FeatureEntity::Destroy(mInternal->plane);
 			mInternal->plane = nullptr;
 			setFeature(nullptr);
 			return;
 		}
 		// An existing plane goes back to what it was when the panel opened.
-		Feature& plane = *mInternal->plane;
+		FeatureRef plane = mInternal->plane;
 		FeatureOps::SetDatumPlaneMapMode(plane, mInternal->backupMode);
-		plane.setSubValues(mInternal->backupReferences);
-		plane.setReferenceNames(mInternal->backupReferenceNames);
+		FeatureOps::SetSubValues(plane, mInternal->backupReferences);
+		FeatureOps::SetReferenceNames(plane, mInternal->backupReferenceNames);
 		FeatureOps::SetDatumPlaneOffset(plane, mInternal->backupOffset);
 		FeatureOps::SetDatumPlaneRotation(plane, mInternal->backupRotation);
 		FeatureOps::SetDatumPlaneAutomaticSize(plane, mInternal->backupAutomaticSize);
@@ -370,22 +370,25 @@ namespace MOON
 		FeatureOps::SetDatumPlaneOrigin(plane, mInternal->backupOrigin);
 		FeatureOps::SetDatumPlaneNormal(plane, mInternal->backupNormal);
 		FeatureOps::SetDatumPlaneXAxis(plane, mInternal->backupXAxis);
-		FeatureOps::Execute(plane);
+		FeatureOps::ExecuteAsync(plane);
 		FeatureOps::RefreshShapeDisplay(plane);
 	}
 
-	void DatumPlaneTask::onSelectEdge(const std::vector<Part::TopoShape>& edge)
+	void DatumPlaneTask::onSelectEdge(const PickReference& p_edge)
 	{
+		(void)p_edge;
 		applyPickedReference();
 	}
 
-	void DatumPlaneTask::onSelectFace(const std::vector<Part::TopoShape>& face)
+	void DatumPlaneTask::onSelectFace(const PickReference& p_face)
 	{
+		(void)p_face;
 		applyPickedReference();
 	}
 
-	void DatumPlaneTask::onSelectVertex(const std::vector<Part::TopoShape>& vertex)
+	void DatumPlaneTask::onSelectVertex(const PickReference& p_vertex)
 	{
+		(void)p_vertex;
 		applyPickedReference();
 	}
 
@@ -394,29 +397,29 @@ namespace MOON
 		if (mInternal->plane == nullptr) {
 			return;
 		}
-		Feature& plane = *mInternal->plane;
+		FeatureRef plane = mInternal->plane;
 		const int wanted
 			= DatumPlaneRequiredReferenceCount(FeatureOps::DatumPlaneMapModeOf(plane));
 		if (wanted == 0) {
 			CORE_INFO(
 				"[DatumPlane] {0}: '{1}' takes no support",
-				plane.GetName(),
+				FeatureOps::FeatureName(plane),
 				DatumPlaneMapModeName(FeatureOps::DatumPlaneMapModeOf(plane)));
 			return;
 		}
 
-		Feature* base = nullptr;
+		FeatureRef base;
 		std::vector<std::string> picked;
 		if (!ViewTool::getSelectedBasedFeature(base, picked) || base == nullptr
 			|| picked.empty()) {
 			CORE_WARN(
 				"[DatumPlane] {0}: select the sub-shape to attach to first",
-				plane.GetName());
+				FeatureOps::FeatureName(plane));
 			return;
 		}
 
-		std::vector<std::string> references = plane.getSubValues();
-		std::vector<std::vector<std::string>> names = plane.getReferenceNames();
+		std::vector<std::string> references = FeatureOps::SubValues(plane);
+		std::vector<std::vector<std::string>> names = FeatureOps::ReferenceNames(plane);
 		if (wanted == 1) {
 			// One reference: the pick replaces whatever was there, so the panel
 			// always shows the face or the edge the plane is really on. The
@@ -443,9 +446,9 @@ namespace MOON
 			}
 		}
 
-		plane.setBaseFeature(base);
-		plane.setSubValues(references);
-		plane.setReferenceNames(names);
+		FeatureOps::SetBaseFeature(plane, base);
+		FeatureOps::SetSubValues(plane, references);
+		FeatureOps::SetReferenceNames(plane, names);
 		refreshSupportList();
 		updatePreview();
 	}
@@ -456,7 +459,7 @@ namespace MOON
 			return;
 		}
 		mInternal->supportList->clear();
-		const std::vector<std::string>& references = mInternal->plane->getSubValues();
+		const std::vector<std::string>& references = FeatureOps::SubValues(mInternal->plane);
 		for (int i = 0; i < static_cast<int>(references.size()); ++i) {
 			mInternal->supportList->addItem(QString("%1  %2")
 				.arg(i)

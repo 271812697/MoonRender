@@ -49,7 +49,7 @@ namespace MOON {
 		if (topoComponent == nullptr)
 			return;
 
-		auto& topoShape = topoComponent->GetTopoShape();
+		Part::TopoShape topoShape = topoComponent->GetShapeCopy();
 
 		// ======================
 		// 关键：自动识别后缀
@@ -83,10 +83,11 @@ namespace MOON {
 			// The export writers traverse the OCCT shape, so they run on the geometry backend.
 			GeometryService::Get().ExportShape(
 				topoShape.getShape(), fileName.toStdString(), format);
+			CORE_INFO("Export queued for {0}", fileName.toStdString());
 		}
-		CORE_INFO("Exported file {0}", fileName.toStdString());
+		else {
+			CORE_INFO("Exported file {0}", fileName.toStdString());
+		}
 	}
 }
-
-
 

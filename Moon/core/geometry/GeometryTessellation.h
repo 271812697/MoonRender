@@ -49,6 +49,11 @@ namespace MOON::Geometry
 	struct DiscretizationResult
 	{
 		bool isNull = true;
+		/** Source shape for tessellations recorded with a shape result handle (preview/loose
+		 * entities): the apply job writes it back onto the entity so selection and loose
+		 * shape queries stay in step with the mesh. Empty for plain shape commands. */
+		Part::TopoShape sourceShape;
+		bool hasSourceShape = false;
 
 		std::vector<int> shellSolid;
 		std::vector<std::pair<int, int>> faceSolidShell;

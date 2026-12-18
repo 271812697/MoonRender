@@ -21,64 +21,13 @@
 
 namespace MOON
 {
-	namespace
-	{
-		/** The parameters of a datum line, read from and written to the DatumLineFeature. */
-		struct DatumLineParams
-		{
-			static DatumLineFeature* As(Feature* p_feature)
-			{
-				return dynamic_cast<DatumLineFeature*>(p_feature);
-			}
-			static Maths::FVector3 Origin(Feature* f)
-			{
-				DatumLineFeature* p = As(f);
-				return p != nullptr ? p->origin : Maths::FVector3(0.0f, 0.0f, 0.0f);
-			}
-			static void SetOrigin(Feature* f, const Maths::FVector3& v)
-			{
-				if (DatumLineFeature* p = As(f)) {
-					p->origin = v;
-				}
-			}
-			static Maths::FVector3 Direction(Feature* f)
-			{
-				DatumLineFeature* p = As(f);
-				return p != nullptr ? p->direction : Maths::FVector3(0.0f, 0.0f, 1.0f);
-			}
-			static void SetDirection(Feature* f, const Maths::FVector3& v)
-			{
-				if (DatumLineFeature* p = As(f)) {
-					p->direction = v;
-				}
-			}
-			static float Length(Feature* f)
-			{
-				DatumLineFeature* p = As(f);
-				return p != nullptr ? p->length : 10.0f;
-			}
-			static void SetLength(Feature* f, float v)
-			{
-				if (DatumLineFeature* p = As(f)) {
-					p->length = v;
-				}
-			}
-		};
-
-		/// True when a feature is a datum line.
-		bool IsDatumLine(Feature* p_feature)
-		{
-			return dynamic_cast<DatumLineFeature*>(p_feature) != nullptr;
-		}
-	}
-
 	class DatumLineTask::Internal
 	{
 	public:
-		Internal(DatumLineTask* s, Feature* feature) : self(s)
+		Internal(DatumLineTask* s, FeatureRef feature) : self(s)
 		{
 			if (feature) {
-				line = IsDatumLine(feature) ? feature : nullptr;
+				line = FeatureOps::IsType(feature, "DatumLineFeature") ? feature : FeatureRef{};
 			}
 			else {
 				line = FeatureOps::Create(
@@ -89,9 +38,9 @@ namespace MOON
 			if (line) {
 				// Remember the committed values so Cancel can restore an
 				// already-existing datum line that was edited in this task.
-				backupOrigin = DatumLineParams::Origin(line);
-				backupDirection = DatumLineParams::Direction(line);
-				backupLength = DatumLineParams::Length(line);
+				backupOrigin = FeatureOps::DatumLineOrigin(line);
+				backupDirection = FeatureOps::DatumLineDirection(line);
+				backupLength = FeatureOps::DatumLineLength(line);
 			}
 		}
 		~Internal()
@@ -101,14 +50,14 @@ namespace MOON
 	private:
 		friend DatumLineTask;
 		DatumLineTask* self = nullptr;
-		Feature* line = nullptr;
+		FeatureRef line;
 		Maths::FVector3 backupOrigin;
 		Maths::FVector3 backupDirection;
 		float backupLength = 0.0f;
 		bool isCreatedFeature = false;
 	};
 
-	DatumLineTask::DatumLineTask(QWidget* parent, Feature* feature)
+	DatumLineTask::DatumLineTask(QWidget* parent, FeatureRef feature)
 		: ParamTaskDialog(parent), mInternal(new Internal(this, feature))
 	{
 		PropertyComponent* p = addGroupParam("Datum Line");
@@ -137,13 +86,13 @@ namespace MOON
 			return QVariant();
 		}
 		if (propertyName == "Datum Line:Origin") {
-			return QVariant::fromValue(DatumLineParams::Origin(mInternal->line));
+			return QVariant::fromValue(FeatureOps::DatumLineOrigin(mInternal->line));
 		}
 		if (propertyName == "Datum Line:Direction") {
-			return QVariant::fromValue(DatumLineParams::Direction(mInternal->line));
+			return QVariant::fromValue(FeatureOps::DatumLineDirection(mInternal->line));
 		}
 		if (propertyName == "Datum Line:Length") {
-			return QVariant::fromValue(DatumLineParams::Length(mInternal->line));
+			return QVariant::fromValue(FeatureOps::DatumLineLength(mInternal->line));
 		}
 		return QVariant();
 	}
@@ -155,15 +104,17 @@ namespace MOON
 		}
 		bool needsPreview = false;
 		if (propertyName == "Datum Line:Origin") {
-			DatumLineParams::SetOrigin(mInternal->line, value.value<Maths::FVector3>());
+			FeatureOps::SetDatumLineOrigin(
+				mInternal->line, value.value<Maths::FVector3>());
 			needsPreview = true;
 		}
 		else if (propertyName == "Datum Line:Direction") {
-			DatumLineParams::SetDirection(mInternal->line, value.value<Maths::FVector3>());
+			FeatureOps::SetDatumLineDirection(
+				mInternal->line, value.value<Maths::FVector3>());
 			needsPreview = true;
 		}
 		else if (propertyName == "Datum Line:Length") {
-			DatumLineParams::SetLength(mInternal->line, value.toFloat());
+			FeatureOps::SetDatumLineLength(mInternal->line, value.toFloat());
 			needsPreview = true;
 		}
 
@@ -177,13 +128,6 @@ namespace MOON
 		if (!mInternal->line) {
 			return;
 		}
-		// Through the operation table (feature/FeatureOps.h): the class that used to build the
-		// segment is gone, so a bare execute() would be the Feature3D default and build nothing.
-		if (!FeatureOps::Execute(*mInternal->line)) {
-			CORE_ERROR("Datum line preview failed");
-			return;
-		}
-
 		auto& view = GetService(Editor::Panels::SceneView);
 		auto scene = view.GetScene();
 		Core::Engine& engine = GetService(Editor::Core::Context).engine;
@@ -200,9 +144,9 @@ namespace MOON
 			CORE_ERROR("[DatumLine] the preview shape could not be made");
 			return;
 		}
-		Part::TopoShape& topo = topoComp->GetTopoShape();
-		topo.setShape(FeatureOps::FeatureShape(*mInternal->line).getShape());
-		topoComp->discretizationShape();
+		// One-way: recompute the datum line on the geometry FIFO; its preview shape is
+		// delivered to this entity asynchronously and its tessellation is a command too.
+		FeatureEntity::PreviewFeature(mInternal->line, preview);
 	}
 
 	void DatumLineTask::clearPreview()
@@ -224,8 +168,7 @@ namespace MOON
 		if (!mInternal->line) {
 			return;
 		}
-		FeatureOps::Execute(*mInternal->line);
-		mInternal->line->makeDone();
+		FeatureOps::ExecuteAndMakeDoneAsync(mInternal->line);
 		clearPreview();
 	}
 
@@ -243,11 +186,11 @@ namespace MOON
 		}
 		else if (mInternal->line) {
 			// Restore the values the feature had when the task was opened.
-			DatumLineParams::SetOrigin(mInternal->line, mInternal->backupOrigin);
-			DatumLineParams::SetDirection(mInternal->line, mInternal->backupDirection);
-			DatumLineParams::SetLength(mInternal->line, mInternal->backupLength);
-			FeatureOps::Execute(*mInternal->line);
-			FeatureOps::RefreshShapeDisplay(*mInternal->line);
+			FeatureOps::SetDatumLineOrigin(mInternal->line, mInternal->backupOrigin);
+			FeatureOps::SetDatumLineDirection(mInternal->line, mInternal->backupDirection);
+			FeatureOps::SetDatumLineLength(mInternal->line, mInternal->backupLength);
+			FeatureOps::ExecuteAsync(mInternal->line);
+			FeatureOps::RefreshShapeDisplay(mInternal->line);
 		}
 	}
 }

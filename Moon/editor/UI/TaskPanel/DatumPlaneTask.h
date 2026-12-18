@@ -1,4 +1,5 @@
-#pragma once
+﻿#pragma once
+#include "feature/FeatureRef.h"
 #include "editor/UI/TaskPanel/ParamTaskDialog.h"
 #include "editor/UI/TaskPanel/ShapeHelper.h"
 #include "feature/DatumPlaneMode.h"
@@ -22,7 +23,7 @@ namespace MOON
 	{
 		Q_OBJECT
 	public:
-		explicit DatumPlaneTask(QWidget* parent = nullptr, Feature* feature = nullptr);
+		explicit DatumPlaneTask(QWidget* parent = nullptr, FeatureRef feature = nullptr);
 		virtual ~DatumPlaneTask() override;
 
 		virtual QVariant getParamValue(const QString& propertyName) override;
@@ -34,9 +35,9 @@ namespace MOON
 	protected:
 		/** A reference picked in the viewport becomes the plane's support, in the
 		 * way the current mode reads it. */
-		virtual void onSelectEdge(const std::vector<Part::TopoShape>& edge) override;
-		virtual void onSelectFace(const std::vector<Part::TopoShape>& face) override;
-		virtual void onSelectVertex(const std::vector<Part::TopoShape>& vertex) override;
+		virtual void onSelectEdge(const PickReference& p_edge) override;
+		virtual void onSelectFace(const PickReference& p_face) override;
+		virtual void onSelectVertex(const PickReference& p_vertex) override;
 
 	private:
 		/** Takes what is selected in the scene as support (a face, an edge, or the

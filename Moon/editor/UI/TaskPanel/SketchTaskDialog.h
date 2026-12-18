@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "feature/FeatureRef.h"
 #include "editor/UI/TaskPanel/ParamTaskDialog.h"
 #include "editor/UI/TaskPanel/ShapeHelper.h"
 class QListWidget;
@@ -11,7 +12,7 @@ namespace MOON {
 	{
 		Q_OBJECT
 	public:
-		explicit SketchTaskDialog(QWidget* parent = nullptr,Feature* feature =nullptr);
+		explicit SketchTaskDialog(QWidget* parent = nullptr,FeatureRef feature =nullptr);
 		~SketchTaskDialog();
 		virtual QVariant getParamValue(const QString& propertyName)override;
 		virtual void setParamValue(const QString& propertyName, const QVariant& value)override;

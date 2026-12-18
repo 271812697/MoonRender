@@ -143,25 +143,20 @@ namespace MOON {
             // The feature owns the shape; the external bridge creates its entity and the
             // presentation handle. The shape itself is read by Feature3D::execute as a geometry
             // command on the geometry backend.
-            Feature* feature = MOON::FeatureOps::Create("Feature3D", "Feature", "Feature", 0);
-            Feature3D* topoActor = dynamic_cast<Feature3D*>(feature);
-            if (topoActor == nullptr) {
+            FeatureRef feature = MOON::FeatureOps::Create("Feature3D", "Feature", "Feature", 0);
+            if (!feature || !MOON::FeatureOps::IsType(feature, "Feature3D")) {
                 return;
             }
             // Where the shape came from is what a document writes for it: a shape on its
             // own is not something a document can hold, so the file is kept on the
             // feature and it is read again when the document is opened.
-            topoActor->SetSourcePath(filePath);
+            MOON::FeatureOps::SetFeatureSourcePath(feature, filePath);
 			ZoneScopedN("ReadSTEP");
-			// Feature3D::execute reads the STEP file; the command runs it on the geometry
-			// backend, serialized with the feature chain and every other OCCT operation.
-			if (!MOON::FeatureOps::Execute(*topoActor)) {
+			// Feature3D::execute reads the STEP file; the execute + refine + commit chain runs
+			// on the geometry backend, serialized with the feature chain.
+			if (!MOON::FeatureOps::ExecuteAndMakeDone(feature)) {
 				return;
 			}
-			// makeDone() updates the scene (FeatureEntity) and queues the background
-			// tessellation command; take SceneLock for the scene side.
-			MOON::FeatureEntity::SceneLock lock;
-			topoActor->makeDone();
         }
 		Core::Resources::MaterialAsset* LoadTestMat() {
 			static Core::Resources::MaterialAsset* tempMat = nullptr;

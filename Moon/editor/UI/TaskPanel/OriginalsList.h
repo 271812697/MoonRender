@@ -5,11 +5,10 @@
 #include <vector>
 
 #include "feature/TransformMode.h"
+#include "feature/FeatureRef.h"
 
 namespace MOON
 {
-	class Feature;
-
 	/** Puts the feature the transform sits on into its list of originals when the
 	 * list is still empty.
 	 *
@@ -20,9 +19,9 @@ namespace MOON
 	 * datum, another transform) is left out.
 	 */
 	void AddBaseFeatureAsDefaultOriginal(
-		Feature& p_owner,
+		FeatureRef p_owner,
 		int p_mode,
-		std::vector<Feature*>& p_originals
+		std::vector<FeatureRef>& p_originals
 	);
 
 	/** The list of features a transform feature works on in its "feature" mode.
@@ -44,9 +43,9 @@ namespace MOON
 	{
 	public:
 		OriginalsList(
-			Feature& p_owner,
-			std::function<std::vector<Feature*>()> p_get,
-			std::function<void(const std::vector<Feature*>&)> p_set,
+			FeatureRef p_owner,
+			std::function<std::vector<FeatureRef>()> p_get,
+			std::function<void(const std::vector<FeatureRef>&)> p_set,
 			std::function<void()> p_onChanged,
 			QWidget* parent = nullptr
 		);

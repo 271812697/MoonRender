@@ -1,11 +1,13 @@
 ﻿#include "feature/FeatureOps.h"
+#include "feature/FeatureParameters.h"
 
 // The restored feature headers carry a Part::TopoShape by value (their tool shape), so the
 // complete type has to come first - the same order the other feature sources use.
 #include "TopoShape.h"
 
-#include "Sketcher/SketcherObj.h"
 #include "core/FeatureEntity.h"
+#include "core/log.h"
+#include "core/geometry/GeometryCompletion.h"
 #include "core/geometry/GeometryService.h"
 #include "core/component/CTopoShape.h"
 #include "core/component/TopoShapePresentation.h"
@@ -14,7 +16,9 @@
 #include "feature/DatumPlaneFeature.h"
 #include "feature/ExtrudeFeature.h"
 #include "feature/Feature.h"
+#include "feature/FeatureSnapshot.h"
 #include "feature/FeatureBaseProfile.h"
+#include "feature/FeatureBody.h"
 #include "feature/FeatureManager.h"
 #include "feature/FeatureType.h"
 #include "feature/FilletFeature.h"
@@ -30,6 +34,8 @@
 #include "feature/TransformMode.h"
 
 #include <Ecs/Scene.h>
+#include <algorithm>
+#include <cstddef>
 #include <Ecs/TransformManager.h>
 
 #include <TopAbs.hxx>
@@ -39,6 +45,17 @@
 
 namespace MOON
 {
+	FeatureRef::FeatureRef(Feature const& p_feature) noexcept
+		: handle(p_feature.GetGeometryHandle())
+	{
+	}
+
+	FeatureRef::FeatureRef(Feature const* p_feature) noexcept
+		: handle(p_feature != nullptr
+			? p_feature->GetGeometryHandle() : Geometry::FeatureHandle{})
+	{
+	}
+
 	namespace FeatureOps
 	{
 		namespace
@@ -83,7 +100,8 @@ namespace MOON
 			const Entry kEntries[] =
 			{
 				{ "SketcherFeature", [](const std::string& n, const std::string&, int) -> Feature* {
-					// The sketch object is made by SketcherFeature's own constructor.
+					// The sketch feature only stores the final TopoShape; the sketch editing
+					// object lives on the business side (SketcherObjManager).
 					return new SketcherFeature(n); } },
 				{ "ExtrudeFeature", [](const std::string& n, const std::string&, int add) -> Feature* {
 					auto* feature = new ExtrudeFeature(n, add);
@@ -150,24 +168,47 @@ namespace MOON
 			}
 		}
 
-		Feature* Create(
+		Feature* ConstructFeature(
+			const std::string& p_type,
+			const std::string& p_name,
+			const std::string& p_tag,
+			int p_addSubType)
+		{
+			Entry const* entry = FindCreateEntry(p_type);
+			return entry != nullptr ? entry->create(p_name, p_tag, p_addSubType) : nullptr;
+		}
+
+		FeatureRef Create(
 			const std::string& p_type,
 			const std::string& p_name,
 			const std::string& p_tag,
 			int p_addSubType)
 		{
 			FeatureEntity::SceneLock lock;
-			Entry const* entry = FindCreateEntry(p_type);
-			if (entry == nullptr) {
-				return nullptr;
+			GeometryService& geometry = GeometryService::Get();
+			const Geometry::GeometryResult result = geometry.TakeResult(
+				geometry.CreateFeature(p_type, p_name, p_tag, p_addSubType));
+			if (!result.ok || !result.feature) {
+				return FeatureRef{};
 			}
-			Feature* feature = entry->create(p_name, p_tag, p_addSubType);
+			if (result.parameterSnapshot)
+			{
+				FeatureSnapshotStore::Get().Seed(*result.parameterSnapshot);
+			}
+			// The model object is owned by the backend store; the editor only keeps the
+			// handle, attaches it to the active body and creates its entity.
+			FeatureBody* const body = FeatureBody::Active();
+			if (body != nullptr) {
+				body->addFeatureHandle(result.feature);
+			}
+			else {
+				CORE_WARN(
+					"[Feature] {0} was made without a body, so it belongs to no chain", p_name);
+			}
 			// The feature object is pure model data; the external bridge creates the entity
 			// that owns it (name/tag row, parent under the body node, presentation, tree row).
-			if (feature != nullptr) {
-				FeatureEntity::Create(*feature);
-			}
-			return feature;
+			FeatureEntity::Create(result.feature, p_name, p_tag, body);
+			return FeatureRef(result.feature);
 		}
 
 		std::vector<const char*> AllTypes()
@@ -185,20 +226,83 @@ namespace MOON
 			return FindCreateEntry(p_type) != nullptr;
 		}
 
-		bool IsType(Feature const& p_feature, const char* p_type)
+		std::string FeatureType(FeatureRef p_feature)
 		{
-			const char* type = FeatureTypeOf(&p_feature);
-			return type != nullptr && p_type != nullptr && std::strcmp(type, p_type) == 0;
+			return GeometryService::Get().FeatureType(p_feature.GetGeometryHandle());
 		}
 
-		bool IsToolSubtractive(Feature const& p_feature)
+		std::vector<std::string> SubValues(FeatureRef p_feature)
 		{
-			// The concrete class answers this itself (a pocket, a groove, a cut helix, and a
-			// fillet/chamfer whose removed material was computed).
-			return p_feature.isToolSubtractive();
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(
+				geometry.GetFeatureSubValues(p_feature.GetGeometryHandle())).strings;
 		}
 
-		bool Execute(Feature& p_feature)
+		void SetSubValues(FeatureRef p_feature, const std::vector<std::string>& p_values)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureSubValues(
+				p_feature.GetGeometryHandle(), p_values));
+		}
+
+		std::vector<std::vector<std::string>> ReferenceNames(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(
+				geometry.GetFeatureReferenceNames(p_feature.GetGeometryHandle())).stringLists;
+		}
+
+		void SetReferenceNames(
+			FeatureRef p_feature,
+			const std::vector<std::vector<std::string>>& p_names)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureReferenceNames(
+				p_feature.GetGeometryHandle(), p_names));
+		}
+
+		FeatureRef BaseFeature(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return FeatureRef(geometry.TakeResult(geometry.GetFeatureLink(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::BaseFeature))).feature);
+		}
+
+		void SetBaseFeature(FeatureRef p_feature, FeatureRef p_base)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureLink(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::BaseFeature),
+				p_base.GetGeometryHandle()));
+		}
+
+		bool IsType(FeatureRef p_feature, const char* p_type)
+		{
+			if (p_type == nullptr)
+			{
+				return false;
+			}
+			return GeometryService::Get().FeatureType(p_feature.GetGeometryHandle())
+				== p_type;
+		}
+
+		bool IsToolSubtractive(FeatureRef p_feature)
+		{
+			// The predicate is virtual on the concrete class, so it is answered on the geometry
+			// backend by the read-only ToolSubtractive property.
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ToolSubtractive))).value;
+			return value != 0.0;
+		}
+
+		bool Execute(FeatureRef p_feature)
 		{
 			FeatureEntity::SceneLock lock;
 			// Modelling reads the pose of the features it is built on, and those poses are a
@@ -206,1330 +310,1804 @@ namespace MOON
 			FeatureEntity::SyncAllPoses();
 			// The operation each type is lives in its own virtual execute(); the geometry backend
 			// runs it on the single shape thread, addressed by the feature's geometry handle.
+			return GeometryService::Get().TakeOk(
+				GeometryService::Get().ExecuteFeature(p_feature.GetGeometryHandle()));
+		}
+
+		namespace
+		{
+			Geometry::FeatureCommitTarget CommitTargetFor(FeatureRef p_feature)
+			{
+				const FeatureEntity::CommitToken token
+					= FeatureEntity::PrepareCommit(p_feature);
+				Geometry::FeatureCommitTarget target;
+				target.feature = p_feature.GetGeometryHandle();
+				target.entityTag = token.entityTag;
+				target.generation = token.generation;
+				return target;
+			}
+
+			std::vector<Geometry::FeatureCommitTarget> CollectDependentTargets(
+				FeatureRef p_feature)
+			{
+				std::vector<Geometry::FeatureCommitTarget> targets;
+				// The body holds the handle chain and the backend answers which of its
+				// features depend on the origin (QueryDependentFeatures); the editor never
+				// walks the model's link graph.
+				const Geometry::FeatureHandle handle = p_feature.GetGeometryHandle();
+				FeatureBody* const body = FeatureBody::Containing(handle);
+				if (body == nullptr)
+				{
+					return targets;
+				}
+				const std::vector<Geometry::FeatureHandle> dependents
+					= body->getDependentsToRebuild(handle);
+				targets.reserve(dependents.size());
+				for (Geometry::FeatureHandle dependent : dependents)
+				{
+					if (dependent)
+					{
+						targets.push_back(CommitTargetFor(FeatureRef(dependent)));
+					}
+				}
+				return targets;
+			}
+
+			/** One-way trigger for the feature system: the editor records the recompute
+			 * command and returns. The backend executes the root, finds its transitive
+			 * dependents among the body's feature handles and rebuilds them together; the
+			 * committed shapes reach the scene through the commit handler. */
+			void StartAsyncCommit(FeatureRef p_feature, bool p_execute)
+			{
+				GeometryService& geometry = GeometryService::Get();
+				if (!geometry.IsRunning() || geometry.IsGeometryThread())
+				{
+					geometry.ReleaseResult(
+						p_execute ? ExecuteAndMakeDoneCommand(p_feature)
+							: MakeDoneCommand(p_feature));
+					return;
+				}
+				FeatureEntity::SceneLock lock;
+				FeatureEntity::SyncAllPoses();
+				const Geometry::FeatureHandle handle
+					= p_feature.GetGeometryHandle();
+				FeatureBody* const body = FeatureBody::Containing(handle);
+				std::vector<Geometry::FeatureHandle> candidates;
+				if (body != nullptr)
+				{
+					candidates = body->getFeatureHandles();
+				}
+				const uint64_t generation = FeatureEntity::ReserveGeneration();
+				geometry.RecomputeFeature(
+					handle, generation, p_execute, candidates);
+			}
+		}
+
+		GeometryResultHandle ExecuteCommand(FeatureRef p_feature)
+		{
+			FeatureEntity::SceneLock lock;
+			FeatureEntity::SyncAllPoses();
 			return GeometryService::Get().ExecuteFeature(p_feature.GetGeometryHandle());
+		}
+
+		GeometryResultHandle RefineCommand(FeatureRef p_feature)
+		{
+			FeatureEntity::SceneLock lock;
+			return GeometryService::Get().RefineFeature(p_feature.GetGeometryHandle());
+		}
+
+		GeometryResultHandle CommitCommand(FeatureRef p_feature)
+		{
+			FeatureEntity::SceneLock lock;
+			const FeatureEntity::CommitToken token
+				= FeatureEntity::PrepareCommit(p_feature);
+			return GeometryService::Get().CommitFeature(
+				p_feature.GetGeometryHandle(), token.entityTag, token.generation);
+		}
+
+		GeometryResultHandle ExecuteRefineCommitCommand(FeatureRef p_feature)
+		{
+			FeatureEntity::SceneLock lock;
+			FeatureEntity::SyncAllPoses();
+			const FeatureEntity::CommitToken token
+				= FeatureEntity::PrepareCommit(p_feature);
+			return GeometryService::Get().ExecuteRefineCommitFeature(
+				p_feature.GetGeometryHandle(), token.entityTag, token.generation);
+		}
+
+		GeometryResultHandle MakeDoneCommand(FeatureRef p_feature)
+		{
+			FeatureEntity::SceneLock lock;
+			FeatureEntity::SyncAllPoses();
+			const FeatureEntity::CommitToken token
+				= FeatureEntity::PrepareCommit(p_feature);
+			GeometryService& geometry = GeometryService::Get();
+			const GeometryResultHandle parent = geometry.MakeDoneFeature(
+				p_feature.GetGeometryHandle(), token.entityTag, token.generation);
+			std::vector<Geometry::FeatureCommitTarget> targets
+				= CollectDependentTargets(p_feature);
+			if (targets.empty())
+			{
+				return parent;
+			}
+			const GeometryResultHandle dependents
+				= geometry.RebuildDependents(std::move(targets), parent);
+			geometry.ReleaseResult(parent);
+			return dependents;
+		}
+
+		GeometryResultHandle ExecuteAndMakeDoneCommand(FeatureRef p_feature)
+		{
+			FeatureEntity::SceneLock lock;
+			FeatureEntity::SyncAllPoses();
+			const FeatureEntity::CommitToken token
+				= FeatureEntity::PrepareCommit(p_feature);
+			GeometryService& geometry = GeometryService::Get();
+			const GeometryResultHandle parent = geometry.ExecuteRefineCommitFeature(
+				p_feature.GetGeometryHandle(), token.entityTag, token.generation);
+			std::vector<Geometry::FeatureCommitTarget> targets
+				= CollectDependentTargets(p_feature);
+			if (targets.empty())
+			{
+				return parent;
+			}
+			const GeometryResultHandle dependents
+				= geometry.RebuildDependents(std::move(targets), parent);
+			geometry.ReleaseResult(parent);
+			return dependents;
+		}
+
+		GeometryResultHandle RebuildDependentsCommand(FeatureRef p_feature)
+		{
+			FeatureEntity::SceneLock lock;
+			FeatureEntity::SyncAllPoses();
+			std::vector<Geometry::FeatureCommitTarget> targets
+				= CollectDependentTargets(p_feature);
+			return GeometryService::Get().RebuildDependents(std::move(targets));
+		}
+
+		void MakeDoneAsync(FeatureRef p_feature)
+		{
+			StartAsyncCommit(p_feature, false);
+		}
+
+		void ExecuteAndMakeDoneAsync(FeatureRef p_feature)
+		{
+			StartAsyncCommit(p_feature, true);
+		}
+
+		bool ExecuteRefineCommit(FeatureRef p_feature)
+		{
+			GeometryResultHandle const result = ExecuteRefineCommitCommand(p_feature);
+			return GeometryService::Get().TakeOk(result);
+		}
+
+		bool MakeDone(FeatureRef p_feature)
+		{
+			GeometryResultHandle const result = MakeDoneCommand(p_feature);
+			return GeometryService::Get().TakeOk(result);
+		}
+
+		bool Refine(FeatureRef p_feature)
+		{
+			GeometryResultHandle const result = RefineCommand(p_feature);
+			return GeometryService::Get().TakeOk(result);
+		}
+
+		void ExecuteAsync(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(ExecuteCommand(p_feature));
+		}
+
+		void RefineAsync(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(RefineCommand(p_feature));
+		}
+
+		bool ExecuteAndMakeDone(FeatureRef p_feature)
+		{
+			GeometryResultHandle const result = ExecuteAndMakeDoneCommand(p_feature);
+			return GeometryService::Get().TakeOk(result);
+		}
+
+		bool RebuildDependents(FeatureRef p_feature)
+		{
+			GeometryResultHandle const result = RebuildDependentsCommand(p_feature);
+			return GeometryService::Get().TakeOk(result);
 		}
 
 		// ------------------------------------------------------------ datum plane
 
-		DatumPlaneMapMode DatumPlaneMapModeOf(Feature const& p_feature)
+		DatumPlaneMapMode DatumPlaneMapModeOf(FeatureRef p_feature)
 		{
-			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
-				return static_cast<DatumPlaneMapMode>(static_cast<int>(plane->mapMode));
-			}
-			return DatumPlaneMapMode::ObjectXY;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneMapMode))).value;
+			return static_cast<DatumPlaneMapMode>(static_cast<int>(value));
 		}
 
-		void SetDatumPlaneMapMode(Feature& p_feature, DatumPlaneMapMode p_map_mode)
+		void SetDatumPlaneMapMode(FeatureRef p_feature, DatumPlaneMapMode p_map_mode)
 		{
-			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
-				plane->mapMode = static_cast<DatumPlaneFeature::MapMode>(
-					static_cast<int>(p_map_mode));
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneMapMode), static_cast<int>(p_map_mode)));
 		}
 
-		Maths::FVector3 DatumPlaneOffset(Feature const& p_feature)
+		Maths::FVector3 DatumPlaneOffset(FeatureRef p_feature)
 		{
-			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
-				return plane->offset;
-			}
-			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneOffset))).point;
 		}
 
-		void SetDatumPlaneOffset(Feature& p_feature, const Maths::FVector3& p_offset)
+		void SetDatumPlaneOffset(FeatureRef p_feature, const Maths::FVector3& p_offset)
 		{
-			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
-				plane->offset = p_offset;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneOffset), p_offset));
 		}
 
-		float DatumPlaneRotation(Feature const& p_feature)
+		float DatumPlaneRotation(FeatureRef p_feature)
 		{
-			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
-				return plane->rotation;
-			}
-			return 0.0f;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneRotation))).value;
+			return static_cast<float>(value);
 		}
 
-		void SetDatumPlaneRotation(Feature& p_feature, float p_rotation)
+		void SetDatumPlaneRotation(FeatureRef p_feature, float p_rotation)
 		{
-			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
-				plane->rotation = p_rotation;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneRotation), static_cast<double>(p_rotation)));
 		}
 
-		bool DatumPlaneAutomaticSize(Feature const& p_feature)
+		bool DatumPlaneAutomaticSize(FeatureRef p_feature)
 		{
-			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
-				return plane->automaticSize;
-			}
-			// An automatic size is the default a plain feature behaves as.
-			return true;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneAutomaticSize))).value;
+			return value != 0.0;
 		}
 
-		void SetDatumPlaneAutomaticSize(Feature& p_feature, bool p_automatic_size)
+		void SetDatumPlaneAutomaticSize(FeatureRef p_feature, bool p_automatic_size)
 		{
-			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
-				plane->automaticSize = p_automatic_size;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneAutomaticSize), p_automatic_size));
 		}
 
-		float DatumPlaneLength(Feature const& p_feature)
+		float DatumPlaneLength(FeatureRef p_feature)
 		{
-			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
-				return plane->length;
-			}
-			return 40.0f;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneLength))).value;
+			return static_cast<float>(value);
 		}
 
-		void SetDatumPlaneLength(Feature& p_feature, float p_length)
+		void SetDatumPlaneLength(FeatureRef p_feature, float p_length)
 		{
-			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
-				plane->length = p_length;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneLength), static_cast<double>(p_length)));
 		}
 
-		float DatumPlaneWidth(Feature const& p_feature)
+		float DatumPlaneWidth(FeatureRef p_feature)
 		{
-			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
-				return plane->width;
-			}
-			return 40.0f;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneWidth))).value;
+			return static_cast<float>(value);
 		}
 
-		void SetDatumPlaneWidth(Feature& p_feature, float p_width)
+		void SetDatumPlaneWidth(FeatureRef p_feature, float p_width)
 		{
-			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
-				plane->width = p_width;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneWidth), static_cast<double>(p_width)));
 		}
 
-		Maths::FVector3 DatumPlaneOrigin(Feature const& p_feature)
+		Maths::FVector3 DatumPlaneOrigin(FeatureRef p_feature)
 		{
-			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
-				return plane->origin;
-			}
-			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneOrigin))).point;
 		}
 
-		void SetDatumPlaneOrigin(Feature& p_feature, const Maths::FVector3& p_origin)
+		void SetDatumPlaneOrigin(FeatureRef p_feature, const Maths::FVector3& p_origin)
 		{
-			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
-				plane->origin = p_origin;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneOrigin), p_origin));
 		}
 
-		Maths::FVector3 DatumPlaneNormal(Feature const& p_feature)
+		Maths::FVector3 DatumPlaneNormal(FeatureRef p_feature)
 		{
-			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
-				return plane->normal;
-			}
-			return Maths::FVector3(0.0f, 0.0f, 1.0f);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneNormal))).point;
 		}
 
-		void SetDatumPlaneNormal(Feature& p_feature, const Maths::FVector3& p_normal)
+		void SetDatumPlaneNormal(FeatureRef p_feature, const Maths::FVector3& p_normal)
 		{
-			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
-				plane->normal = p_normal;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneNormal), p_normal));
 		}
 
-		Maths::FVector3 DatumPlaneXAxis(Feature const& p_feature)
+		Maths::FVector3 DatumPlaneXAxis(FeatureRef p_feature)
 		{
-			if (auto const* plane = dynamic_cast<DatumPlaneFeature const*>(&p_feature)) {
-				return plane->xAxis;
-			}
-			return Maths::FVector3(1.0f, 0.0f, 0.0f);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneXAxis))).point;
 		}
 
-		void SetDatumPlaneXAxis(Feature& p_feature, const Maths::FVector3& p_x_axis)
+		void SetDatumPlaneXAxis(FeatureRef p_feature, const Maths::FVector3& p_x_axis)
 		{
-			if (auto* plane = dynamic_cast<DatumPlaneFeature*>(&p_feature)) {
-				plane->xAxis = p_x_axis;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::DatumPlaneXAxis), p_x_axis));
 		}
 
 		// ---------------------------------------------------------------- fillet
 
-		float FilletRadius(Feature const& p_feature)
+		float FilletRadius(FeatureRef p_feature)
 		{
-			if (auto const* fillet = dynamic_cast<FilletFeature const*>(&p_feature)) {
-				return fillet->radius;
-			}
-			return 0.5f;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::FilletRadius))).value;
+			return static_cast<float>(value);
 		}
 
-		void SetFilletRadius(Feature& p_feature, float p_radius)
+		void SetFilletRadius(FeatureRef p_feature, float p_radius)
 		{
-			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
-				fillet->radius = p_radius;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::FilletRadius), static_cast<double>(p_radius)));
 		}
 
-		float FilletLen(Feature const& p_feature)
+		float FilletLen(FeatureRef p_feature)
 		{
-			if (auto const* fillet = dynamic_cast<FilletFeature const*>(&p_feature)) {
-				return fillet->len;
-			}
-			return 0.0f;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::FilletLen))).value;
+			return static_cast<float>(value);
 		}
 
-		void SetFilletLen(Feature& p_feature, float p_len)
+		void SetFilletLen(FeatureRef p_feature, float p_len)
 		{
-			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
-				fillet->len = p_len;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::FilletLen), static_cast<double>(p_len)));
 		}
 
-		bool FilletUseAllEdges(Feature const& p_feature)
+		bool FilletUseAllEdges(FeatureRef p_feature)
 		{
-			if (auto const* fillet = dynamic_cast<FilletFeature const*>(&p_feature)) {
-				return fillet->useAllEdges;
-			}
-			return false;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::FilletUseAllEdges))).value;
+			return value != 0.0;
 		}
 
-		void SetFilletUseAllEdges(Feature& p_feature, bool p_use_all_edges)
+		void SetFilletUseAllEdges(FeatureRef p_feature, bool p_use_all_edges)
 		{
-			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
-				fillet->useAllEdges = p_use_all_edges;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::FilletUseAllEdges), p_use_all_edges));
 		}
 
-		bool FilletToolSubtractive(Feature const& p_feature)
+		bool FilletToolSubtractive(FeatureRef p_feature)
 		{
-			if (auto const* fillet = dynamic_cast<FilletFeature const*>(&p_feature)) {
-				return fillet->toolSubtractive;
-			}
-			// A convex edge is the default, and it removes material.
-			return true;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::FilletToolSubtractive))).value;
+			return value != 0.0;
 		}
 
-		void SetFilletToolSubtractive(Feature& p_feature, bool p_tool_subtractive)
+		void SetFilletToolSubtractive(FeatureRef p_feature, bool p_tool_subtractive)
 		{
-			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
-				fillet->toolSubtractive = p_tool_subtractive;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::FilletToolSubtractive), p_tool_subtractive));
 		}
 
-		Maths::FVector3 FilletOrigin1(Feature const& p_feature)
+		Maths::FVector3 FilletOrigin1(FeatureRef p_feature)
 		{
-			if (auto const* fillet = dynamic_cast<FilletFeature const*>(&p_feature)) {
-				return VectorFrom(fillet->origin1);
-			}
-			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::FilletOrigin1))).point;
 		}
 
-		void SetFilletOrigin1(Feature& p_feature, const Maths::FVector3& p_origin)
+		void SetFilletOrigin1(FeatureRef p_feature, const Maths::FVector3& p_origin)
 		{
-			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
-				fillet->origin1[0] = p_origin.x;
-				fillet->origin1[1] = p_origin.y;
-				fillet->origin1[2] = p_origin.z;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::FilletOrigin1), p_origin));
 		}
 
-		Maths::FVector3 FilletDir1(Feature const& p_feature)
+		Maths::FVector3 FilletDir1(FeatureRef p_feature)
 		{
-			if (auto const* fillet = dynamic_cast<FilletFeature const*>(&p_feature)) {
-				return VectorFrom(fillet->dir1);
-			}
-			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::FilletDir1))).point;
 		}
 
-		void SetFilletDir1(Feature& p_feature, const Maths::FVector3& p_dir)
+		void SetFilletDir1(FeatureRef p_feature, const Maths::FVector3& p_dir)
 		{
-			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
-				fillet->dir1[0] = p_dir.x;
-				fillet->dir1[1] = p_dir.y;
-				fillet->dir1[2] = p_dir.z;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::FilletDir1), p_dir));
 		}
 
-		Maths::FVector3 FilletOrigin2(Feature const& p_feature)
+		Maths::FVector3 FilletOrigin2(FeatureRef p_feature)
 		{
-			if (auto const* fillet = dynamic_cast<FilletFeature const*>(&p_feature)) {
-				return VectorFrom(fillet->origin2);
-			}
-			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::FilletOrigin2))).point;
 		}
 
-		void SetFilletOrigin2(Feature& p_feature, const Maths::FVector3& p_origin)
+		void SetFilletOrigin2(FeatureRef p_feature, const Maths::FVector3& p_origin)
 		{
-			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
-				fillet->origin2[0] = p_origin.x;
-				fillet->origin2[1] = p_origin.y;
-				fillet->origin2[2] = p_origin.z;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::FilletOrigin2), p_origin));
 		}
 
-		Maths::FVector3 FilletDir2(Feature const& p_feature)
+		Maths::FVector3 FilletDir2(FeatureRef p_feature)
 		{
-			if (auto const* fillet = dynamic_cast<FilletFeature const*>(&p_feature)) {
-				return VectorFrom(fillet->dir2);
-			}
-			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::FilletDir2))).point;
 		}
 
-		void SetFilletDir2(Feature& p_feature, const Maths::FVector3& p_dir)
+		void SetFilletDir2(FeatureRef p_feature, const Maths::FVector3& p_dir)
 		{
-			if (auto* fillet = dynamic_cast<FilletFeature*>(&p_feature)) {
-				fillet->dir2[0] = p_dir.x;
-				fillet->dir2[1] = p_dir.y;
-				fillet->dir2[2] = p_dir.z;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::FilletDir2), p_dir));
 		}
 
 		// --------------------------------------------------------------- chamfer
 
-		int ChamferType(Feature const& p_feature)
+		int ChamferType(FeatureRef p_feature)
 		{
-			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
-				return chamfer->chamferType;
-			}
-			return 0;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferType))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetChamferType(Feature& p_feature, int p_chamfer_type)
+		void SetChamferType(FeatureRef p_feature, int p_chamfer_type)
 		{
-			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
-				chamfer->chamferType = p_chamfer_type;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferType), p_chamfer_type));
 		}
 
-		float ChamferSize(Feature const& p_feature)
+		float ChamferSize(FeatureRef p_feature)
 		{
-			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
-				return chamfer->size;
-			}
-			return 0.5f;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferSize))).value;
+			return static_cast<float>(value);
 		}
 
-		void SetChamferSize(Feature& p_feature, float p_size)
+		void SetChamferSize(FeatureRef p_feature, float p_size)
 		{
-			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
-				chamfer->size = p_size;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferSize), static_cast<double>(p_size)));
 		}
 
-		float ChamferSize2(Feature const& p_feature)
+		float ChamferSize2(FeatureRef p_feature)
 		{
-			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
-				return chamfer->size2;
-			}
-			return 0.5f;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferSize2))).value;
+			return static_cast<float>(value);
 		}
 
-		void SetChamferSize2(Feature& p_feature, float p_size2)
+		void SetChamferSize2(FeatureRef p_feature, float p_size2)
 		{
-			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
-				chamfer->size2 = p_size2;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferSize2), static_cast<double>(p_size2)));
 		}
 
-		float ChamferAngle(Feature const& p_feature)
+		float ChamferAngle(FeatureRef p_feature)
 		{
-			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
-				return chamfer->angle;
-			}
-			return 45.0f;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferAngle))).value;
+			return static_cast<float>(value);
 		}
 
-		void SetChamferAngle(Feature& p_feature, float p_angle)
+		void SetChamferAngle(FeatureRef p_feature, float p_angle)
 		{
-			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
-				chamfer->angle = p_angle;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferAngle), static_cast<double>(p_angle)));
 		}
 
-		float ChamferLen(Feature const& p_feature)
+		float ChamferLen(FeatureRef p_feature)
 		{
-			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
-				return chamfer->len;
-			}
-			return 0.0f;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferLen))).value;
+			return static_cast<float>(value);
 		}
 
-		void SetChamferLen(Feature& p_feature, float p_len)
+		void SetChamferLen(FeatureRef p_feature, float p_len)
 		{
-			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
-				chamfer->len = p_len;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferLen), static_cast<double>(p_len)));
 		}
 
-		bool ChamferFlipDirection(Feature const& p_feature)
+		bool ChamferFlipDirection(FeatureRef p_feature)
 		{
-			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
-				return chamfer->flipDirection;
-			}
-			return false;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferFlipDirection))).value;
+			return value != 0.0;
 		}
 
-		void SetChamferFlipDirection(Feature& p_feature, bool p_flip_direction)
+		void SetChamferFlipDirection(FeatureRef p_feature, bool p_flip_direction)
 		{
-			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
-				chamfer->flipDirection = p_flip_direction;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferFlipDirection), p_flip_direction));
 		}
 
-		bool ChamferUseAllEdges(Feature const& p_feature)
+		bool ChamferUseAllEdges(FeatureRef p_feature)
 		{
-			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
-				return chamfer->useAllEdges;
-			}
-			return false;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferUseAllEdges))).value;
+			return value != 0.0;
 		}
 
-		void SetChamferUseAllEdges(Feature& p_feature, bool p_use_all_edges)
+		void SetChamferUseAllEdges(FeatureRef p_feature, bool p_use_all_edges)
 		{
-			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
-				chamfer->useAllEdges = p_use_all_edges;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferUseAllEdges), p_use_all_edges));
 		}
 
-		bool ChamferToolSubtractive(Feature const& p_feature)
+		bool ChamferToolSubtractive(FeatureRef p_feature)
 		{
-			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
-				return chamfer->toolSubtractive;
-			}
-			// A convex edge is the default, and it removes material.
-			return true;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferToolSubtractive))).value;
+			return value != 0.0;
 		}
 
-		void SetChamferToolSubtractive(Feature& p_feature, bool p_tool_subtractive)
+		void SetChamferToolSubtractive(FeatureRef p_feature, bool p_tool_subtractive)
 		{
-			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
-				chamfer->toolSubtractive = p_tool_subtractive;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferToolSubtractive), p_tool_subtractive));
 		}
 
-		Maths::FVector3 ChamferOrigin1(Feature const& p_feature)
+		Maths::FVector3 ChamferOrigin1(FeatureRef p_feature)
 		{
-			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
-				return VectorFrom(chamfer->origin1);
-			}
-			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferOrigin1))).point;
 		}
 
-		void SetChamferOrigin1(Feature& p_feature, const Maths::FVector3& p_origin)
+		void SetChamferOrigin1(FeatureRef p_feature, const Maths::FVector3& p_origin)
 		{
-			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
-				chamfer->origin1[0] = p_origin.x;
-				chamfer->origin1[1] = p_origin.y;
-				chamfer->origin1[2] = p_origin.z;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferOrigin1), p_origin));
 		}
 
-		Maths::FVector3 ChamferDir1(Feature const& p_feature)
+		Maths::FVector3 ChamferDir1(FeatureRef p_feature)
 		{
-			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
-				return VectorFrom(chamfer->dir1);
-			}
-			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferDir1))).point;
 		}
 
-		void SetChamferDir1(Feature& p_feature, const Maths::FVector3& p_dir)
+		void SetChamferDir1(FeatureRef p_feature, const Maths::FVector3& p_dir)
 		{
-			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
-				chamfer->dir1[0] = p_dir.x;
-				chamfer->dir1[1] = p_dir.y;
-				chamfer->dir1[2] = p_dir.z;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferDir1), p_dir));
 		}
 
-		Maths::FVector3 ChamferOrigin2(Feature const& p_feature)
+		Maths::FVector3 ChamferOrigin2(FeatureRef p_feature)
 		{
-			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
-				return VectorFrom(chamfer->origin2);
-			}
-			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferOrigin2))).point;
 		}
 
-		void SetChamferOrigin2(Feature& p_feature, const Maths::FVector3& p_origin)
+		void SetChamferOrigin2(FeatureRef p_feature, const Maths::FVector3& p_origin)
 		{
-			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
-				chamfer->origin2[0] = p_origin.x;
-				chamfer->origin2[1] = p_origin.y;
-				chamfer->origin2[2] = p_origin.z;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferOrigin2), p_origin));
 		}
 
-		Maths::FVector3 ChamferDir2(Feature const& p_feature)
+		Maths::FVector3 ChamferDir2(FeatureRef p_feature)
 		{
-			if (auto const* chamfer = dynamic_cast<ChamferFeature const*>(&p_feature)) {
-				return VectorFrom(chamfer->dir2);
-			}
-			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferDir2))).point;
 		}
 
-		void SetChamferDir2(Feature& p_feature, const Maths::FVector3& p_dir)
+		void SetChamferDir2(FeatureRef p_feature, const Maths::FVector3& p_dir)
 		{
-			if (auto* chamfer = dynamic_cast<ChamferFeature*>(&p_feature)) {
-				chamfer->dir2[0] = p_dir.x;
-				chamfer->dir2[1] = p_dir.y;
-				chamfer->dir2[2] = p_dir.z;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ChamferDir2), p_dir));
 		}
 
 		// -------------------------------------------------------------- geometry
 
-		gp_Vec ExtrudeDirection(Feature const& p_feature)
+		gp_Vec ExtrudeDirection(FeatureRef p_feature)
 		{
-			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
-				return extrude->finalDir;
-			}
-			return gp_Vec(0.0, 0.0, 1.0);
+			GeometryService& geometry = GeometryService::Get();
+			const Geometry::GeometryResult result = geometry.TakeResult(
+				geometry.GetFeatureVec(p_feature.GetGeometryHandle(),
+					static_cast<uint32_t>(
+						FeatureParameters::FeaturePropertyId::ExtrudeDirection)));
+			return gp_Vec(result.direction.x, result.direction.y, result.direction.z);
 		}
 
-		void SetExtrudeDirection(Feature& p_feature, const gp_Vec& p_direction)
+		void SetExtrudeDirection(FeatureRef p_feature, const gp_Vec& p_direction)
 		{
-			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
-				extrude->finalDir = p_direction;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVec(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ExtrudeDirection),
+				Maths::FVector3(
+					static_cast<float>(p_direction.X()),
+					static_cast<float>(p_direction.Y()),
+					static_cast<float>(p_direction.Z()))));
 		}
 
-		gp_Ax1 RevolveAxis(Feature const& p_feature)
+		gp_Ax1 RevolveAxis(FeatureRef p_feature)
 		{
-			if (auto const* revolve = dynamic_cast<RevolveFeature const*>(&p_feature)) {
-				return revolve->axis;
-			}
-			return gp_Ax1();
+			GeometryService& geometry = GeometryService::Get();
+			const Geometry::GeometryResult result = geometry.TakeResult(
+				geometry.GetFeatureAxis(p_feature.GetGeometryHandle(),
+					static_cast<uint32_t>(
+						FeatureParameters::FeaturePropertyId::RevolveAxis)));
+			return gp_Ax1(
+				gp_Pnt(result.point.x, result.point.y, result.point.z),
+				gp_Dir(result.direction.x, result.direction.y, result.direction.z));
 		}
 
-		void SetRevolveAxis(Feature& p_feature, const gp_Ax1& p_axis)
+		void SetRevolveAxis(FeatureRef p_feature, const gp_Ax1& p_axis)
 		{
-			if (auto* revolve = dynamic_cast<RevolveFeature*>(&p_feature)) {
-				revolve->axis = p_axis;
-			}
+			const gp_Pnt& location = p_axis.Location();
+			const gp_Dir& direction = p_axis.Direction();
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureAxis(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::RevolveAxis),
+				Maths::FVector3(
+					static_cast<float>(location.X()),
+					static_cast<float>(location.Y()),
+					static_cast<float>(location.Z())),
+				Maths::FVector3(
+					static_cast<float>(direction.X()),
+					static_cast<float>(direction.Y()),
+					static_cast<float>(direction.Z()))));
 		}
 
-		gp_Ax1 PolarAxis(Feature const& p_feature)
+		gp_Ax1 PolarAxis(FeatureRef p_feature)
 		{
-			if (auto const* polar = dynamic_cast<PolarPatternFeature const*>(&p_feature)) {
-				return polar->axis;
-			}
-			return gp_Ax1();
+			GeometryService& geometry = GeometryService::Get();
+			const Geometry::GeometryResult result = geometry.TakeResult(
+				geometry.GetFeatureAxis(p_feature.GetGeometryHandle(),
+					static_cast<uint32_t>(
+						FeatureParameters::FeaturePropertyId::PolarAxis)));
+			return gp_Ax1(
+				gp_Pnt(result.point.x, result.point.y, result.point.z),
+				gp_Dir(result.direction.x, result.direction.y, result.direction.z));
 		}
 
-		void SetPolarAxis(Feature& p_feature, const gp_Ax1& p_axis)
+		void SetPolarAxis(FeatureRef p_feature, const gp_Ax1& p_axis)
 		{
-			if (auto* polar = dynamic_cast<PolarPatternFeature*>(&p_feature)) {
-				polar->axis = p_axis;
-			}
+			const gp_Pnt& location = p_axis.Location();
+			const gp_Dir& direction = p_axis.Direction();
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureAxis(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::PolarAxis),
+				Maths::FVector3(
+					static_cast<float>(location.X()),
+					static_cast<float>(location.Y()),
+					static_cast<float>(location.Z())),
+				Maths::FVector3(
+					static_cast<float>(direction.X()),
+					static_cast<float>(direction.Y()),
+					static_cast<float>(direction.Z()))));
 		}
 
-		gp_Ax2 MirrorPlane(Feature const& p_feature)
+		gp_Ax2 MirrorPlane(FeatureRef p_feature)
 		{
-			if (auto const* mirror = dynamic_cast<MirrorFeature const*>(&p_feature)) {
-				return mirror->plane;
-			}
-			return gp_Ax2();
+			GeometryService& geometry = GeometryService::Get();
+			const Geometry::GeometryResult result = geometry.TakeResult(
+				geometry.GetFeaturePlane(p_feature.GetGeometryHandle(),
+					static_cast<uint32_t>(
+						FeatureParameters::FeaturePropertyId::MirrorPlane)));
+			return gp_Ax2(
+				gp_Pnt(result.point.x, result.point.y, result.point.z),
+				gp_Dir(result.direction.x, result.direction.y, result.direction.z));
 		}
 
-		void SetMirrorPlane(Feature& p_feature, const gp_Ax2& p_plane)
+		void SetMirrorPlane(FeatureRef p_feature, const gp_Ax2& p_plane)
 		{
-			if (auto* mirror = dynamic_cast<MirrorFeature*>(&p_feature)) {
-				mirror->plane = p_plane;
-			}
+			const gp_Pnt& location = p_plane.Location();
+			const gp_Dir& direction = p_plane.Direction();
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeaturePlane(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::MirrorPlane),
+				Maths::FVector3(
+					static_cast<float>(location.X()),
+					static_cast<float>(location.Y()),
+					static_cast<float>(location.Z())),
+				Maths::FVector3(
+					static_cast<float>(direction.X()),
+					static_cast<float>(direction.Y()),
+					static_cast<float>(direction.Z()))));
+		}
+
+		// ------------------------------------------------------------ datum line
+
+		Maths::FVector3 DatumLineOrigin(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::DatumLineOrigin))).point;
+		}
+
+		void SetDatumLineOrigin(FeatureRef p_feature, const Maths::FVector3& p_origin)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::DatumLineOrigin),
+				p_origin));
+		}
+
+		Maths::FVector3 DatumLineDirection(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::DatumLineDirection))).point;
+		}
+
+		void SetDatumLineDirection(
+			FeatureRef p_feature, const Maths::FVector3& p_direction)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::DatumLineDirection),
+				p_direction));
+		}
+
+		float DatumLineLength(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return static_cast<float>(geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::DatumLineLength))).value);
+		}
+
+		void SetDatumLineLength(FeatureRef p_feature, float p_length)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::DatumLineLength),
+				static_cast<double>(p_length)));
+		}
+
+		// ---------------------------------------------------------------- thickness
+
+		float ThicknessValue(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return static_cast<float>(geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ThicknessValue))).value);
+		}
+
+		void SetThicknessValue(FeatureRef p_feature, float p_value)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ThicknessValue),
+				static_cast<double>(p_value)));
+		}
+
+		float ThicknessScale(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return static_cast<float>(geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ThicknessScale))).value);
+		}
+
+		void SetThicknessScale(FeatureRef p_feature, float p_scale)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ThicknessScale),
+				static_cast<double>(p_scale)));
+		}
+
+		int ThicknessMode(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return static_cast<int>(geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ThicknessMode))).value);
+		}
+
+		void SetThicknessMode(FeatureRef p_feature, int p_mode)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ThicknessMode),
+				p_mode));
+		}
+
+		int ThicknessJoinType(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return static_cast<int>(geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ThicknessJoinType))).value);
+		}
+
+		void SetThicknessJoinType(FeatureRef p_feature, int p_join_type)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ThicknessJoinType),
+				p_join_type));
+		}
+
+		bool ThicknessReverse(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ThicknessReverse))).value
+				!= 0.0;
+		}
+
+		void SetThicknessReverse(FeatureRef p_feature, bool p_reverse)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureBool(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ThicknessReverse),
+				p_reverse));
+		}
+
+		bool ThicknessIntersection(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ThicknessIntersection))).value
+				!= 0.0;
+		}
+
+		void SetThicknessIntersection(FeatureRef p_feature, bool p_intersection)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureBool(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ThicknessIntersection),
+				p_intersection));
+		}
+
+		Maths::FVector3 ThicknessDir(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ThicknessDir))).point;
+		}
+
+		void SetThicknessDir(FeatureRef p_feature, const Maths::FVector3& p_dir)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ThicknessDir),
+				p_dir));
+		}
+
+		Maths::FVector3 ThicknessMidPoint(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ThicknessMidPoint))).point;
+		}
+
+		void SetThicknessMidPoint(
+			FeatureRef p_feature, const Maths::FVector3& p_mid_point)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ThicknessMidPoint),
+				p_mid_point));
+		}
+
+		// ------------------------------------------------------------------ loft
+
+		int LoftAddSubType(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return static_cast<int>(geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::LoftAddSubType))).value);
+		}
+
+		void SetLoftAddSubType(FeatureRef p_feature, int p_add_sub_type)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::LoftAddSubType),
+				p_add_sub_type));
+		}
+
+		bool LoftRuled(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::LoftRuled))).value
+				!= 0.0;
+		}
+
+		void SetLoftRuled(FeatureRef p_feature, bool p_ruled)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureBool(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::LoftRuled),
+				p_ruled));
+		}
+
+		bool LoftClosed(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::LoftClosed))).value
+				!= 0.0;
+		}
+
+		void SetLoftClosed(FeatureRef p_feature, bool p_closed)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureBool(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::LoftClosed),
+				p_closed));
 		}
 
 		// -------------------------------------------------------- polar pattern
 
-		int PolarMode(Feature const& p_feature)
+		int PolarMode(FeatureRef p_feature)
 		{
-			if (auto const* polar = dynamic_cast<PolarPatternFeature const*>(&p_feature)) {
-				return polar->mode;
-			}
-			return static_cast<int>(TransformMode::Feature);
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PolarMode))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetPolarMode(Feature& p_feature, int p_mode)
+		void SetPolarMode(FeatureRef p_feature, int p_mode)
 		{
-			if (auto* polar = dynamic_cast<PolarPatternFeature*>(&p_feature)) {
-				polar->mode = p_mode;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PolarMode), p_mode));
 		}
 
-		int PolarAxisType(Feature const& p_feature)
+		int PolarAxisType(FeatureRef p_feature)
 		{
-			if (auto const* polar = dynamic_cast<PolarPatternFeature const*>(&p_feature)) {
-				return polar->axisType;
-			}
-			return PolarAxisSketchNormal;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PolarAxisType))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetPolarAxisType(Feature& p_feature, int p_axis_type)
+		void SetPolarAxisType(FeatureRef p_feature, int p_axis_type)
 		{
-			if (auto* polar = dynamic_cast<PolarPatternFeature*>(&p_feature)) {
-				polar->axisType = p_axis_type;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PolarAxisType), p_axis_type));
 		}
 
-		int PolarOccurrences(Feature const& p_feature)
+		int PolarOccurrences(FeatureRef p_feature)
 		{
-			if (auto const* polar = dynamic_cast<PolarPatternFeature const*>(&p_feature)) {
-				return polar->occurrences;
-			}
-			return 4;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PolarOccurrences))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetPolarOccurrences(Feature& p_feature, int p_occurrences)
+		void SetPolarOccurrences(FeatureRef p_feature, int p_occurrences)
 		{
-			if (auto* polar = dynamic_cast<PolarPatternFeature*>(&p_feature)) {
-				polar->occurrences = p_occurrences;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PolarOccurrences), p_occurrences));
 		}
 
-		float PolarAngle(Feature const& p_feature)
+		float PolarAngle(FeatureRef p_feature)
 		{
-			if (auto const* polar = dynamic_cast<PolarPatternFeature const*>(&p_feature)) {
-				return polar->angle;
-			}
-			return 360.0f;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PolarAngle))).value;
+			return static_cast<float>(value);
 		}
 
-		void SetPolarAngle(Feature& p_feature, float p_angle)
+		void SetPolarAngle(FeatureRef p_feature, float p_angle)
 		{
-			if (auto* polar = dynamic_cast<PolarPatternFeature*>(&p_feature)) {
-				polar->angle = p_angle;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PolarAngle), static_cast<double>(p_angle)));
 		}
 
-		bool PolarReverse(Feature const& p_feature)
+		bool PolarReverse(FeatureRef p_feature)
 		{
-			if (auto const* polar = dynamic_cast<PolarPatternFeature const*>(&p_feature)) {
-				return polar->reverse;
-			}
-			return false;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PolarReverse))).value;
+			return value != 0.0;
 		}
 
-		void SetPolarReverse(Feature& p_feature, bool p_reverse)
+		void SetPolarReverse(FeatureRef p_feature, bool p_reverse)
 		{
-			if (auto* polar = dynamic_cast<PolarPatternFeature*>(&p_feature)) {
-				polar->reverse = p_reverse;
-			}
-		}
-
-		bool PolarApplySketchAxis(Feature& p_feature, int p_axis)
-		{
-			if (auto* polar = dynamic_cast<PolarPatternFeature*>(&p_feature)) {
-				return polar->applySketchAxis(p_axis);
-			}
-			return false;
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PolarReverse), p_reverse));
 		}
 
 		// ------------------------------------------------------- linear pattern
 
-		int LinearMode(Feature const& p_feature)
+		int LinearMode(FeatureRef p_feature)
 		{
-			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
-				return linear->mode;
-			}
-			return static_cast<int>(TransformMode::Feature);
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearMode))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetLinearMode(Feature& p_feature, int p_mode)
+		void SetLinearMode(FeatureRef p_feature, int p_mode)
 		{
-			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
-				linear->mode = p_mode;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearMode), p_mode));
 		}
 
-		int LinearDirectionType(Feature const& p_feature)
+		int LinearDirectionType(FeatureRef p_feature)
 		{
-			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
-				return linear->directionType;
-			}
-			return LinearDirectionSketchX;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearDirectionType))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetLinearDirectionType(Feature& p_feature, int p_direction_type)
+		void SetLinearDirectionType(FeatureRef p_feature, int p_direction_type)
 		{
-			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
-				linear->directionType = p_direction_type;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearDirectionType), p_direction_type));
 		}
 
-		int LinearDimensionMode(Feature const& p_feature)
+		int LinearDimensionMode(FeatureRef p_feature)
 		{
-			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
-				return linear->dimensionMode;
-			}
-			return LinearDimensionExtent;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearDimensionMode))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetLinearDimensionMode(Feature& p_feature, int p_dimension_mode)
+		void SetLinearDimensionMode(FeatureRef p_feature, int p_dimension_mode)
 		{
-			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
-				linear->dimensionMode = p_dimension_mode;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearDimensionMode), p_dimension_mode));
 		}
 
-		int LinearOccurrences(Feature const& p_feature)
+		int LinearOccurrences(FeatureRef p_feature)
 		{
-			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
-				return linear->occurrences;
-			}
-			return 2;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearOccurrences))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetLinearOccurrences(Feature& p_feature, int p_occurrences)
+		void SetLinearOccurrences(FeatureRef p_feature, int p_occurrences)
 		{
-			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
-				linear->occurrences = p_occurrences;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearOccurrences), p_occurrences));
 		}
 
-		float LinearLength(Feature const& p_feature)
+		float LinearLength(FeatureRef p_feature)
 		{
-			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
-				return linear->length;
-			}
-			return 10.0f;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearLength))).value;
+			return static_cast<float>(value);
 		}
 
-		void SetLinearLength(Feature& p_feature, float p_length)
+		void SetLinearLength(FeatureRef p_feature, float p_length)
 		{
-			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
-				linear->length = p_length;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearLength), static_cast<double>(p_length)));
 		}
 
-		bool LinearReverse(Feature const& p_feature)
+		bool LinearReverse(FeatureRef p_feature)
 		{
-			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
-				return linear->reverse;
-			}
-			return false;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearReverse))).value;
+			return value != 0.0;
 		}
 
-		void SetLinearReverse(Feature& p_feature, bool p_reverse)
+		void SetLinearReverse(FeatureRef p_feature, bool p_reverse)
 		{
-			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
-				linear->reverse = p_reverse;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearReverse), p_reverse));
 		}
 
-		int LinearDirectionType2(Feature const& p_feature)
+		int LinearDirectionType2(FeatureRef p_feature)
 		{
-			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
-				return linear->directionType2;
-			}
-			return LinearDirectionSketchY;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearDirectionType2))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetLinearDirectionType2(Feature& p_feature, int p_direction_type2)
+		void SetLinearDirectionType2(FeatureRef p_feature, int p_direction_type2)
 		{
-			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
-				linear->directionType2 = p_direction_type2;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearDirectionType2), p_direction_type2));
 		}
 
-		int LinearDimensionMode2(Feature const& p_feature)
+		int LinearDimensionMode2(FeatureRef p_feature)
 		{
-			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
-				return linear->dimensionMode2;
-			}
-			return LinearDimensionExtent;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearDimensionMode2))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetLinearDimensionMode2(Feature& p_feature, int p_dimension_mode2)
+		void SetLinearDimensionMode2(FeatureRef p_feature, int p_dimension_mode2)
 		{
-			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
-				linear->dimensionMode2 = p_dimension_mode2;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearDimensionMode2), p_dimension_mode2));
 		}
 
-		int LinearOccurrences2(Feature const& p_feature)
+		int LinearOccurrences2(FeatureRef p_feature)
 		{
-			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
-				return linear->occurrences2;
-			}
-			return 1;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearOccurrences2))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetLinearOccurrences2(Feature& p_feature, int p_occurrences2)
+		void SetLinearOccurrences2(FeatureRef p_feature, int p_occurrences2)
 		{
-			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
-				linear->occurrences2 = p_occurrences2;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearOccurrences2), p_occurrences2));
 		}
 
-		float LinearLength2(Feature const& p_feature)
+		float LinearLength2(FeatureRef p_feature)
 		{
-			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
-				return linear->length2;
-			}
-			return 10.0f;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearLength2))).value;
+			return static_cast<float>(value);
 		}
 
-		void SetLinearLength2(Feature& p_feature, float p_length2)
+		void SetLinearLength2(FeatureRef p_feature, float p_length2)
 		{
-			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
-				linear->length2 = p_length2;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearLength2), static_cast<double>(p_length2)));
 		}
 
-		bool LinearReverse2(Feature const& p_feature)
+		bool LinearReverse2(FeatureRef p_feature)
 		{
-			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
-				return linear->reverse2;
-			}
-			return false;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearReverse2))).value;
+			return value != 0.0;
 		}
 
-		void SetLinearReverse2(Feature& p_feature, bool p_reverse2)
+		void SetLinearReverse2(FeatureRef p_feature, bool p_reverse2)
 		{
-			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
-				linear->reverse2 = p_reverse2;
-			}
-		}
-
-		bool LinearApplySketchDirection(Feature& p_feature, int p_direction, int p_axis)
-		{
-			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
-				return linear->applySketchDirection(p_direction, p_axis);
-			}
-			return false;
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::LinearReverse2), p_reverse2));
 		}
 
 		void SetLinearDirection(
-			Feature& p_feature, int p_direction, const gp_Dir& p_direction_value)
+			FeatureRef p_feature, int p_direction, const gp_Dir& p_direction_value)
 		{
-			if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature)) {
-				if (p_direction == 2) {
-					linear->direction2 = p_direction_value;
-				}
-				else {
-					linear->direction = p_direction_value;
-				}
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVec(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(p_direction == 2
+					? FeatureParameters::FeaturePropertyId::LinearDirection2
+					: FeatureParameters::FeaturePropertyId::LinearDirection),
+				Maths::FVector3(
+					static_cast<float>(p_direction_value.X()),
+					static_cast<float>(p_direction_value.Y()),
+					static_cast<float>(p_direction_value.Z()))));
 		}
 
-		gp_Vec LinearDirection(Feature const& p_feature, int p_direction)
+		gp_Vec LinearDirection(FeatureRef p_feature, int p_direction)
 		{
-			if (auto const* linear = dynamic_cast<LinearPatternFeature const*>(&p_feature)) {
-				return p_direction == 2
-					? gp_Vec(linear->direction2)
-					: gp_Vec(linear->direction);
-			}
-			return p_direction == 2
-				? gp_Vec(0.0, 1.0, 0.0)
-				: gp_Vec(0.0, 0.0, 1.0);
+			GeometryService& geometry = GeometryService::Get();
+			const Geometry::GeometryResult result = geometry.TakeResult(geometry.GetFeatureVec(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(p_direction == 2
+					? FeatureParameters::FeaturePropertyId::LinearDirection2
+					: FeatureParameters::FeaturePropertyId::LinearDirection)));
+			return gp_Vec(result.direction.x, result.direction.y, result.direction.z);
 		}
 
 		// ------------------------------------------------------------------ pad
 
-		float ExtrudeLengthForward(Feature const& p_feature)
+		float ExtrudeLengthForward(FeatureRef p_feature)
 		{
-			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
-				return extrude->lengthForward;
-			}
-			return 10.0f;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ExtrudeLengthForward))).value;
+			return static_cast<float>(value);
 		}
 
-		void SetExtrudeLengthForward(Feature& p_feature, float p_length)
+		void SetExtrudeLengthForward(FeatureRef p_feature, float p_length)
 		{
-			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
-				extrude->lengthForward = p_length;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ExtrudeLengthForward), static_cast<double>(p_length)));
 		}
 
-		double ExtrudeAngleForward(Feature const& p_feature)
+		double ExtrudeAngleForward(FeatureRef p_feature)
 		{
-			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
-				return extrude->angleForward;
-			}
-			return 0.0;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureDouble(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ExtrudeAngleForward))).value;
+			return value;
 		}
 
-		void SetExtrudeAngleForward(Feature& p_feature, double p_angle)
+		void SetExtrudeAngleForward(FeatureRef p_feature, double p_angle)
 		{
-			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
-				extrude->angleForward = p_angle;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureDouble(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ExtrudeAngleForward), p_angle));
 		}
 
-		double ExtrudeLengthRev(Feature const& p_feature)
+		double ExtrudeLengthRev(FeatureRef p_feature)
 		{
-			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
-				return extrude->lengthRev;
-			}
-			return 10.0;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureDouble(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ExtrudeLengthRev))).value;
+			return value;
 		}
 
-		void SetExtrudeLengthRev(Feature& p_feature, double p_length)
+		void SetExtrudeLengthRev(FeatureRef p_feature, double p_length)
 		{
-			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
-				extrude->lengthRev = p_length;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureDouble(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ExtrudeLengthRev), p_length));
 		}
 
-		double ExtrudeAngleRev(Feature const& p_feature)
+		double ExtrudeAngleRev(FeatureRef p_feature)
 		{
-			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
-				return extrude->angleRev;
-			}
-			return 0.0;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureDouble(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ExtrudeAngleRev))).value;
+			return value;
 		}
 
-		void SetExtrudeAngleRev(Feature& p_feature, double p_angle)
+		void SetExtrudeAngleRev(FeatureRef p_feature, double p_angle)
 		{
-			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
-				extrude->angleRev = p_angle;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureDouble(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ExtrudeAngleRev), p_angle));
 		}
 
-		int ExtrudeDirType(Feature const& p_feature)
+		int ExtrudeDirType(FeatureRef p_feature)
 		{
-			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
-				return extrude->dirType;
-			}
-			return 0;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ExtrudeDirType))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetExtrudeDirType(Feature& p_feature, int p_dir_type)
+		void SetExtrudeDirType(FeatureRef p_feature, int p_dir_type)
 		{
-			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
-				extrude->dirType = p_dir_type;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ExtrudeDirType), p_dir_type));
 		}
 
-		int ExtrudeTypeOf(Feature const& p_feature)
+		int ExtrudeTypeOf(FeatureRef p_feature)
 		{
-			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
-				return extrude->extrudeType;
-			}
-			return 0;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ExtrudeType))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetExtrudeTypeOf(Feature& p_feature, int p_extrude_type)
+		void SetExtrudeTypeOf(FeatureRef p_feature, int p_extrude_type)
 		{
-			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
-				extrude->extrudeType = p_extrude_type;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ExtrudeType), p_extrude_type));
 		}
 
-		int ExtrudeAddSubType(Feature const& p_feature)
+		int ExtrudeAddSubType(FeatureRef p_feature)
 		{
-			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
-				return extrude->addSubType;
-			}
-			return 0;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ExtrudeAddSubType))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetExtrudeAddSubType(Feature& p_feature, int p_add_sub_type)
+		void SetExtrudeAddSubType(FeatureRef p_feature, int p_add_sub_type)
 		{
-			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
-				extrude->addSubType = p_add_sub_type;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::ExtrudeAddSubType), p_add_sub_type));
 		}
 
-		Feature* ExtrudeUpToFaceFeature(Feature& p_feature)
+		FeatureRef ExtrudeUpToFaceFeature(FeatureRef p_feature)
 		{
-			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
-				return extrude->upToFaceFeature;
-			}
-			return nullptr;
+			GeometryService& geometry = GeometryService::Get();
+			return FeatureRef(geometry.TakeResult(
+				geometry.GetFeatureLink(p_feature.GetGeometryHandle(),
+					static_cast<uint32_t>(
+						FeatureParameters::FeaturePropertyId::ExtrudeUpToFaceFeature))).feature);
 		}
 
-		std::string ExtrudeUpToFaceReference(Feature const& p_feature)
+		std::string ExtrudeUpToFaceReference(FeatureRef p_feature)
 		{
-			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
-				return extrude->upToFaceRef;
-			}
-			return std::string();
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureText(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ExtrudeUpToFaceReference))).text;
 		}
 
-		std::vector<std::string> ExtrudeUpToFaceNames(Feature const& p_feature)
+		std::vector<std::string> ExtrudeUpToFaceNames(FeatureRef p_feature)
 		{
-			if (auto const* extrude = dynamic_cast<ExtrudeFeature const*>(&p_feature)) {
-				return extrude->upToFaceNames;
-			}
-			return {};
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureStrings(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::ExtrudeUpToFaceNames))).strings;
 		}
 
 		void SetExtrudeUpToFaceTarget(
-			Feature& p_feature,
-			Feature* p_target,
+			FeatureRef p_feature,
+			FeatureRef p_target,
 			const std::string& p_reference,
 			const std::vector<std::string>& p_names)
 		{
-			if (auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature)) {
-				extrude->upToFaceFeature = p_target;
-				extrude->upToFaceRef = p_reference;
-				extrude->upToFaceNames = p_names;
-				// The face snapshot belongs to the reference it was taken from; the next
-				// execute() resolves the new one (and falls back to the length when there is
-				// no reference, the way the old row-based operation did).
-				extrude->upToFace = Part::TopoShape();
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetExtrudeUpToFaceTarget(
+				p_feature.GetGeometryHandle(),
+				p_target.GetGeometryHandle(),
+				p_reference,
+				p_names));
 		}
 
 		void ApplyExtrudeUpToFace(
-			Feature& p_feature,
+			FeatureRef p_feature,
 			const Part::TopoShape& p_picked,
-			Feature* p_target,
+			FeatureRef p_target,
 			const std::string& p_reference)
 		{
-			auto* extrude = dynamic_cast<ExtrudeFeature*>(&p_feature);
-			if (extrude == nullptr) {
-				return;
-			}
-			if (p_reference.empty()) {
-				SetExtrudeUpToFaceTarget(p_feature, nullptr, std::string(), {});
-				return;
-			}
-			// Records the picked face and resolves the reference once: the preview has a
-			// face to extrude to, and the mapped names of the face are known.
-			extrude->setUpToFaceReference(p_picked, p_target, p_reference);
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.ApplyExtrudeUpToFace(
+				p_feature.GetGeometryHandle(),
+				p_picked,
+				p_target.GetGeometryHandle(),
+				p_reference));
 		}
 
 		// ---------------------------------------------------------------- helix
 
-		int HelixAddSubType(Feature const& p_feature)
+		int HelixAddSubType(FeatureRef p_feature)
 		{
-			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
-				return helix->addSubType;
-			}
-			return 0;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixAddSubType))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetHelixAddSubType(Feature& p_feature, int p_add_sub_type)
+		void SetHelixAddSubType(FeatureRef p_feature, int p_add_sub_type)
 		{
-			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
-				helix->addSubType = p_add_sub_type;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixAddSubType), p_add_sub_type));
 		}
 
-		HelixMode HelixModeOf(Feature const& p_feature)
+		HelixMode HelixModeOf(FeatureRef p_feature)
 		{
-			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
-				return static_cast<HelixMode>(static_cast<int>(helix->mode));
-			}
-			return HelixMode::PitchHeightAngle;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixMode))).value;
+			return static_cast<HelixMode>(static_cast<int>(value));
 		}
 
-		void SetHelixMode(Feature& p_feature, HelixMode p_mode)
+		void SetHelixMode(FeatureRef p_feature, HelixMode p_mode)
 		{
-			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
-				helix->mode = static_cast<HelixFeature::Mode>(static_cast<int>(p_mode));
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixMode), static_cast<int>(p_mode)));
 		}
 
-		HelixAxisMode HelixAxisModeOf(Feature const& p_feature)
+		HelixAxisMode HelixAxisModeOf(FeatureRef p_feature)
 		{
-			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
-				return static_cast<HelixAxisMode>(static_cast<int>(helix->axisMode));
-			}
-			return HelixAxisMode::Vertical;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixAxisMode))).value;
+			return static_cast<HelixAxisMode>(static_cast<int>(value));
 		}
 
-		void SetHelixAxisMode(Feature& p_feature, HelixAxisMode p_axis_mode)
+		void SetHelixAxisMode(FeatureRef p_feature, HelixAxisMode p_axis_mode)
 		{
-			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
-				helix->axisMode = static_cast<HelixFeature::AxisMode>(
-					static_cast<int>(p_axis_mode));
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixAxisMode), static_cast<int>(p_axis_mode)));
 		}
 
-		double HelixPitch(Feature const& p_feature)
+		double HelixPitch(FeatureRef p_feature)
 		{
-			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
-				return helix->pitch;
-			}
-			return 10.0;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureDouble(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixPitch))).value;
+			return value;
 		}
 
-		void SetHelixPitch(Feature& p_feature, double p_pitch)
+		void SetHelixPitch(FeatureRef p_feature, double p_pitch)
 		{
-			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
-				helix->pitch = p_pitch;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureDouble(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixPitch), p_pitch));
 		}
 
-		double HelixHeight(Feature const& p_feature)
+		double HelixHeight(FeatureRef p_feature)
 		{
-			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
-				return helix->height;
-			}
-			return 10.0;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureDouble(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixHeight))).value;
+			return value;
 		}
 
-		void SetHelixHeight(Feature& p_feature, double p_height)
+		void SetHelixHeight(FeatureRef p_feature, double p_height)
 		{
-			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
-				helix->height = p_height;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureDouble(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixHeight), p_height));
 		}
 
-		double HelixTurns(Feature const& p_feature)
+		double HelixTurns(FeatureRef p_feature)
 		{
-			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
-				return helix->turns;
-			}
-			return 1.0;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureDouble(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixTurns))).value;
+			return value;
 		}
 
-		void SetHelixTurns(Feature& p_feature, double p_turns)
+		void SetHelixTurns(FeatureRef p_feature, double p_turns)
 		{
-			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
-				helix->turns = p_turns;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureDouble(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixTurns), p_turns));
 		}
 
-		double HelixAngle(Feature const& p_feature)
+		double HelixAngle(FeatureRef p_feature)
 		{
-			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
-				return helix->angle;
-			}
-			return 0.0;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureDouble(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixAngle))).value;
+			return value;
 		}
 
-		void SetHelixAngle(Feature& p_feature, double p_angle)
+		void SetHelixAngle(FeatureRef p_feature, double p_angle)
 		{
-			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
-				helix->angle = p_angle;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureDouble(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixAngle), p_angle));
 		}
 
-		double HelixGrowth(Feature const& p_feature)
+		double HelixGrowth(FeatureRef p_feature)
 		{
-			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
-				return helix->growth;
-			}
-			return 0.0;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureDouble(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixGrowth))).value;
+			return value;
 		}
 
-		void SetHelixGrowth(Feature& p_feature, double p_growth)
+		void SetHelixGrowth(FeatureRef p_feature, double p_growth)
 		{
-			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
-				helix->growth = p_growth;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureDouble(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixGrowth), p_growth));
 		}
 
-		bool HelixLeftHanded(Feature const& p_feature)
+		bool HelixLeftHanded(FeatureRef p_feature)
 		{
-			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
-				return helix->leftHanded;
-			}
-			return false;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixLeftHanded))).value;
+			return value != 0.0;
 		}
 
-		void SetHelixLeftHanded(Feature& p_feature, bool p_left_handed)
+		void SetHelixLeftHanded(FeatureRef p_feature, bool p_left_handed)
 		{
-			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
-				helix->leftHanded = p_left_handed;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixLeftHanded), p_left_handed));
 		}
 
-		bool HelixReversed(Feature const& p_feature)
+		bool HelixReversed(FeatureRef p_feature)
 		{
-			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
-				return helix->reversed;
-			}
-			return false;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixReversed))).value;
+			return value != 0.0;
 		}
 
-		void SetHelixReversed(Feature& p_feature, bool p_reversed)
+		void SetHelixReversed(FeatureRef p_feature, bool p_reversed)
 		{
-			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
-				helix->reversed = p_reversed;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixReversed), p_reversed));
 		}
 
-		Maths::FVector3 HelixAxisBase(Feature const& p_feature)
+		Maths::FVector3 HelixAxisBase(FeatureRef p_feature)
 		{
-			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
-				return helix->axisBase;
-			}
-			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixAxisBase))).point;
 		}
 
-		void SetHelixAxisBase(Feature& p_feature, const Maths::FVector3& p_axis_base)
+		void SetHelixAxisBase(FeatureRef p_feature, const Maths::FVector3& p_axis_base)
 		{
-			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
-				helix->axisBase = p_axis_base;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixAxisBase), p_axis_base));
 		}
 
-		Maths::FVector3 HelixAxisDirection(Feature const& p_feature)
+		Maths::FVector3 HelixAxisDirection(FeatureRef p_feature)
 		{
-			if (auto const* helix = dynamic_cast<HelixFeature const*>(&p_feature)) {
-				return helix->axisDirection;
-			}
-			return Maths::FVector3(0.0f, 0.0f, 1.0f);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixAxisDirection))).point;
 		}
 
 		void SetHelixAxisDirection(
-			Feature& p_feature, const Maths::FVector3& p_axis_direction)
+			FeatureRef p_feature, const Maths::FVector3& p_axis_direction)
 		{
-			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
-				helix->axisDirection = p_axis_direction;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::HelixAxisDirection), p_axis_direction));
 		}
 
-		Feature* HelixAxisFeature(Feature& p_feature)
+		FeatureRef HelixAxisFeature(FeatureRef p_feature)
 		{
-			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
-				return helix->axisFeature;
-			}
-			return nullptr;
+			GeometryService& geometry = GeometryService::Get();
+			return FeatureRef(geometry.TakeResult(
+				geometry.GetFeatureLink(p_feature.GetGeometryHandle(),
+					static_cast<uint32_t>(
+						FeatureParameters::FeaturePropertyId::HelixAxisFeature))).feature);
 		}
 
-		void SetHelixAxisFeature(Feature& p_feature, Feature* p_axis)
+		void SetHelixAxisFeature(FeatureRef p_feature, FeatureRef p_axis)
 		{
-			if (auto* helix = dynamic_cast<HelixFeature*>(&p_feature)) {
-				helix->axisFeature = p_axis;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureLink(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::HelixAxisFeature),
+				p_axis.GetGeometryHandle()));
 		}
 
 		// ---------------------------------------------------------------- pipe
 
-		int PipeAddSubType(Feature const& p_feature)
+		int PipeAddSubType(FeatureRef p_feature)
 		{
-			if (auto const* pipe = dynamic_cast<PipeFeature const*>(&p_feature)) {
-				return pipe->addSubType;
-			}
-			return 0;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PipeAddSubType))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetPipeAddSubType(Feature& p_feature, int p_add_sub_type)
+		void SetPipeAddSubType(FeatureRef p_feature, int p_add_sub_type)
 		{
-			if (auto* pipe = dynamic_cast<PipeFeature*>(&p_feature)) {
-				pipe->addSubType = p_add_sub_type;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PipeAddSubType), p_add_sub_type));
 		}
 
-		PipeMode PipeModeOf(Feature const& p_feature)
+		PipeMode PipeModeOf(FeatureRef p_feature)
 		{
-			if (auto const* pipe = dynamic_cast<PipeFeature const*>(&p_feature)) {
-				return static_cast<PipeMode>(static_cast<int>(pipe->mode));
-			}
-			return PipeMode::Standard;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PipeMode))).value;
+			return static_cast<PipeMode>(static_cast<int>(value));
 		}
 
-		void SetPipeMode(Feature& p_feature, PipeMode p_mode)
+		void SetPipeMode(FeatureRef p_feature, PipeMode p_mode)
 		{
-			if (auto* pipe = dynamic_cast<PipeFeature*>(&p_feature)) {
-				pipe->mode = static_cast<PipeFeature::Mode>(static_cast<int>(p_mode));
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PipeMode), static_cast<int>(p_mode)));
 		}
 
-		PipeTransition PipeTransitionOf(Feature const& p_feature)
+		PipeTransition PipeTransitionOf(FeatureRef p_feature)
 		{
-			if (auto const* pipe = dynamic_cast<PipeFeature const*>(&p_feature)) {
-				return static_cast<PipeTransition>(static_cast<int>(pipe->transition));
-			}
-			return PipeTransition::Transformed;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PipeTransition))).value;
+			return static_cast<PipeTransition>(static_cast<int>(value));
 		}
 
-		void SetPipeTransition(Feature& p_feature, PipeTransition p_transition)
+		void SetPipeTransition(FeatureRef p_feature, PipeTransition p_transition)
 		{
-			if (auto* pipe = dynamic_cast<PipeFeature*>(&p_feature)) {
-				pipe->transition = static_cast<PipeFeature::Transition>(
-					static_cast<int>(p_transition));
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PipeTransition), static_cast<int>(p_transition)));
 		}
 
-		Maths::FVector3 PipeBinormal(Feature const& p_feature)
+		Maths::FVector3 PipeBinormal(FeatureRef p_feature)
 		{
-			if (auto const* pipe = dynamic_cast<PipeFeature const*>(&p_feature)) {
-				return pipe->binormal;
-			}
-			return Maths::FVector3(0.0f, 0.0f, 1.0f);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PipeBinormal))).point;
 		}
 
-		void SetPipeBinormal(Feature& p_feature, const Maths::FVector3& p_binormal)
+		void SetPipeBinormal(FeatureRef p_feature, const Maths::FVector3& p_binormal)
 		{
-			if (auto* pipe = dynamic_cast<PipeFeature*>(&p_feature)) {
-				pipe->binormal = p_binormal;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::PipeBinormal), p_binormal));
 		}
 
-		Feature* PipeSpine(Feature& p_feature)
+		FeatureRef PipeSpine(FeatureRef p_feature)
 		{
-			if (auto* pipe = dynamic_cast<PipeFeature*>(&p_feature)) {
-				return pipe->spineFeature;
-			}
-			return nullptr;
+			GeometryService& geometry = GeometryService::Get();
+			return FeatureRef(geometry.TakeResult(
+				geometry.GetFeatureLink(p_feature.GetGeometryHandle(),
+					static_cast<uint32_t>(
+						FeatureParameters::FeaturePropertyId::PipeSpine))).feature);
 		}
 
-		void SetPipeSpine(Feature& p_feature, Feature* p_spine)
+		void SetPipeSpine(FeatureRef p_feature, FeatureRef p_spine)
 		{
-			if (auto* pipe = dynamic_cast<PipeFeature*>(&p_feature)) {
-				pipe->spineFeature = p_spine;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureLink(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::PipeSpine),
+				p_spine.GetGeometryHandle()));
 		}
 
 		// -------------------------------------------------------------- mirror
 
-		int MirrorMode(Feature const& p_feature)
+		int MirrorMode(FeatureRef p_feature)
 		{
-			if (auto const* mirror = dynamic_cast<MirrorFeature const*>(&p_feature)) {
-				return mirror->mode;
-			}
-			return static_cast<int>(TransformMode::Feature);
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::MirrorMode))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetMirrorMode(Feature& p_feature, int p_mode)
+		void SetMirrorMode(FeatureRef p_feature, int p_mode)
 		{
-			if (auto* mirror = dynamic_cast<MirrorFeature*>(&p_feature)) {
-				mirror->mode = p_mode;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::MirrorMode), p_mode));
 		}
 
-		int MirrorPlaneType(Feature const& p_feature)
+		int MirrorPlaneType(FeatureRef p_feature)
 		{
-			if (auto const* mirror = dynamic_cast<MirrorFeature const*>(&p_feature)) {
-				return mirror->planeType;
-			}
-			return MirrorPlaneSketchNormal;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::MirrorPlaneType))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetMirrorPlaneType(Feature& p_feature, int p_plane_type)
+		void SetMirrorPlaneType(FeatureRef p_feature, int p_plane_type)
 		{
-			if (auto* mirror = dynamic_cast<MirrorFeature*>(&p_feature)) {
-				mirror->planeType = p_plane_type;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::MirrorPlaneType), p_plane_type));
 		}
 
-		bool MirrorApplySketchPlane(Feature& p_feature, int p_plane)
+		bool MirrorApplyPlaneFromFace(FeatureRef p_feature, const Part::TopoShape& p_face)
 		{
-			if (auto* mirror = dynamic_cast<MirrorFeature*>(&p_feature)) {
-				return mirror->applySketchPlane(p_plane);
-			}
-			return false;
-		}
-
-		bool MirrorApplyPlaneFromFace(Feature& p_feature, const Part::TopoShape& p_face)
-		{
-			if (auto* mirror = dynamic_cast<MirrorFeature*>(&p_feature)) {
-				return mirror->applyPlaneFromFace(p_face);
-			}
-			return false;
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeOk(geometry.MirrorApplyPlaneFromFace(
+				p_feature.GetGeometryHandle(), p_face));
 		}
 
 		// -------------------------------------------------------------- profile
 
-		Part::TopoShape ProfileFace(Feature& p_feature)
+		Part::TopoShape ProfileFace(FeatureRef p_feature)
 		{
 			FeatureEntity::SyncAllPoses();
 			// Profile-based features are FeatureBaseProfile: the sketch-or-sub-shape lookup
 			// lives in its getProfileFace(), which the geometry backend evaluates because it
 			// may build the face from the sketch and the feature's pose.
-			if (auto* profile = dynamic_cast<FeatureBaseProfile*>(&p_feature)) {
-				if (GeometryService::Get().IsRunning()
-					&& !GeometryService::Get().IsGeometryThread())
-				{
-					return GeometryService::Get().QueryProfileFace(
-						p_feature.GetGeometryHandle());
-				}
-				return profile->getProfileFace();
-			}
-			return Part::TopoShape();
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeShape(
+				geometry.QueryProfileFace(p_feature.GetGeometryHandle()));
 		}
 
-		Part::TopoShape BaseSolidShape(Feature& p_feature)
+		Part::TopoShape BaseSolidShape(FeatureRef p_feature)
 		{
 			FeatureEntity::SyncAllPoses();
 			// Walk down the base chain: the feature a pad/pocket/... is built on is normally the
@@ -1539,10 +2117,53 @@ namespace MOON
 			// sits on. Nothing below holds a solid for a first pad on a sketch on a datum plane,
 			// and that is the empty answer (the pad is then its own shape). The query runs on the
 			// geometry backend through the feature's handle.
-			return GeometryService::Get().QueryBaseSolidShape(p_feature.GetGeometryHandle());
+			return GeometryService::Get().TakeShape(
+				GeometryService::Get().QueryBaseSolidShape(
+					p_feature.GetGeometryHandle()));
 		}
 
-		Feature* FeatureOfEntity(::Ecs::Entity p_entity)
+		Part::TopoShape BaseWorldShape(FeatureRef p_feature)
+		{
+			const FeatureRef base = BaseFeature(p_feature);
+			if (!base) {
+				return Part::TopoShape();
+			}
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeShape(
+				geometry.QueryWorldTopoShape(base.GetGeometryHandle()));
+		}
+
+		Part::TopoShape BaseTopoFaceShape(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			const std::vector<Part::TopoShape> shapes = geometry.TakeResult(
+				geometry.QueryBaseSubShapes(p_feature.GetGeometryHandle())).shapes;
+			return shapes.empty() ? Part::TopoShape() : shapes.front();
+		}
+
+		std::vector<Part::TopoShape> BaseTopoFaceShapes(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(
+				geometry.QueryBaseSubShapes(p_feature.GetGeometryHandle())).shapes;
+		}
+
+		Part::TopoShape BaseTopoEdgeShape(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			const std::vector<Part::TopoShape> shapes = geometry.TakeResult(
+				geometry.QueryBaseSubShapes(p_feature.GetGeometryHandle())).shapes;
+			return shapes.empty() ? Part::TopoShape() : shapes.front();
+		}
+
+		std::vector<Part::TopoShape> BaseTopoEdgeShapes(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(
+				geometry.QueryBaseSubShapes(p_feature.GetGeometryHandle())).shapes;
+		}
+
+		FeatureRef FeatureOfEntity(::Ecs::Entity p_entity)
 		{
 			return FeatureEntity::FeatureOfEntity(p_entity);
 		}
@@ -1553,7 +2174,7 @@ namespace MOON
 		{
 			/// The scene's transform rows for a feature's entity, or nullptr when it has no scene
 			/// or no entity.
-			Ecs::TransformManager const* TransformRowsOf(Feature const& p_feature)
+			Ecs::TransformManager const* TransformRowsOf(FeatureRef p_feature)
 			{
 				if (FeatureEntity::EntityOf(p_feature).isNull()) {
 					return nullptr;
@@ -1566,7 +2187,7 @@ namespace MOON
 			}
 
 			bool TransformRowOf(
-				Feature const& p_feature,
+				FeatureRef p_feature,
 				Ecs::TransformManager const*& p_manager,
 				Ecs::TransformManager::Instance& p_instance)
 			{
@@ -1581,7 +2202,7 @@ namespace MOON
 			}
 		}
 
-		Maths::FMatrix4 FeatureLocalMatrix(Feature const& p_feature)
+		Maths::FMatrix4 FeatureLocalMatrix(FeatureRef p_feature)
 		{
 			Ecs::TransformManager const* manager = nullptr;
 			Ecs::TransformManager::Instance instance = 0;
@@ -1591,34 +2212,116 @@ namespace MOON
 			return manager->GetLocalMatrix(instance);
 		}
 
-		Part::TopoShape& FeatureShape(Feature& p_feature)
+		Part::TopoShape FeatureShape(FeatureRef p_feature)
 		{
-			// The shape is the feature's own member; the presentation layer reads it through
-			// the FeatureManager relation.
-			return p_feature.GetTopoShape();
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeShape(
+				geometry.GetFeatureShape(p_feature.GetGeometryHandle()));
 		}
 
-		std::string FeatureName(Feature const& p_feature)
+		void SetFeatureShape(FeatureRef p_feature, const Part::TopoShape& p_shape)
 		{
-			return p_feature.GetName();
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(
+				geometry.SetFeatureShape(p_feature.GetGeometryHandle(), p_shape));
 		}
 
-		std::string FeatureTag(Feature const& p_feature)
+		void SetSketchResult(
+			FeatureRef p_feature,
+			const Part::TopoShape& p_shape,
+			const Part::TopoShape& p_profile_shape)
 		{
-			return p_feature.GetTag();
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetSketchResult(
+				p_feature.GetGeometryHandle(), p_shape, p_profile_shape));
 		}
 
-		void SetFeatureName(Feature& p_feature, const std::string& p_name)
+		Part::TopoShape ToolShape(FeatureRef p_feature)
 		{
-			FeatureEntity::SetName(p_feature, p_name);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeShape(
+				geometry.GetFeatureToolShape(p_feature.GetGeometryHandle()));
 		}
 
-		void SetFeatureTag(Feature& p_feature, const std::string& p_tag)
+		Part::TopoShape PreviewShape(FeatureRef p_feature)
 		{
-			FeatureEntity::SetTag(p_feature, p_tag);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeShape(
+				geometry.GetFeaturePreviewShape(p_feature.GetGeometryHandle()));
 		}
 
-		Core::ECS::Components::CTopoShape* FeatureShapeHandle(Feature const& p_feature)
+		std::string FeatureName(FeatureRef p_feature)
+		{
+			std::string name;
+			if (FeatureEntity::NameOf(p_feature, name))
+			{
+				// The editor-side row is what the tree and the panels show; it is kept in
+				// step with the model by SetFeatureName/SetTag.
+				return name;
+			}
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureText(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::Name))).text;
+		}
+
+		std::string FeatureTag(FeatureRef p_feature)
+		{
+			std::string tag;
+			if (FeatureEntity::TagOf(p_feature, tag))
+			{
+				return tag;
+			}
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureText(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::Tag))).text;
+		}
+
+		void SetFeatureName(FeatureRef p_feature, const std::string& p_name)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureText(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::Name),
+				p_name));
+			FeatureEntity::SetEntityName(p_feature.GetGeometryHandle(), p_name);
+		}
+
+		void SetFeatureTag(FeatureRef p_feature, const std::string& p_tag)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureText(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::Tag),
+				p_tag));
+			FeatureEntity::SetEntityTag(p_feature.GetGeometryHandle(), p_tag);
+		}
+
+		std::string FeatureSourcePath(FeatureRef p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureText(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::FeatureSourcePath))).text;
+		}
+
+		void SetFeatureSourcePath(FeatureRef p_feature, const std::string& p_path)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureText(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::FeatureSourcePath),
+				p_path));
+		}
+
+		Core::ECS::Components::CTopoShape* FeatureShapeHandle(FeatureRef p_feature)
 		{
 			const ::Ecs::Entity entity = FeatureEntity::EntityOf(p_feature);
 			if (entity.isNull()) {
@@ -1627,13 +2330,13 @@ namespace MOON
 			return TopoShapePresentation::Instance().Find(entity);
 		}
 
-		void RefreshShapeDisplay(Feature const& p_feature)
+		void RefreshShapeDisplay(FeatureRef p_feature)
 		{
 			FeatureEntity::RefreshPresentation(p_feature);
 		}
 
 		void FeatureLocalPose(
-			Feature const& p_feature,
+			FeatureRef p_feature,
 			Maths::FVector3& p_position,
 			Maths::FQuaternion& p_rotation,
 			Maths::FVector3& p_scale)
@@ -1654,7 +2357,7 @@ namespace MOON
 		}
 
 		void SetFeatureLocalPose(
-			Feature const& p_feature,
+			FeatureRef p_feature,
 			const Maths::FVector3& p_position,
 			const Maths::FQuaternion& p_rotation,
 			const Maths::FVector3& p_scale)
@@ -1677,7 +2380,7 @@ namespace MOON
 			FeatureEntity::SyncAllPoses();
 		}
 
-		Maths::FVector3 FeatureWorldPosition(Feature const& p_feature)
+		Maths::FVector3 FeatureWorldPosition(FeatureRef p_feature)
 		{
 			Ecs::TransformManager const* manager = nullptr;
 			Ecs::TransformManager::Instance instance = 0;
@@ -1687,7 +2390,7 @@ namespace MOON
 			return manager->GetWorldPosition(instance);
 		}
 
-		Maths::FVector3 FeatureWorldAxis(Feature const& p_feature, int p_axis)
+		Maths::FVector3 FeatureWorldAxis(FeatureRef p_feature, int p_axis)
 		{
 			Ecs::TransformManager const* manager = nullptr;
 			Ecs::TransformManager::Instance instance = 0;
@@ -1705,121 +2408,97 @@ namespace MOON
 
 		// --------------------------------------------------------------- sketch
 
-		SketcherObj* SketcherObjectOf(Feature& p_feature)
+		FeatureRef AsSketch(FeatureRef p_feature)
 		{
-			// The sketch object belongs to the SketcherFeature itself; only a sketch has one.
-			if (auto* sketch = dynamic_cast<SketcherFeature*>(&p_feature)) {
-				return sketch->getSketcherObj();
-			}
-			return nullptr;
-		}
-
-		Feature* AsSketch(Feature* p_feature)
-		{
-			return dynamic_cast<SketcherFeature*>(p_feature) != nullptr
+			return p_feature && IsType(p_feature, "SketcherFeature")
 				? p_feature
-				: nullptr;
+				: FeatureRef{};
 		}
 
-		SketcherObj* SketchObjectUnder(Feature& p_feature)
+		void SetProfile(FeatureRef p_feature, FeatureRef p_profile)
 		{
-			// A sketch is its own object; a profile-based feature reports the sketch its profile
-			// link names.
-			if (auto* sketch = dynamic_cast<SketcherFeature*>(&p_feature)) {
-				return sketch->getSketcherObj();
-			}
-			if (auto* profile = dynamic_cast<FeatureBaseProfile*>(&p_feature)) {
-				if (SketcherFeature* sketch = profile->getProfile()) {
-					return sketch->getSketcherObj();
-				}
-			}
-			return nullptr;
-		}
-
-		void SetProfile(Feature& p_feature, Feature* p_profile)
-		{
-			if (auto* profile = dynamic_cast<FeatureBaseProfile*>(&p_feature)) {
-				profile->setProfile(dynamic_cast<SketcherFeature*>(p_profile));
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureLink(
+				p_feature.GetGeometryHandle(),
+				static_cast<uint32_t>(
+					FeatureParameters::FeaturePropertyId::Profile),
+				p_profile.GetGeometryHandle()));
 		}
 
 		// -------------------------------------------------------------- revolve
 
-		float RevolveAngle(Feature const& p_feature)
+		float RevolveAngle(FeatureRef p_feature)
 		{
-			if (auto const* revolve = dynamic_cast<RevolveFeature const*>(&p_feature)) {
-				return revolve->angle;
-			}
-			return 90.0f;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::RevolveAngle))).value;
+			return static_cast<float>(value);
 		}
 
-		void SetRevolveAngle(Feature& p_feature, float p_angle)
+		void SetRevolveAngle(FeatureRef p_feature, float p_angle)
 		{
-			if (auto* revolve = dynamic_cast<RevolveFeature*>(&p_feature)) {
-				revolve->angle = p_angle;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureFloat(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::RevolveAngle), static_cast<double>(p_angle)));
 		}
 
-		int RevolveAddSubType(Feature const& p_feature)
+		int RevolveAddSubType(FeatureRef p_feature)
 		{
-			if (auto const* revolve = dynamic_cast<RevolveFeature const*>(&p_feature)) {
-				return revolve->addSubType;
-			}
-			return 0;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::RevolveAddSubType))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetRevolveAddSubType(Feature& p_feature, int p_add_sub_type)
+		void SetRevolveAddSubType(FeatureRef p_feature, int p_add_sub_type)
 		{
-			if (auto* revolve = dynamic_cast<RevolveFeature*>(&p_feature)) {
-				revolve->addSubType = p_add_sub_type;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::RevolveAddSubType), p_add_sub_type));
 		}
 
-		int RevolveAxisType(Feature const& p_feature)
+		int RevolveAxisType(FeatureRef p_feature)
 		{
-			if (auto const* revolve = dynamic_cast<RevolveFeature const*>(&p_feature)) {
-				return revolve->axisType;
-			}
-			return 0;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::RevolveAxisType))).value;
+			return static_cast<int>(value);
 		}
 
-		void SetRevolveAxisType(Feature& p_feature, int p_axis_type)
+		void SetRevolveAxisType(FeatureRef p_feature, int p_axis_type)
 		{
-			if (auto* revolve = dynamic_cast<RevolveFeature*>(&p_feature)) {
-				revolve->axisType = p_axis_type;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureInt(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::RevolveAxisType), p_axis_type));
 		}
 
-		bool RevolveReverse(Feature const& p_feature)
+		bool RevolveReverse(FeatureRef p_feature)
 		{
-			if (auto const* revolve = dynamic_cast<RevolveFeature const*>(&p_feature)) {
-				return revolve->reverse;
-			}
-			return false;
+			GeometryService& geometry = GeometryService::Get();
+			const double value = geometry.TakeResult(geometry.GetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::RevolveReverse))).value;
+			return value != 0.0;
 		}
 
-		void SetRevolveReverse(Feature& p_feature, bool p_reverse)
+		void SetRevolveReverse(FeatureRef p_feature, bool p_reverse)
 		{
-			if (auto* revolve = dynamic_cast<RevolveFeature*>(&p_feature)) {
-				revolve->reverse = p_reverse;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureBool(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::RevolveReverse), p_reverse));
 		}
 
-		Maths::FVector3 RevolveOrigin(Feature const& p_feature)
+		Maths::FVector3 RevolveOrigin(FeatureRef p_feature)
 		{
-			if (auto const* revolve = dynamic_cast<RevolveFeature const*>(&p_feature)) {
-				return VectorFrom(revolve->origin);
-			}
-			return Maths::FVector3(0.0f, 0.0f, 0.0f);
+			GeometryService& geometry = GeometryService::Get();
+			return geometry.TakeResult(geometry.GetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::RevolveOrigin))).point;
 		}
 
-		void SetRevolveOrigin(Feature& p_feature, const Maths::FVector3& p_origin)
+		void SetRevolveOrigin(FeatureRef p_feature, const Maths::FVector3& p_origin)
 		{
-			if (auto* revolve = dynamic_cast<RevolveFeature*>(&p_feature)) {
-				revolve->origin[0] = p_origin.x;
-				revolve->origin[1] = p_origin.y;
-				revolve->origin[2] = p_origin.z;
-			}
+			GeometryService& geometry = GeometryService::Get();
+			geometry.ReleaseResult(geometry.SetFeatureVector(
+				p_feature.GetGeometryHandle(), static_cast<uint32_t>(FeatureParameters::FeaturePropertyId::RevolveOrigin), p_origin));
 		}
 	}
 }

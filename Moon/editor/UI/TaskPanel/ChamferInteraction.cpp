@@ -39,10 +39,11 @@ namespace MOON
 		mPreviewOption.useDomainColor = false;
 	}
 
-	ChamferInteraction::ChamferInteraction(Feature* p_feature)
+	ChamferInteraction::ChamferInteraction(FeatureRef p_feature)
 		: ShapeHelper(p_feature)
 		, m_feature(p_feature)
 	{
+		m_size = p_feature ? FeatureOps::ChamferSize(p_feature) : 0.0;
 		mPreviewOption.isTransparent = false;
 		mPreviewOption.isBlend = true;
 		mPreviewOption.useDomainColor = false;
@@ -91,7 +92,7 @@ namespace MOON
 		m_handle2 = nullptr;
 	}
 
-	Feature* ChamferInteraction::GetFeature()
+	FeatureRef ChamferInteraction::GetFeature()
 	{
 		return m_feature;
 	}
@@ -132,8 +133,9 @@ namespace MOON
 		m_onEdgesChanged = std::move(p_callback);
 	}
 
-	void ChamferInteraction::onSelectEdge(const std::vector<Part::TopoShape>& p_edge)
+	void ChamferInteraction::onSelectEdge(const PickReference& p_edge)
 	{
+		(void)p_edge;
 		// The picked edge is added to the chamfer, which is the same thing the panel's "Add from
 		// Selection" button does with the selection - without the extra click, since a pick is
 		// exactly what the user means by it. While the operation is only offered there is no
@@ -142,19 +144,19 @@ namespace MOON
 		{
 			return;
 		}
-		Feature* base = nullptr;
+		FeatureRef base;
 		std::vector<std::string> picked;
 		if (!ViewTool::getSelectedBasedFeature(base, picked) || base == nullptr)
 		{
 			return;
 		}
-		if (base != m_feature->getBaseFeature())
+		if (FeatureRef(base) != FeatureOps::BaseFeature(m_feature))
 		{
 			// A chamfer runs along edges of the one shape it is built on: an edge of another
 			// feature is not something it could carry.
 			return;
 		}
-		std::vector<std::string> references = m_feature->getSubValues();
+		std::vector<std::string> references = FeatureOps::SubValues(m_feature);
 		for (const std::string& reference : picked)
 		{
 			if (reference.rfind("Edge_", 0) != 0)
@@ -166,16 +168,16 @@ namespace MOON
 				references.push_back(reference);
 			}
 		}
-		if (references.size() == m_feature->getSubValues().size())
+		if (references.size() == FeatureOps::SubValues(m_feature).size())
 		{
 			return;  // nothing new was selected
 		}
 		// The mapped names stay with their reference: the ones already there are kept, the new
 		// edges start without any and are resolved - and named - on the next build.
-		std::vector<std::vector<std::string>> names = m_feature->getReferenceNames();
+		std::vector<std::vector<std::string>> names = FeatureOps::ReferenceNames(m_feature);
 		names.resize(references.size());
-		m_feature->setSubValues(references);
-		m_feature->setReferenceNames(names);
+		FeatureOps::SetSubValues(m_feature, references);
+		FeatureOps::SetReferenceNames(m_feature, names);
 		// The list first, the preview second: that is the order the panel's own button path has,
 		// and it leaves the list right even if the kernel refuses the new edge.
 		if (m_onEdgesChanged)
@@ -185,9 +187,9 @@ namespace MOON
 		UpdatePreview();
 	}
 
-	void ChamferInteraction::Attach(const Part::TopoShape& p_edge)
+	void ChamferInteraction::Attach(const PickReference& p_pick)
 	{
-		if (p_edge.isNull())
+		if (!p_pick.isValid())
 		{
 			return;
 		}
@@ -196,7 +198,7 @@ namespace MOON
 		// arrows belong, and nothing is shown of it until the user starts one.
 		if (m_feature == nullptr)
 		{
-			Feature* baseFeature = nullptr;
+			FeatureRef baseFeature;
 			std::vector<std::string> subValues;
 			if (!ViewTool::getSelectedBasedFeature(baseFeature, subValues) || baseFeature == nullptr)
 			{
@@ -207,28 +209,11 @@ namespace MOON
 			{
 				m_feature = FeatureOps::Create("ChamferFeature", "Chamfer", "Chamfer", 0);
 				m_createdFeature = true;
-				m_feature->setBaseFeature(baseFeature);
-				m_feature->setSubValues(subValues);
-				FeatureOps::SetChamferUseAllEdges(*m_feature, false);
+				FeatureOps::SetBaseFeature(m_feature, baseFeature);
+				FeatureOps::SetSubValues(m_feature, subValues);
+				FeatureOps::SetChamferUseAllEdges(m_feature, false);
 				setFeature(m_feature);
 				setGenerateShapeName("ChamferShape");
-
-				const Part::TopoShape baseShape = m_feature->getBaseTopoShape();
-				const Geometry::GeometryResult diagonalResult
-					= GeometryService::Get().MeasureShape(
-						baseShape.getShape(), Geometry::ShapeMeasureKind::BoxDiagonal);
-				const double diagonal = diagonalResult.ok ? diagonalResult.value : 0.0;
-				// The identity value, like a fillet of no radius: a chamfer of no size is the shape
-				// as it already is. Nothing is previewed yet, and the size the first drag reaches
-				// is what it starts from - so it grows out of the original edge instead of
-				// appearing at some size chosen for the user.
-				FeatureOps::SetChamferLen(*m_feature, static_cast<float>(diagonal * 0.01));
-				// Never zero: a chamfer of nothing is not something the kernel can build, and a
-				// threshold of zero would let it be asked for.
-				m_minBuildSize = std::max(static_cast<double>(FeatureOps::ChamferLen(*m_feature)), kSmallestSize);
-				// The second size is the panel's to set: it is only read by the two-distances
-				// type, and the feature brings its own default for it.
-				FeatureOps::SetChamferSize(*m_feature, 0.0f);
 			}
 			catch (const Standard_Failure& e)
 			{
@@ -239,10 +224,28 @@ namespace MOON
 				CORE_ERROR("[ChamferInteraction] {0}", e.what());
 			}
 		}
-		if (m_feature != nullptr && placeHandles())
+		if (m_feature == nullptr)
 		{
-			SetVisible(true);
+			return;
 		}
+		const FeatureRef feature = m_feature;
+		const bool created = m_createdFeature;
+		const Geometry::GeometryResultHandle query
+			= GeometryService::Get().QueryEdgeDressupPlacement(feature.GetGeometryHandle());
+		m_placeQuery.WhenReady(query, [this, feature, created](AsyncGeometryResult p_async) {
+			if (!p_async.ok || !p_async.result.ok || m_feature != feature) {
+				return;
+			}
+			if (created) {
+				// The identity value, like a fillet of no radius: a chamfer of no size is the
+				// shape as it already is. Nothing is previewed yet, and the size the first drag
+				// reaches is what it starts from.
+				applyMetricDefaults(p_async.result, true);
+			}
+			if (applyPlacement(p_async.result)) {
+				SetVisible(true);
+			}
+		});
 	}
 
 	void ChamferInteraction::Begin()
@@ -258,17 +261,14 @@ namespace MOON
 		// The size is what the drag has already reached (set by setSizeFrom before this runs), so
 		// the result grows from the edge the user picked. A chamfer opened from the task bar, or
 		// edited after being built, brought its own size instead.
-		if (FeatureOps::ChamferSize(*m_feature) <= 0.0)
+		if (m_size <= 0.0)
 		{
-			FeatureOps::SetChamferSize(*m_feature, static_cast<float>(kSmallestSize));
+			FeatureOps::SetChamferSize(m_feature, static_cast<float>(kSmallestSize));
+			m_size = kSmallestSize;
 		}
 		// A chamfer that already exists has no arrows yet - the edit path opens on it without a
-		// pick to attach to - and one offered on a pick got them in Attach already. Placing them
-		// again is idempotent: same edge, same directions, the size the feature holds.
-		if (placeHandles())
-		{
-			SetVisible(true);
-		}
+		// pick to attach to - and one offered on a pick gets them from Attach's async query.
+		requestPlacement(true);
 		m_started = true;
 		chamferByCurrentSize();
 		if (m_onBegin)
@@ -289,14 +289,14 @@ namespace MOON
 
 	void ChamferInteraction::Abort()
 	{
+		m_placeQuery.Cancel();
 		if (m_feature != nullptr)
 		{
 			clearPreviewShape();
 			if (m_createdFeature)
 			{
-				FeatureEntity::RemoveFromScene(*m_feature);
 				setFeature(nullptr);
-				delete m_feature;
+				FeatureEntity::Destroy(m_feature);
 				m_createdFeature = false;
 			}
 			m_feature = nullptr;
@@ -327,7 +327,10 @@ namespace MOON
 		{
 			if (m_feature != nullptr)
 			{
-				FeatureOps::SetChamferSize(*m_feature, static_cast<float>(p_handle->getLength() * m_sizePerUnit));
+				const float size = static_cast<float>(
+					p_handle->getLength() * m_sizePerUnit);
+				FeatureOps::SetChamferSize(m_feature, size);
+				m_size = size;
 			}
 			Begin();
 			return;
@@ -336,9 +339,12 @@ namespace MOON
 		{
 			return;
 		}
-		FeatureOps::SetChamferSize(*m_feature, static_cast<float>(p_handle->getLength() * m_sizePerUnit));
+		const float size = static_cast<float>(
+			p_handle->getLength() * m_sizePerUnit);
+		FeatureOps::SetChamferSize(m_feature, size);
+		m_size = size;
 		// The other arrow is the same size on the other side of the edge.
-		const float travel = static_cast<float>(FeatureOps::ChamferSize(*m_feature) / m_sizePerUnit);
+		const float travel = static_cast<float>(size / m_sizePerUnit);
 		if (p_handle == m_handle1 && m_handle2 != nullptr)
 		{
 			m_handle2->setLength(travel);
@@ -360,8 +366,10 @@ namespace MOON
 		{
 			return;
 		}
-		FeatureOps::SetChamferSize(*m_feature, static_cast<float>(p_size));
-		const float travel = static_cast<float>(FeatureOps::ChamferSize(*m_feature) / m_sizePerUnit);
+		const float size = static_cast<float>(p_size);
+		FeatureOps::SetChamferSize(m_feature, size);
+		m_size = size;
+		const float travel = static_cast<float>(size / m_sizePerUnit);
 		if (m_handle1 != nullptr)
 		{
 			m_handle1->setLength(travel);
@@ -374,7 +382,7 @@ namespace MOON
 
 	double ChamferInteraction::GetSize() const
 	{
-		return m_feature != nullptr ? FeatureOps::ChamferSize(*m_feature) : 0.0;
+		return m_size;
 	}
 
 	void ChamferInteraction::UpdatePreview()
@@ -391,86 +399,74 @@ namespace MOON
 		{
 			return false;
 		}
-		if (static_cast<double>(FeatureOps::ChamferSize(*m_feature)) < m_minBuildSize)
+		if (m_size < m_minBuildSize)
 		{
 			// The identity state: nothing is chamfered, so the shape the user already sees is the
 			// right answer. Asking the kernel for a chamfer of nothing only produces errors.
 			clearPreviewShape();
 			return false;
 		}
-		// A size can still be too large for the edge it runs along. execute() only touches the
-		// shape when it succeeds, so trying smaller ones leaves the last valid result in place.
-		int shrinkGuards = 0;
-		while (FeatureOps::ChamferSize(*m_feature) > m_minBuildSize * 0.5f && !FeatureOps::Execute(*m_feature))
-		{
-			FeatureOps::SetChamferSize(*m_feature, FeatureOps::ChamferSize(*m_feature) * 0.5f);
-			if (++shrinkGuards > 6)
-			{
-				break;
-			}
-		}
-		if (shrinkGuards > 6 || FeatureOps::ChamferSize(*m_feature) < m_minBuildSize * 0.5f)
-		{
-			return false;
-		}
 		previewShape();
 		return true;
 	}
 
-	bool ChamferInteraction::placeHandles()
+	void ChamferInteraction::applyMetricDefaults(
+		const Geometry::GeometryResult& p_result, bool p_zeroSize)
+	{
+		if (m_feature == nullptr || p_result.values.size() < 2) {
+			return;
+		}
+		const double diagonal = p_result.values[0];
+		FeatureOps::SetChamferLen(m_feature, static_cast<float>(diagonal * 0.01));
+		// Never zero: a chamfer of nothing is not something the kernel can build, and a
+		// threshold of zero would let it be asked for.
+		m_minBuildSize = std::max(diagonal * 0.01, kSmallestSize);
+		const double size = p_zeroSize ? 0.0 : diagonal * kDefaultSizeShare;
+		FeatureOps::SetChamferSize(m_feature, static_cast<float>(size));
+		m_size = size;
+	}
+
+	void ChamferInteraction::requestPlacement(bool p_showWhenReady)
+	{
+		if (m_feature == nullptr) {
+			return;
+		}
+		ensureHandles();
+		const FeatureRef feature = m_feature;
+		const Geometry::GeometryResultHandle query
+			= GeometryService::Get().QueryEdgeDressupPlacement(feature.GetGeometryHandle());
+		m_placeQuery.WhenReady(query, [this, feature, p_showWhenReady](AsyncGeometryResult p_async) {
+			if (!p_async.ok || !p_async.result.ok || m_feature != feature) {
+				return;
+			}
+			if (applyPlacement(p_async.result) && p_showWhenReady) {
+				SetVisible(true);
+			}
+		});
+	}
+
+	bool ChamferInteraction::applyPlacement(const Geometry::GeometryResult& p_result)
 	{
 		ensureHandles();
 		if (m_feature == nullptr)
 		{
 			return false;
 		}
-		// Resolving the edge and the two faces next to it goes through geometry backend queries,
-		// which rethrow their failures; a chamfer whose edges no longer resolve is still an object
-		// the user can open, so the whole placement is guarded - a task without arrows is worse
-		// than one without a preview, but an exception out of here ends the application.
-		try
+		if (p_result.points.size() < 2 || p_result.directions.size() < 2)
 		{
-			Part::TopoShape baseShape = m_feature->getBaseTopoShape();
-			const std::vector<Part::TopoShape> edges = m_feature->getBaseTopoEdgeShapes();
-			if (edges.empty() || edges[0].isNull())
-			{
-				return false;
-			}
-			Part::TopoShape edge = edges[0];
-			// A failed query means no handles rather than an exception out of here.
-			const Geometry::GeometryResult adjacent
-				= GeometryService::Get().QueryAdjacentFacesFromEdge(
-					edge.getShape(), baseShape.getShape());
-			if (!adjacent.ok || adjacent.shapes.size() != 2)
-			{
-				return false;
-			}
-			const Geometry::GeometryResult props1 = GeometryService::Get().QueryDraggerPlacement(
-				edge.getShape(), adjacent.shapes[0].getShape());
-			const Geometry::GeometryResult props2 = GeometryService::Get().QueryDraggerPlacement(
-				edge.getShape(), adjacent.shapes[1].getShape());
-			if (!props1.ok || !props2.ok)
-			{
-				return false;
-			}
-			// The arrows stand where the chamfer face meets each of the two faces next to
-			// the edge; the feature's row is where that is remembered, so a reopened
-			// document puts the same handles back (see FeatureOps::ChamferOrigin1).
-			FeatureOps::SetChamferOrigin1(*m_feature, props1.point);
-			FeatureOps::SetChamferDir1(*m_feature, props1.direction);
-			FeatureOps::SetChamferOrigin2(*m_feature, props2.point);
-			FeatureOps::SetChamferDir2(*m_feature, props2.direction);
-		}
-		catch (const Standard_Failure& e)
-		{
-			CORE_ERROR("[ChamferInteraction] {0}", e.GetMessageString());
 			return false;
 		}
-		catch (const std::exception& e)
-		{
-			CORE_ERROR("[ChamferInteraction] {0}", e.what());
-			return false;
-		}
+		const Maths::FVector3 origin1 = p_result.points[0];
+		const Maths::FVector3 dir1 = p_result.directions[0];
+		const Maths::FVector3 origin2 = p_result.points[1];
+		const Maths::FVector3 dir2 = p_result.directions[1];
+		// The arrows stand where the chamfer face meets each of the two faces next to
+		// the edge; the feature's row is where that is remembered, so a reopened
+		// document puts the same handles back (see FeatureOps::ChamferOrigin1).
+		FeatureOps::SetChamferOrigin1(m_feature, origin1);
+		FeatureOps::SetChamferDir1(m_feature, dir1);
+		FeatureOps::SetChamferOrigin2(m_feature, origin2);
+		FeatureOps::SetChamferDir2(m_feature, dir2);
 		// No extra world scale: the arrows are sized to a fixed number of pixels by the widget
 		// itself (see AxisTranslationWidget::onUpdate), and scaling their geometry by a share of
 		// the model's size on top of that made them small and different from model to model.
@@ -479,23 +475,19 @@ namespace MOON
 		// meets that face is exactly the size away from the edge (m_sizePerUnit, see the header).
 		m_handle1->setUpScale(1.0f);
 		m_handle2->setUpScale(1.0f);
-		const Maths::FVector3 origin1 = FeatureOps::ChamferOrigin1(*m_feature);
-		const Maths::FVector3 dir1 = FeatureOps::ChamferDir1(*m_feature);
-		const Maths::FVector3 origin2 = FeatureOps::ChamferOrigin2(*m_feature);
-		const Maths::FVector3 dir2 = FeatureOps::ChamferDir2(*m_feature);
 		m_handle1->setUpOrigin(origin1.x, origin1.y, origin1.z);
 		m_handle1->setUpDir(dir1.x, dir1.y, dir1.z);
 		m_handle2->setUpOrigin(origin2.x, origin2.y, origin2.z);
 		m_handle2->setUpDir(dir2.x, dir2.y, dir2.z);
-		m_handle1->setLength(static_cast<float>(FeatureOps::ChamferSize(*m_feature) / m_sizePerUnit));
-		m_handle2->setLength(static_cast<float>(FeatureOps::ChamferSize(*m_feature) / m_sizePerUnit));
+		m_handle1->setLength(static_cast<float>(m_size / m_sizePerUnit));
+		m_handle2->setLength(static_cast<float>(m_size / m_sizePerUnit));
 		return true;
 	}
 
 	bool ChamferInteraction::buildFeature()
 	{
 		// Opened from the task bar: the edges are whatever the viewport has selected.
-		Feature* baseFeature = nullptr;
+		FeatureRef baseFeature;
 		std::vector<std::string> subValues;
 		if (!ViewTool::getSelectedBasedFeature(baseFeature, subValues) || baseFeature == nullptr)
 		{
@@ -506,19 +498,22 @@ namespace MOON
 		{
 			m_feature = FeatureOps::Create("ChamferFeature", "Chamfer", "Chamfer", 0);
 			m_createdFeature = true;
-			m_feature->setBaseFeature(baseFeature);
-			m_feature->setSubValues(subValues);
+			FeatureOps::SetBaseFeature(m_feature, baseFeature);
+			FeatureOps::SetSubValues(m_feature, subValues);
 			setFeature(m_feature);
 			setGenerateShapeName("ChamferShape");
 
-			const Part::TopoShape baseShape = m_feature->getBaseTopoShape();
+			const Part::TopoShape baseShape = FeatureOps::BaseWorldShape(m_feature);
 			const Geometry::GeometryResult diagonalResult
-				= GeometryService::Get().MeasureShape(
-					baseShape.getShape(), Geometry::ShapeMeasureKind::BoxDiagonal);
+				= GeometryService::Get().TakeResult(
+					GeometryService::Get().MeasureShape(
+						baseShape.getShape(), Geometry::ShapeMeasureKind::BoxDiagonal));
 			const double diagonal = diagonalResult.ok ? diagonalResult.value : 0.0;
-			FeatureOps::SetChamferLen(*m_feature, static_cast<float>(diagonal * 0.01));
-			m_minBuildSize = std::max(static_cast<double>(FeatureOps::ChamferLen(*m_feature)), kSmallestSize);
-			FeatureOps::SetChamferSize(*m_feature, static_cast<float>(diagonal * kDefaultSizeShare));
+			FeatureOps::SetChamferLen(m_feature, static_cast<float>(diagonal * 0.01));
+			m_minBuildSize = std::max(diagonal * 0.01, kSmallestSize);
+			const double initialSize = diagonal * kDefaultSizeShare;
+			FeatureOps::SetChamferSize(m_feature, static_cast<float>(initialSize));
+			m_size = initialSize;
 		}
 		catch (const Standard_Failure& e)
 		{

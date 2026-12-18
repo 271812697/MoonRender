@@ -410,10 +410,10 @@ namespace MOON {
 			// Modelling reads the pose cache on the features; refresh it from the rows before
 			// anything is rebuilt (a body move changes the world pose of its features, too).
 			FeatureEntity::SyncAllPoses();
-			if (Feature* feature = FeatureOps::FeatureOfEntity(m_entity)) {
+			if (FeatureRef feature = FeatureOps::FeatureOfEntity(m_entity)) {
 				CORE_INFO(
 					"[Feature] {0}: transform changed, rebuilding the features on top of it",
-					feature->GetName());
+					FeatureOps::FeatureName(feature));
 				FeatureBody::Active()->populateFeature(feature);
 			}
 		}

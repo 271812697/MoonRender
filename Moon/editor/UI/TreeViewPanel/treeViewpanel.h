@@ -4,6 +4,7 @@
 #include <QStandardItem>
 
 #include <Ecs/Entity.h>
+#include "feature/FeatureRef.h"
 
 namespace MOON {
 	class TreeViewPanel;
@@ -40,7 +41,7 @@ namespace MOON {
 		void setSelectEntity(::Ecs::Entity entity);
 		void itemHovered(::Ecs::Entity entity);   // 悬浮
 		void itemLeave(::Ecs::Entity entity);
-		void selectFeature(void* feature);
+		void selectFeature(quint64 featureHandle);
 	public slots:
 		void updateTreeViewSceneRoot();
 		// 外部调用：根据 Entity 高亮 TreeView 项
@@ -66,7 +67,7 @@ namespace MOON {
 		bool canDeleteEntity(::Ecs::Entity p_entity) const;
 		void deleteEntity(::Ecs::Entity p_entity);
 		/** Deletes a feature together with every feature built on top of it. */
-		void deleteFeatureChain(Feature* p_feature);
+		void deleteFeatureChain(FeatureRef p_feature);
 		/** Takes what was selected out of the selection and the property panel when
 		 * the actors behind it are gone. */
 		void refreshSelectionAfterRemoval();

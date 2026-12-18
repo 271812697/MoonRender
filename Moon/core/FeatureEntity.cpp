@@ -4,6 +4,7 @@
 #include "core/geometry/GeometryCompletion.h"
 #include "core/geometry/GeometryService.h"
 #include "core/geometry/GeometryTessellation.h"
+#include "feature/FeatureSnapshot.h"
 #include "core/JobSystem.h"
 #include "core/component/CTopoShape.h"
 #include "core/component/TopoShapePresentation.h"
@@ -31,6 +32,7 @@
 
 #include <TopoShape.h>
 #include <Tools.h>
+#include <base/Matrix.h>
 
 #include <BRep_Tool.hxx>
 #include <TopExp.hxx>
@@ -61,6 +63,37 @@ namespace MOON
 		/** Protects the scene, ECS rows, FeatureManager and presentation maps (see
 		 * FeatureEntity::SceneLock). Recursive: a guarded call may enter another one. */
 		std::recursive_mutex g_sceneMutex;
+
+		/** The pose cache last sent to the backend for a feature handle. SyncPose compares the
+		 * entity's row against this and only records a SetFeatureTransform command when it
+		 * changed; the model's transform cache is never written by the editor thread. */
+		struct PoseSnapshot
+		{
+			Maths::FMatrix4 localMatrix = Maths::FMatrix4::Identity;
+			Maths::FVector3 localPosition{ 0.0f, 0.0f, 0.0f };
+			Maths::FVector3 worldPosition{ 0.0f, 0.0f, 0.0f };
+			Maths::FVector3 worldForward{ 0.0f, 0.0f, -1.0f };
+			Maths::FVector3 worldRight{ 1.0f, 0.0f, 0.0f };
+			Maths::FVector3 worldUp{ 0.0f, 1.0f, 0.0f };
+
+			bool operator==(const PoseSnapshot& p_other) const
+			{
+				for (int i = 0; i < 16; ++i) {
+					if (localMatrix.data[i] != p_other.localMatrix.data[i]) {
+						return false;
+					}
+				}
+				const auto same = [](const Maths::FVector3& p_a, const Maths::FVector3& p_b) {
+					return p_a.x == p_b.x && p_a.y == p_b.y && p_a.z == p_b.z;
+				};
+				return same(localPosition, p_other.localPosition)
+					&& same(worldPosition, p_other.worldPosition)
+					&& same(worldForward, p_other.worldForward)
+					&& same(worldRight, p_other.worldRight)
+					&& same(worldUp, p_other.worldUp);
+			}
+		};
+		std::unordered_map<uint64_t, PoseSnapshot> g_poseSnapshots;
 	}
 
 	namespace FeatureEntity
@@ -75,20 +108,28 @@ namespace MOON
 			g_sceneMutex.unlock();
 		}
 
-		::Ecs::Entity EntityOf(Feature const& p_feature)
+		::Ecs::Entity EntityOf(FeatureRef p_feature)
 		{
 			SceneLock lock;
-			return EcsContext::Instance().GetFeatureManager().FindEntity(&p_feature);
+			return EcsContext::Instance().GetFeatureManager().FindEntity(
+				p_feature.GetGeometryHandle());
 		}
 
-		Feature* FeatureOfEntity(::Ecs::Entity p_entity)
+		::Ecs::Entity EntityOf(Geometry::FeatureHandle p_feature)
+		{
+			SceneLock lock;
+			return EcsContext::Instance().GetFeatureManager().FindEntity(p_feature);
+		}
+
+		FeatureRef FeatureOfEntity(::Ecs::Entity p_entity)
 		{
 			SceneLock lock;
 			if (p_entity.isNull())
 			{
-				return nullptr;
+				return FeatureRef{};
 			}
-			return EcsContext::Instance().GetFeatureManager().Find(p_entity);
+			return FeatureRef(
+				EcsContext::Instance().GetFeatureManager().FindHandle(p_entity));
 		}
 
 		Ecs::Scene* CurrentScene()
@@ -101,7 +142,11 @@ namespace MOON
 			return GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
 		}
 
-		::Ecs::Entity Create(Feature& p_feature)
+		::Ecs::Entity Create(
+			Geometry::FeatureHandle p_feature,
+			const std::string& p_name,
+			const std::string& p_tag,
+			FeatureBody* p_body)
 		{
 			SceneLock lock;
 			::Ecs::Entity existing = EntityOf(p_feature);
@@ -122,30 +167,27 @@ namespace MOON
 
 			Core::Engine& engine = context.engine;
 			::Ecs::Entity const entity
-				= engine.CreateEntity(p_feature.GetName(), p_feature.GetTag());
+				= engine.CreateEntity(p_name, p_tag);
 			scene->AddEntity(entity);
-			EcsContext::Instance().GetFeatureManager().Attach(entity, &p_feature);
+			EcsContext::Instance().GetFeatureManager().Attach(entity, p_feature);
 
-			if (FeatureBody* body = p_feature.getBody())
+			if (p_body != nullptr)
 			{
-				if (::Ecs::Entity const bodyNode = body->GetEntity(); !bodyNode.isNull())
+				if (::Ecs::Entity const bodyNode = p_body->GetEntity(); !bodyNode.isNull())
 				{
 					::Ecs::SetParent(*scene, entity, bodyNode);
 				}
 			}
 
 			TopoShapePresentation::Instance().Ensure(
-				engine, *scene, entity, p_feature.GetName());
+				engine, *scene, entity, p_name);
 			GetTreeViewSync.Add(entity);
 			SyncPose(p_feature);
-			if (!p_feature.GetTopoShape().isNull())
-			{
-				RequestDiscretization(p_feature);
-			}
+			RequestDiscretization(FeatureRef(p_feature));
 			return entity;
 		}
 
-		void RemoveFromScene(Feature& p_feature)
+		void RemoveFromScene(FeatureRef p_feature)
 		{
 			SceneLock lock;
 			::Ecs::Entity const entity = EntityOf(p_feature);
@@ -169,35 +211,78 @@ namespace MOON
 			}
 		}
 
-		void Destroy(Feature* p_feature)
+		void Destroy(FeatureRef p_feature)
 		{
 			SceneLock lock;
-			if (p_feature == nullptr)
+			if (!p_feature)
 			{
 				return;
 			}
-			RemoveFromScene(*p_feature);
-			delete p_feature;
+			const Geometry::FeatureHandle handle = p_feature.GetGeometryHandle();
+			RemoveFromScene(p_feature);
+			FeatureSnapshotStore::Get().Erase(handle);
+			if (FeatureBody* const body = FeatureBody::Containing(handle))
+			{
+				body->removeFeature(handle);
+			}
+			g_poseSnapshots.erase(handle.value);
+			// The model object is owned by the backend FeatureStore; destroying it is a command.
+			if (handle)
+			{
+				try
+				{
+					GeometryService::Get().TakeOk(
+						GeometryService::Get().DestroyFeature(handle));
+				}
+				catch (const std::exception& e)
+				{
+					CORE_ERROR("[FeatureEntity] could not destroy feature: {0}", e.what());
+				}
+			}
 		}
 
 		void ClearBody(FeatureBody& p_body)
 		{
 			SceneLock lock;
-			const std::vector<Feature*> features = p_body.getFeatures();
-			for (Feature* feature : features)
+			const std::vector<Geometry::FeatureHandle> handles
+				= p_body.getFeatureHandles();
+			for (Geometry::FeatureHandle handle : handles)
 			{
-				if (feature != nullptr)
+				if (handle)
 				{
-					RemoveFromScene(*feature);
+					RemoveFromScene(FeatureRef(handle));
 				}
 			}
-			for (Feature* feature : features)
+			for (Geometry::FeatureHandle handle : handles)
 			{
-				delete feature;
+				if (!handle)
+				{
+					continue;
+				}
+				p_body.removeFeature(handle);
+				g_poseSnapshots.erase(handle.value);
+				FeatureSnapshotStore::Get().Erase(handle);
+			}
+			// The model objects are owned by the backend FeatureStore.
+			for (Geometry::FeatureHandle handle : handles)
+			{
+				if (!handle)
+				{
+					continue;
+				}
+				try
+				{
+					GeometryService::Get().TakeOk(
+						GeometryService::Get().DestroyFeature(handle));
+				}
+				catch (const std::exception& e)
+				{
+					CORE_ERROR("[FeatureEntity] could not destroy feature: {0}", e.what());
+				}
 			}
 		}
 
-		bool IsSelfActive(Feature const& p_feature)
+		bool IsSelfActive(FeatureRef p_feature)
 		{
 			SceneLock lock;
 			::Ecs::Entity const entity = EntityOf(p_feature);
@@ -213,7 +298,7 @@ namespace MOON
 			return scene->GetManagers().GetEntityInfoManager().IsActiveSelf(entity);
 		}
 
-		bool IsActive(Feature const& p_feature)
+		bool IsActive(FeatureRef p_feature)
 		{
 			SceneLock lock;
 			::Ecs::Entity const entity = EntityOf(p_feature);
@@ -229,7 +314,7 @@ namespace MOON
 			return scene->GetManagers().GetEntityInfoManager().IsActive(entity);
 		}
 
-		void SetActive(Feature& p_feature, bool p_active)
+		void SetActive(FeatureRef p_feature, bool p_active)
 		{
 			SceneLock lock;
 			::Ecs::Entity const entity = EntityOf(p_feature);
@@ -251,10 +336,9 @@ namespace MOON
 			}
 		}
 
-		void SetName(Feature& p_feature, const std::string& p_name)
+		void SetEntityName(Geometry::FeatureHandle p_feature, const std::string& p_name)
 		{
 			SceneLock lock;
-			p_feature.SetName(p_name);
 			::Ecs::Entity const entity = EntityOf(p_feature);
 			if (entity.isNull())
 			{
@@ -271,10 +355,9 @@ namespace MOON
 			}
 		}
 
-		void SetTag(Feature& p_feature, const std::string& p_tag)
+		void SetEntityTag(Geometry::FeatureHandle p_feature, const std::string& p_tag)
 		{
 			SceneLock lock;
-			p_feature.SetTag(p_tag);
 			::Ecs::Entity const entity = EntityOf(p_feature);
 			if (entity.isNull())
 			{
@@ -291,41 +374,125 @@ namespace MOON
 			}
 		}
 
-		void SyncPose(Feature& p_feature)
+		bool NameOf(FeatureRef p_feature, std::string& p_name)
 		{
 			SceneLock lock;
-			p_feature.transform.Reset();
-			::Ecs::Entity const entity = EntityOf(p_feature);
+			const ::Ecs::Entity entity = EntityOf(p_feature);
 			if (entity.isNull())
 			{
-				return;
+				return false;
 			}
-			Ecs::Scene* scene = CurrentScene();
+			Ecs::Scene* const scene = CurrentScene();
 			if (scene == nullptr)
 			{
-				return;
+				return false;
 			}
-			Ecs::TransformManager& transforms = scene->GetManagers().GetTransformManager();
-			if (!transforms.HasComponent(entity))
+			::Ecs::EntityInfoManager const& infos
+				= scene->GetManagers().GetEntityInfoManager();
+			if (!infos.HasComponent(entity))
+			{
+				return false;
+			}
+			p_name = infos.GetName(entity);
+			return true;
+		}
+
+		bool TagOf(FeatureRef p_feature, std::string& p_tag)
+		{
+			SceneLock lock;
+			const ::Ecs::Entity entity = EntityOf(p_feature);
+			if (entity.isNull())
+			{
+				return false;
+			}
+			Ecs::Scene* const scene = CurrentScene();
+			if (scene == nullptr)
+			{
+				return false;
+			}
+			::Ecs::EntityInfoManager const& infos
+				= scene->GetManagers().GetEntityInfoManager();
+			if (!infos.HasComponent(entity))
+			{
+				return false;
+			}
+			p_tag = infos.GetTag(entity);
+			return true;
+		}
+
+		void SyncPose(FeatureRef p_feature)
+		{
+			SceneLock lock;
+			const Geometry::FeatureHandle handle = p_feature.GetGeometryHandle();
+			if (!handle)
 			{
 				return;
 			}
-			const Ecs::TransformManager::Instance instance = transforms.GetInstance(entity);
-			p_feature.transform.SetLocalMatrix(transforms.GetLocalMatrix(instance));
-			p_feature.transform.SetLocalPosition(transforms.GetLocalPosition(instance));
-			p_feature.transform.SetWorldPose(
-				transforms.GetWorldPosition(instance),
-				transforms.GetWorldForward(instance),
-				transforms.GetWorldRight(instance),
-				transforms.GetWorldUp(instance));
+			PoseSnapshot snapshot;
+			::Ecs::Entity const entity = EntityOf(handle);
+			if (!entity.isNull())
+			{
+				if (Ecs::Scene* scene = CurrentScene())
+				{
+					Ecs::TransformManager const& transforms
+						= scene->GetManagers().GetTransformManager();
+					if (transforms.HasComponent(entity))
+					{
+						const Ecs::TransformManager::Instance instance
+							= transforms.GetInstance(entity);
+						snapshot.localMatrix = transforms.GetLocalMatrix(instance);
+						snapshot.localPosition = transforms.GetLocalPosition(instance);
+						snapshot.worldPosition = transforms.GetWorldPosition(instance);
+						snapshot.worldForward = transforms.GetWorldForward(instance);
+						snapshot.worldRight = transforms.GetWorldRight(instance);
+						snapshot.worldUp = transforms.GetWorldUp(instance);
+					}
+				}
+			}
+			const auto existing = g_poseSnapshots.find(handle.value);
+			if (existing != g_poseSnapshots.end() && existing->second == snapshot)
+			{
+				return;
+			}
+			if (existing == g_poseSnapshots.end() && snapshot == PoseSnapshot())
+			{
+				// The backend feature cache starts at the identity pose; nothing to send.
+				g_poseSnapshots[handle.value] = snapshot;
+				return;
+			}
+			g_poseSnapshots[handle.value] = snapshot;
+			const Base::Matrix4D matrix(
+				snapshot.localMatrix.data[0], snapshot.localMatrix.data[1],
+				snapshot.localMatrix.data[2], snapshot.localMatrix.data[3],
+				snapshot.localMatrix.data[4], snapshot.localMatrix.data[5],
+				snapshot.localMatrix.data[6], snapshot.localMatrix.data[7],
+				snapshot.localMatrix.data[8], snapshot.localMatrix.data[9],
+				snapshot.localMatrix.data[10], snapshot.localMatrix.data[11],
+				snapshot.localMatrix.data[12], snapshot.localMatrix.data[13],
+				snapshot.localMatrix.data[14], snapshot.localMatrix.data[15]);
+			GeometryService::Get().SetFeatureTransform(
+				handle,
+				matrix,
+				snapshot.localPosition,
+				snapshot.worldPosition,
+				snapshot.worldForward,
+				snapshot.worldRight,
+				snapshot.worldUp);
+		}
+
+		void SyncPose(Geometry::FeatureHandle p_feature)
+		{
+			SyncPose(FeatureRef(p_feature));
 		}
 
 		void SyncPoseForEntity(::Ecs::Entity p_entity)
 		{
 			SceneLock lock;
-			if (Feature* feature = FeatureOfEntity(p_entity))
+			const Geometry::FeatureHandle handle
+				= EcsContext::Instance().GetFeatureManager().FindHandle(p_entity);
+			if (handle)
 			{
-				SyncPose(*feature);
+				SyncPose(handle);
 			}
 		}
 
@@ -338,23 +505,16 @@ namespace MOON
 				{
 					continue;
 				}
-				for (Feature* feature : body->getFeatures())
+				for (Geometry::FeatureHandle handle : body->getFeatureHandles())
 				{
-					if (feature != nullptr)
-					{
-						SyncPose(*feature);
-					}
+					SyncPose(handle);
 				}
 			}
 		}
 
-		void RefreshPresentation(Feature const& p_feature)
+		void RefreshPresentation(FeatureRef p_feature)
 		{
-			SceneLock lock;
-			if (::Ecs::Entity const entity = EntityOf(p_feature); !entity.isNull())
-			{
-				RequestDiscretization(entity);
-			}
+			RequestDiscretization(p_feature);
 		}
 	}
 }
@@ -401,6 +561,10 @@ namespace MOON
 		/** Latest requested discretization generation per entity. A job whose generation is no
 		 * longer current is dropped after it finishes tessellating (latest-wins). */
 		std::unordered_map<::Ecs::Entity, uint64_t, utils::Entity::Hasher> g_generations;
+		/** Global generation source (under SceneLock): every commit/request gets a larger value,
+		 * so a one-way recompute's commits can be compared against later editor requests and
+		 * against each other. */
+		uint64_t g_generationSequence = 0;
 		/** Hidden node names from the document, applied whenever a shape is rebuilt. */
 		std::unordered_map<::Ecs::Entity, std::vector<std::string>, utils::Entity::Hasher>
 			g_hiddenActors;
@@ -967,9 +1131,57 @@ namespace MOON
 
 		// ---- job scheduling ------------------------------------------------------------
 
-		void OnFeatureShapeCommitted(Feature& p_feature)
+		/** A feature commit command finished on the geometry thread. The committed shape copy and
+		 * the pre-allocated generation are handed to an apply job, which requests the actual
+		 * tessellation under SceneLock; the geometry thread never touches the feature/scene. */
+		void OnFeatureCommitted(
+			void*,
+			Geometry::FeatureHandle p_feature,
+			uint64_t p_entityTag,
+			uint64_t p_generation,
+			TopoDS_Shape p_shape)
 		{
-			FeatureEntity::RequestDiscretization(p_feature);
+			if (!p_feature || p_shape.IsNull())
+			{
+				return;
+			}
+			auto context = std::make_shared<System::JobSystem::Context>();
+			try
+			{
+				System::JobSystem::Execute(*context,
+					[p_feature, p_entityTag, p_generation, p_shape, context](JobDispatchArgs)
+					{
+						const FeatureEntity::SceneLock lock;
+						if (!GeometryService::Get().IsRunning())
+						{
+							return;
+						}
+						const ::Ecs::Entity entity = p_feature
+							? FeatureEntity::EntityOf(p_feature)
+							: ::Ecs::Entity::import(
+								static_cast<int32_t>(p_entityTag));
+						if (entity.isNull() || FeatureEntity::CurrentScene() == nullptr
+							|| !FeatureEntity::CurrentScene()->HasEntity(entity))
+						{
+							return;
+						}
+						const auto current = g_generations.find(entity);
+						if (current != g_generations.end()
+							&& current->second > p_generation)
+						{
+							return; // superseded by a newer commit/request
+						}
+						g_generations[entity] = p_generation;
+						GeometryService::Get().RequestTessellation(
+							p_shape,
+							static_cast<uint64_t>(entity.getId()),
+							p_generation);
+					});
+			}
+			catch (...)
+			{
+				CORE_ERROR("[FeatureEntity] could not start the tessellation request job");
+			}
 		}
 
 		/** Geometry backend finished a background tessellation. Runs on the geometry thread; the
@@ -999,6 +1211,11 @@ namespace MOON
 							|| !handle->GetScene()->HasEntity(entity)) {
 							return;
 						}
+						if (p_result->hasSourceShape)
+						{
+							handle->GetTopoShape().setShape(
+								p_result->sourceShape);
+						}
 						try {
 							ApplyResult(*handle, *p_result);
 						}
@@ -1017,33 +1234,37 @@ namespace MOON
 			}
 		}
 
-		/** Queues one background shape build for the entity's current shape. Feature entities take
-		 * the shape through FeatureManager; a preview/annotation entity falls back to its loose
-		 * shape. The build is a background command on the geometry backend; the result is installed
-		 * by a JobSystem apply job. Caller holds SceneLock. */
+		/** Queues one background shape build for the entity's current shape. A feature entity is
+		 * addressed by its FeatureHandle and the backend reads the current shape itself, so the
+		 * editor thread never dereferences the Feature; a preview/annotation entity falls back to
+		 * its loose shape. The result is installed by a JobSystem apply job. Caller holds
+		 * SceneLock. */
 		void RequestDiscretizationLocked(::Ecs::Entity p_entity)
 		{
 			if (p_entity.isNull()) {
 				return;
 			}
+			const Geometry::FeatureHandle handle
+				= EcsContext::Instance().GetFeatureManager().FindHandle(p_entity);
+			if (handle) {
+				const uint64_t generation = ++g_generationSequence;
+				g_generations[p_entity] = generation;
+				GeometryService::Get().RequestFeatureTessellation(
+					handle, static_cast<uint64_t>(p_entity.getId()), generation);
+				return;
+			}
 			// Only an OCCT shape handle is captured (reference-counted), not a TopoShape copy;
 			// it also keeps the geometry alive if the Feature is replaced or deleted meanwhile.
-			Feature* const feature
-				= EcsContext::Instance().GetFeatureManager().Find(p_entity);
 			TopoDS_Shape shape;
-			if (feature != nullptr) {
-				shape = feature->GetTopoShape().getShape();
+			// A preview/annotation entity has no FeatureManager row; its loose shape is
+			// the only one it has.
+			auto* const presentation = TopoShapePresentation::Instance().Find(p_entity);
+			if (presentation == nullptr) {
+				return;
 			}
-			else {
-				// A preview/annotation entity has no FeatureManager row; its loose shape is
-				// the only one it has.
-				auto* const handle = TopoShapePresentation::Instance().Find(p_entity);
-				if (handle == nullptr) {
-					return;
-				}
-				shape = handle->GetTopoShape().getShape();
-			}
-			const uint64_t generation = ++g_generations[p_entity];
+			shape = presentation->GetTopoShape().getShape();
+			const uint64_t generation = ++g_generationSequence;
+			g_generations[p_entity] = generation;
 			GeometryService::Get().RequestTessellation(
 				std::move(shape), static_cast<uint64_t>(p_entity.getId()), generation);
 		}
@@ -1051,14 +1272,73 @@ namespace MOON
 
 	namespace FeatureEntity
 	{
+		namespace
+		{
+			/** Runs on the geometry thread: the snapshot is a complete value copy of the
+			 * feature's parameter model, applied to the store under its own mutex. No scene
+			 * or UI state is touched here. */
+			void OnFeatureSnapshot(
+				void*, FeatureParameters::FeatureSnapshot p_snapshot)
+			{
+				FeatureSnapshotStore::Get().Apply(std::move(p_snapshot));
+			}
+		}
+
 		void Initialize()
 		{
-			Feature::SetShapeCommitCallback(&OnFeatureShapeCommitted);
+			GeometryService::Get().SetFeatureCommitHandler(&OnFeatureCommitted, nullptr);
+			GeometryService::Get().SetFeatureSnapshotHandler(&OnFeatureSnapshot, nullptr);
 			GeometryService::Get().SetTessellationHandler(
 				&OnGeometryTessellationReady, nullptr);
 		}
 
-		void RequestDiscretization(Feature& p_feature)
+		CommitToken PrepareCommit(FeatureRef p_feature)
+		{
+			SceneLock lock;
+			const ::Ecs::Entity entity = EntityOf(p_feature);
+			if (entity.isNull())
+			{
+				return {};
+			}
+			CommitToken token;
+			token.entityTag = static_cast<uint64_t>(entity.getId());
+			token.generation = ++g_generationSequence;
+			g_generations[entity] = token.generation;
+			return token;
+		}
+
+		uint64_t ReserveGeneration()
+		{
+			SceneLock lock;
+			return ++g_generationSequence;
+		}
+
+		void PreviewFeature(FeatureRef p_feature, ::Ecs::Entity p_previewEntity)
+		{
+			if (!p_feature || p_previewEntity.isNull())
+			{
+				return;
+			}
+			uint64_t generation = 0;
+			{
+				SceneLock lock;
+				generation = ReserveGeneration();
+				// The tessellation apply job receives this generation; recording it here
+				// makes the job accept this preview and drop any older one.
+				g_generations[p_previewEntity] = generation;
+			}
+			GeometryService& geometry = GeometryService::Get();
+			FeatureSnapshotStore::Get().NotePending(p_feature.GetGeometryHandle());
+			const GeometryResultHandle preview
+				= geometry.ExecuteFeaturePreview(p_feature.GetGeometryHandle());
+			geometry.RequestTessellation(
+				preview,
+				static_cast<uint64_t>(p_previewEntity.getId()),
+				generation);
+			geometry.ReleaseResult(preview);
+		}
+
+		void RequestDiscretization(FeatureRef p_feature)
 		{
 			SceneLock lock;
 			if (const ::Ecs::Entity entity = EntityOf(p_feature); !entity.isNull()) {

@@ -6,7 +6,8 @@
 #include "Sketcher/SketcherObjManager.h"
 #include "Sketcher/SketchePlane2D.h"
 #include "feature/Feature.h"
-#include "feature/SubShapeRef.h"
+#include "feature/FeatureOps.h"
+#include "core/geometry/GeometryService.h"
 #include "core/ViewTool.h"
 #include "core/log.h"
 #include "editor/Toolbar/sketchToolbar.h"
@@ -902,7 +903,7 @@ namespace MOON {
         if (scene == nullptr || !scene->HasEntity(*picked)) { return false; }
         ::Ecs::Entity const pickedEntity = *picked;
 
-        Feature* source = nullptr;
+        FeatureRef source;
         std::string reference;
         if (!ViewTool::GetEntityBasedFeature(pickedEntity, source, reference)) {
             CORE_WARN(
@@ -915,12 +916,13 @@ namespace MOON {
             CORE_WARN(
                 "[ExternalGeo] '{0}.{1}' is not a face or an edge of the feature: pick "
                 "the face or the edge itself",
-                source->GetName(),
+                FeatureOps::FeatureName(source),
                 reference);
             return false;
         }
         // The sketch's own geometry can never be a reference of itself.
-        if (source == SketcherObjManager::instance().GetCurrentActiveSketcherFeature()) {
+        if (source == FeatureRef(
+                SketcherObjManager::instance().GetCurrentActiveSketcherFeature())) {
             CORE_WARN(
                 "[ExternalGeo] '{0}' belongs to the sketch itself",
                 reference);
@@ -930,13 +932,14 @@ namespace MOON {
         // Resolved against the source as it is now. The names are not kept: what the
         // sketch stores is the projected curve, not the reference (see the note on
         // SketcherObj::addExternalGeometry).
-        std::vector<std::string> names;
-        Part::TopoShape subShape = ResolveSubShapeRef(*source, reference, names);
+        Part::TopoShape subShape = GeometryService::Get().TakeResult(
+            GeometryService::Get().ResolveFeatureSubShape(
+                source.GetGeometryHandle(), reference)).shape;
         if (subShape.isNull()) {
             CORE_WARN(
                 "[ExternalGeo] '{0}' of {1} cannot be resolved",
                 reference,
-                source->GetName());
+                FeatureOps::FeatureName(source));
             return false;
         }
 
@@ -947,7 +950,7 @@ namespace MOON {
             CORE_WARN(
                 "[ExternalGeo] '{0}' of {1} {2} to nothing",
                 reference,
-                source->GetName(),
+                FeatureOps::FeatureName(source),
                 section ? "does not cross the sketch plane, so its section comes out empty"
                         : "projects to nothing");
             return false;
@@ -961,7 +964,7 @@ namespace MOON {
                 sketch->getName(),
                 section ? "sectioned" : "projected",
                 reference,
-                source->GetName(),
+                FeatureOps::FeatureName(source),
                 count);
             return true;
         }

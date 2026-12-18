@@ -2,10 +2,14 @@
 
 namespace MOON
 {
-	void FeatureManager::Attach(::Ecs::Entity p_entity, Feature* p_feature)
+	void FeatureManager::Attach(::Ecs::Entity p_entity, Geometry::FeatureHandle p_feature)
 	{
-		if (p_entity.isNull())
+		if (p_entity.isNull() || !p_feature)
 		{
+			if (!p_entity.isNull())
+			{
+				Detach(p_entity);
+			}
 			return;
 		}
 		Detach(p_entity);
@@ -28,15 +32,15 @@ namespace MOON
 		}
 	}
 
-	Feature* FeatureManager::Find(::Ecs::Entity p_entity) const noexcept
+	Geometry::FeatureHandle FeatureManager::FindHandle(::Ecs::Entity p_entity) const noexcept
 	{
 		Instance const instance = mManager.getInstance(p_entity);
-		return instance != 0 ? At<0>(instance) : nullptr;
+		return instance != 0 ? At<0>(instance) : Geometry::FeatureHandle{};
 	}
 
-	::Ecs::Entity FeatureManager::FindEntity(Feature const* p_feature) const noexcept
+	::Ecs::Entity FeatureManager::FindEntity(Geometry::FeatureHandle p_feature) const noexcept
 	{
-		if (p_feature == nullptr)
+		if (!p_feature)
 		{
 			return {};
 		}
@@ -76,9 +80,9 @@ namespace MOON
 		return mManager.getEntities();
 	}
 
-	Feature* FeatureManager::Get(Instance p_instance) const noexcept
+	Geometry::FeatureHandle FeatureManager::GetHandle(Instance p_instance) const noexcept
 	{
-		return p_instance != 0 ? At<0>(p_instance) : nullptr;
+		return p_instance != 0 ? At<0>(p_instance) : Geometry::FeatureHandle{};
 	}
 
 	void FeatureManager::Gc(utils::EntityManager& p_entityManager) noexcept

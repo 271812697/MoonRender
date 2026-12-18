@@ -1,8 +1,8 @@
-#pragma once
+﻿#pragma once
 #include <functional>
 #include <memory>
 
-namespace Part { class TopoShape; }
+#include "core/PickReference.h"
 
 namespace MOON
 {
@@ -49,7 +49,7 @@ namespace MOON
 
 		/** Offers an operation on a picked sub-shape. Nothing is built until the user drags a
 		 * handle; the factory is kept for when that happens. */
-		void Offer(std::unique_ptr<FeatureInteraction> p_interaction, const Part::TopoShape& p_picked,
+		void Offer(std::unique_ptr<FeatureInteraction> p_interaction, const PickReference& p_picked,
 			PanelFactory p_panel);
 		/** Starts an operation straight away, the way the task bar does. */
 		void Start(std::unique_ptr<FeatureInteraction> p_interaction, PanelFactory p_panel);

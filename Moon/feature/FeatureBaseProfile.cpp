@@ -1,7 +1,6 @@
 ﻿
 #include "FeatureBaseProfile.h"
 #include "SketcherFeature.h"
-#include "Sketcher/SketcherObj.h"
 #include "core/log.h"
 namespace MOON {
 	
@@ -20,12 +19,11 @@ namespace MOON {
 	Part::TopoShape FeatureBaseProfile::getProfileFace()
 	{
 		if (mProfile) {
-			// The sketch keeps the face it produced - carrying the placement of its plane
-			// - on the sketch object, so this is one of the consumers that cannot go
-			// through Feature::getWorldTopoShape(). The pose of the sketch feature has to
-			// be applied here instead, otherwise moving a sketch would leave the pad made
-			// from it behind.
-			Part::TopoShape face = mProfile->getSketcherObj()->getDoneFaceShape();
+			// The sketch feature carries the final profile face its business side computed
+			// (SetSketchResult); the feature system never reads the sketch editing object.
+			// The pose of the sketch feature is applied here, otherwise moving a sketch
+			// would leave the pad made from it behind.
+			Part::TopoShape face = mProfile->GetProfileShape();
 			if (face.isNull()) {
 				// Without this the prism below only reports a null input, which says
 				// nothing about which sketch it came from.

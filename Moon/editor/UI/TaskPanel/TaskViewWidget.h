@@ -5,6 +5,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include "BaseTaskDialog.h"
+#include "feature/FeatureRef.h"
 namespace MOON {
     class Feature;
     class SelectionTaskLauncher;
@@ -25,7 +26,7 @@ namespace MOON {
          * is no panel, or when the panel does not edit a feature (the sketch panel
          * works on its own sketch object). A caller that is about to delete features
          * asks for this: a panel holds its feature while it is open. */
-        Feature* editingFeature() const;
+		FeatureRef editingFeature() const;
 
     signals:
         void taskOk();
@@ -35,7 +36,7 @@ namespace MOON {
         void clickOk();
         void clickApply();
         void clickCancel();
-        void onSelectedFeature(void* feature);
+        void onSelectedFeature(quint64 featureHandle);
     private:
         QVBoxLayout* m_mainLayout;
         QWidget* m_contentWidget;
@@ -48,4 +49,3 @@ namespace MOON {
         SelectionTaskLauncher* m_selectionLauncher = nullptr;
     };
 }
-

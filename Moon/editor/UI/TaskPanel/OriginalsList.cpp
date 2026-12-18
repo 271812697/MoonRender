@@ -1,4 +1,5 @@
-#include "editor/UI/TaskPanel/OriginalsList.h"
+﻿#include "editor/UI/TaskPanel/OriginalsList.h"
+#include "feature/FeatureSnapshot.h"
 
 #include "feature/Feature.h"
 #include "TopoShape.h"
@@ -12,15 +13,16 @@
 
 #include <algorithm>
 #include <string>
+#include "feature/FeatureOps.h"
 
 namespace MOON
 {
 	namespace
 	{
 		/** True when p_candidate is one of the features the transform sits on. */
-		bool isPartOfBodyBelow(Feature& p_owner, Feature* p_candidate)
+		bool isPartOfBodyBelow(FeatureRef p_owner, FeatureRef p_candidate)
 		{
-			for (Feature* f = p_owner.getBaseFeature(); f != nullptr; f = f->getBaseFeature()) {
+			for (FeatureRef f = FeatureOps::BaseFeature(p_owner); f; f = FeatureOps::BaseFeature(f)) {
 				if (f == p_candidate) {
 					return true;
 				}
@@ -30,9 +32,9 @@ namespace MOON
 	}
 
 	void AddBaseFeatureAsDefaultOriginal(
-		Feature& p_owner,
+		FeatureRef p_owner,
 		int p_mode,
-		std::vector<Feature*>& p_originals)
+		std::vector<FeatureRef>& p_originals)
 	{
 		if (p_mode != static_cast<int>(TransformMode::Feature)) {
 			return;
@@ -41,8 +43,18 @@ namespace MOON
 			return;
 		}
 
-		Feature* base = p_owner.getBaseFeature();
-		if (base == nullptr || base->getToolShape().isNull()) {
+		FeatureRef base = FeatureOps::BaseFeature(p_owner);
+		if (!base) {
+			return;
+		}
+		bool hasShape = false;
+		bool hasToolShape = false;
+		if (!FeatureSnapshotStore::Get().TryGetShapePresence(
+				base.GetGeometryHandle(), hasShape, hasToolShape))
+		{
+			hasToolShape = !FeatureOps::ToolShape(base).isNull();
+		}
+		if (!hasToolShape) {
 			return;
 		}
 		p_originals.push_back(base);
@@ -53,9 +65,9 @@ namespace MOON
 	public:
 		Internal(
 			OriginalsList* p_self,
-			Feature& p_owner,
-			std::function<std::vector<Feature*>()> p_get,
-			std::function<void(const std::vector<Feature*>&)> p_set,
+			FeatureRef p_owner,
+			std::function<std::vector<FeatureRef>()> p_get,
+			std::function<void(const std::vector<FeatureRef>&)> p_set,
 			std::function<void()> p_onChanged
 		)
 			: self(p_self)
@@ -67,19 +79,19 @@ namespace MOON
 		}
 
 		OriginalsList* self = nullptr;
-		Feature& owner;
+		FeatureRef owner;
 		/** The list is a link in a row (RepeatData): it is read and written through the
 		 * feature, never held here. */
-		std::function<std::vector<Feature*>()> get;
-		std::function<void(const std::vector<Feature*>&)> set;
+		std::function<std::vector<FeatureRef>()> get;
+		std::function<void(const std::vector<FeatureRef>&)> set;
 		std::function<void()> onChanged;
 		QListWidget* list = nullptr;
 	};
 
 	OriginalsList::OriginalsList(
-		Feature& p_owner,
-		std::function<std::vector<Feature*>()> p_get,
-		std::function<void(const std::vector<Feature*>&)> p_set,
+		FeatureRef p_owner,
+		std::function<std::vector<FeatureRef>()> p_get,
+		std::function<void(const std::vector<FeatureRef>&)> p_set,
 		std::function<void()> p_onChanged,
 		QWidget* parent
 	)
@@ -130,43 +142,51 @@ namespace MOON
 			return;
 		}
 		mInternal->list->clear();
-		for (Feature* original : mInternal->get()) {
-			if (original == nullptr) {
+		for (FeatureRef original : mInternal->get()) {
+			if (!original) {
 				continue;
 			}
-			mInternal->list->addItem(QString::fromStdString(original->GetName()));
+			mInternal->list->addItem(
+				QString::fromStdString(FeatureOps::FeatureName(original)));
 		}
 	}
 
 	void OriginalsList::addSelected()
 	{
-		Feature* selected = ViewTool::getSelectedFeature();
-		if (selected == nullptr) {
+		FeatureRef selected = ViewTool::getSelectedFeature();
+		if (!selected) {
 			CORE_WARN(
 				"[Transform] {0}: select the feature to transform in the tree or the "
 				"view first",
-				mInternal->owner.GetName());
+				FeatureOps::FeatureName(mInternal->owner));
 			return;
 		}
-		if (selected == &mInternal->owner) {
+		if (selected == mInternal->owner) {
 			CORE_WARN(
 				"[Transform] {0}: a pattern cannot be one of its own features",
-				mInternal->owner.GetName());
+				FeatureOps::FeatureName(mInternal->owner));
 			return;
 		}
-		if (selected->getToolShape().isNull()) {
+		bool selectedHasShape = false;
+		bool selectedHasToolShape = false;
+		if (!FeatureSnapshotStore::Get().TryGetShapePresence(
+				selected.GetGeometryHandle(), selectedHasShape, selectedHasToolShape))
+		{
+			selectedHasToolShape = !FeatureOps::ToolShape(selected).isNull();
+		}
+		if (!selectedHasToolShape) {
 			CORE_WARN(
 				"[Transform] {0}: '{1}' has no material of its own to transform",
-				mInternal->owner.GetName(), selected->GetName());
+				FeatureOps::FeatureName(mInternal->owner), FeatureOps::FeatureName(selected));
 			return;
 		}
 		if (!isPartOfBodyBelow(mInternal->owner, selected)) {
 			CORE_WARN(
 				"[Transform] {0}: '{1}' is not part of the shape below it",
-				mInternal->owner.GetName(), selected->GetName());
+				FeatureOps::FeatureName(mInternal->owner), FeatureOps::FeatureName(selected));
 			return;
 		}
-		std::vector<Feature*> originals = mInternal->get();
+		std::vector<FeatureRef> originals = mInternal->get();
 		if (std::find(originals.begin(), originals.end(), selected) != originals.end()) {
 			return;
 		}
@@ -182,7 +202,7 @@ namespace MOON
 	void OriginalsList::removeCurrent()
 	{
 		const int row = mInternal->list->currentRow();
-		std::vector<Feature*> originals = mInternal->get();
+		std::vector<FeatureRef> originals = mInternal->get();
 		if (row < 0 || row >= static_cast<int>(originals.size())) {
 			return;
 		}

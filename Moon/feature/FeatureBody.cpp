@@ -1,5 +1,6 @@
 ﻿
 #include "feature/FeatureBody.h"
+#include "feature/FeatureOps.h"
 #include "feature/FeatureBaseProfile.h"
 #include "feature/ExtrudeFeature.h"
 #include "feature/LinearPatternFeature.h"
@@ -22,66 +23,6 @@
 #include <algorithm>
 #include <Standard_Failure.hxx>
 
-namespace
-{
-	/** The features a feature is built from: the shape it is stacked on, the profile it
-	 * is made of, a pipe's path, the face a pad ends at, and the instances a pattern
-	 * repeats. Each of them has to be built before it, which is what a move has to keep
-	 * true. */
-	std::vector<MOON::Feature*> DependenciesOf(MOON::Feature* p_feature)
-	{
-		std::vector<MOON::Feature*> dependencies;
-		if (p_feature == nullptr) {
-			return dependencies;
-		}
-		const auto add = [&dependencies](MOON::Feature* p_dependency) {
-			if (p_dependency != nullptr
-				&& std::find(dependencies.begin(), dependencies.end(), p_dependency)
-					== dependencies.end()) {
-				dependencies.push_back(p_dependency);
-			}
-		};
-		add(p_feature->getBaseFeature());
-		if (auto* profile = dynamic_cast<MOON::FeatureBaseProfile*>(p_feature)) {
-			add(profile->getProfile());
-		}
-		if (auto* pipe = dynamic_cast<MOON::PipeFeature*>(p_feature)) {
-			add(pipe->spineFeature);
-		}
-		if (auto* extrude = dynamic_cast<MOON::ExtrudeFeature*>(p_feature)) {
-			add(extrude->upToFaceFeature);
-		}
-		if (auto* pattern = dynamic_cast<MOON::PolarPatternFeature*>(p_feature)) {
-			for (MOON::Feature* original : pattern->originals) {
-				add(original);
-			}
-		}
-		if (auto* pattern = dynamic_cast<MOON::LinearPatternFeature*>(p_feature)) {
-			for (MOON::Feature* original : pattern->originals) {
-				add(original);
-			}
-		}
-		if (auto* mirror = dynamic_cast<MOON::MirrorFeature*>(p_feature)) {
-			for (MOON::Feature* original : mirror->originals) {
-				add(original);
-			}
-		}
-		// A loft is built through every section it was given, not only through the profile
-		// it takes as the first one: editing one of those sketches has to reach it.
-		if (auto* loft = dynamic_cast<MOON::LoftFeature*>(p_feature)) {
-			for (MOON::Feature* section : loft->sections) {
-				add(section);
-			}
-		}
-		// A helix winds around its axis, so a datum line that moves it is a dependency as
-		// well.
-		if (auto* helix = dynamic_cast<MOON::HelixFeature*>(p_feature)) {
-			add(helix->axisFeature);
-		}
-		return dependencies;
-	}
-}
-
 namespace MOON {
 	namespace
 	{
@@ -98,6 +39,17 @@ namespace MOON {
 			static FeatureBody* active = nullptr;
 			return active;
 		}
+
+		/** Direct dependencies of a feature, asked from the geometry backend (the model
+		 * links live there; the editor never dereferences a Feature). */
+		std::vector<Geometry::FeatureHandle> DirectDependencies(
+			Geometry::FeatureHandle p_feature)
+		{
+			GeometryService& geometry = GeometryService::Get();
+			const Geometry::GeometryResult result = geometry.TakeResult(
+				geometry.QueryFeatureDependencies(p_feature));
+			return result.ok ? result.features : std::vector<Geometry::FeatureHandle>{};
+		}
 	}
 
 	class FeatureBody::Internal {
@@ -107,7 +59,7 @@ namespace MOON {
 	private:
 		friend FeatureBody;
 		FeatureBody* self = nullptr;
-		std::vector<Feature*>featureList;
+		std::vector<Geometry::FeatureHandle> featureList;
 		/** How deep the recompute propagation currently is. */
 		int populateDepth = 0;
 	};
@@ -147,14 +99,9 @@ namespace MOON {
 	FeatureBody::~FeatureBody()
 	{
 		// The features should be gone by now: a body is taken apart by the document
-		// (MoonDocument::close, and open when it replaces one). This is the net under a
-		// body that is dropped while it still lists features: a feature left pointing at a
-		// body that is gone would outlive it.
-		for (Feature* feature : mInternal->featureList) {
-			if (feature != nullptr) {
-				feature->forgetBody();
-			}
-		}
+		// (MoonDocument::close, and open when it replaces one). Nothing in the backend
+		// Feature points back at the body; membership is this handle list hidden in
+		// mInternal and answered by Containing().
 		if (!m_entity.isNull() && Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>()) {
 			auto& context = GetService(Editor::Core::Context);
 			if (auto* scene = context.sceneManager.GetCurrentScene()) {
@@ -261,6 +208,21 @@ namespace MOON {
 		return nullptr;
 	}
 
+	FeatureBody* FeatureBody::Containing(Geometry::FeatureHandle p_feature)
+	{
+		if (!p_feature) {
+			return nullptr;
+		}
+		for (const std::unique_ptr<FeatureBody>& body : Bodies()) {
+			const std::vector<Geometry::FeatureHandle>& handles
+				= body->mInternal->featureList;
+			if (std::find(handles.begin(), handles.end(), p_feature) != handles.end()) {
+				return body.get();
+			}
+		}
+		return nullptr;
+	}
+
 
 
 	std::vector<std::unique_ptr<FeatureBody>> FeatureBody::TakeAll()
@@ -277,120 +239,98 @@ namespace MOON {
 		ActiveBody() = Bodies().empty() ? nullptr : Bodies().back().get();
 	}
 
-	void FeatureBody::addFeature(Feature* feature)
+	void FeatureBody::addFeatureHandle(Geometry::FeatureHandle p_feature)
 	{
-		if (feature) {
-			mInternal->featureList.push_back(feature);
+		if (!p_feature) {
+			return;
+		}
+		if (std::find(mInternal->featureList.begin(), mInternal->featureList.end(), p_feature)
+			== mInternal->featureList.end()) {
+			mInternal->featureList.push_back(p_feature);
 		}
 	}
 
-	bool FeatureBody::removeFeature(Feature* feature)
+	bool FeatureBody::removeFeature(Geometry::FeatureHandle p_feature)
 	{
-		if (feature) {
-			int k = 0;
-			for (int i = 0;i < mInternal->featureList.size();i++) {
-				if (mInternal->featureList[i] != feature) {
-					mInternal->featureList[k++] = mInternal->featureList[i];
-				}
-			}
-			mInternal->featureList.resize(k);
-			for (int i = 0;i < mInternal->featureList.size();i++) {
-				if (mInternal->featureList[i]->getBaseFeature() == feature) {
-					mInternal->featureList[i]->setBaseFeature(nullptr);
+		bool removed = false;
+		if (p_feature) {
+			const auto before = mInternal->featureList.size();
+			mInternal->featureList.erase(
+				std::remove(mInternal->featureList.begin(), mInternal->featureList.end(), p_feature),
+				mInternal->featureList.end());
+			removed = mInternal->featureList.size() != before;
+			for (Geometry::FeatureHandle otherHandle : mInternal->featureList) {
+				FeatureRef other(otherHandle);
+				if (FeatureOps::BaseFeature(other) == FeatureRef(p_feature)) {
+					FeatureOps::SetBaseFeature(other, FeatureRef{});
 				}
 			}
 		}
-		return false;
+		return removed;
 	}
 
-	void FeatureBody::populateFeature(Feature* feature)
+	void FeatureBody::populateFeature(FeatureRef p_feature)
 	{
-		if (feature == nullptr) {
+		if (!p_feature) {
 			return;
 		}
-		// makeDone() of a recomputed feature calls back into here, so the propagation is
-		// recursive. A feature that ends up depending on something built from itself -
-		// a sketch that projects an edge of the very pad it is the profile of, for
-		// instance - makes that recursion cyclic, and the depth is what turns it into a
-		// warning instead of a stack overflow.
-		constexpr int kMaxPopulateDepth = 32;
-		if (mInternal->populateDepth >= kMaxPopulateDepth) {
-			CORE_WARN(
-				"[FeatureBody] the feature graph looks cyclic around {0}; the recompute "
-				"was stopped",
-				feature->GetName());
-			return;
-		}
-		++mInternal->populateDepth;
-
-		std::vector<Feature*>stack;
-		stack.push_back(feature);
-		while (!stack.empty()) {
-			Feature* curFeature = stack.back(); stack.pop_back();
-			for (int i = 0; i < mInternal->featureList.size(); i++) {
-				// What a feature is built from is what DependenciesOf() knows - the shape
-				// below, the profile, a pipe's path, a loft's sections, the axis of a
-				// helix, the faces and instances the other features link. A rebuild of
-				// one of those reaches the feature here; anything that is not in that
-				// list is left alone.
-				const std::vector<Feature*> dependencies
-					= DependenciesOf(mInternal->featureList[i]);
-				if (std::find(dependencies.begin(), dependencies.end(), curFeature)
-					!= dependencies.end()) {
-					rebuildFeature(mInternal->featureList[i]);
-				}
-			}
-		}
-
-		--mInternal->populateDepth;
+		FeatureOps::RebuildDependents(p_feature);
 	}
 
-	void FeatureBody::rebuildFeature(Feature* p_feature)
+	std::vector<Geometry::FeatureHandle> FeatureBody::getDependentsToRebuild(
+		Geometry::FeatureHandle p_feature) const
 	{
-		if (p_feature == nullptr) {
+		if (!p_feature) {
+			return {};
+		}
+		// The dependency links live on the backend model. The query returns the candidates
+		// (the body's chain, in chain order) that depend on p_feature, so the editor keeps
+		// only handles and never walks a backend pointer graph.
+		GeometryService& geometry = GeometryService::Get();
+		const Geometry::GeometryResult result = geometry.TakeResult(
+			geometry.QueryDependentFeatures(p_feature, mInternal->featureList));
+		return result.ok ? result.features : std::vector<Geometry::FeatureHandle>{};
+	}
+
+	void FeatureBody::rebuildFeature(Geometry::FeatureHandle p_feature)
+	{
+		if (!p_feature) {
 			return;
 		}
-		// Nothing a feature throws may leave this function: it is reached from makeDone(),
-		// which is reached from execute(), so there is no caller left to catch anything
-		// and an escaping exception ends the application. Both families have to be named:
+		// Nothing a feature throws may leave this function. Both families have to be named:
 		// the kernel reports a null input as a Base::Exception (Part::NullShapeException,
-		// say), which is not a Standard_Failure - and a feature that is asked to build
-		// before its own input exists runs into one of them while a document is read.
+		// say), which is not a Standard_Failure.
 		try {
-			if (!GeometryService::Get().ExecuteFeature(p_feature->GetGeometryHandle())) {
-				CORE_ERROR("[FeatureBody] {0} could not be built", p_feature->GetName());
+			if (!FeatureOps::ExecuteRefineCommit(FeatureRef(p_feature))) {
+				CORE_ERROR("[FeatureBody] {0} could not be built",
+					FeatureOps::FeatureName(FeatureRef(p_feature)));
 			}
 		}
 		catch (const Base::Exception& e) {
-			CORE_ERROR("[FeatureBody] {0}: {1}", p_feature->GetName(), e.what());
+			CORE_ERROR("[FeatureBody] {0}: {1}",
+				FeatureOps::FeatureName(FeatureRef(p_feature)), e.what());
 		}
 		catch (Standard_Failure& e) {
-			CORE_ERROR("[FeatureBody] {0}: {1}", p_feature->GetName(), e.GetMessageString());
-		}
-		try {
-			p_feature->makeDone();
-		}
-		catch (const Base::Exception& e) {
-			CORE_ERROR("[FeatureBody] {0}: {1}", p_feature->GetName(), e.what());
-		}
-		catch (Standard_Failure& e) {
-			CORE_ERROR("[FeatureBody] {0}: {1}", p_feature->GetName(), e.GetMessageString());
+			CORE_ERROR("[FeatureBody] {0}: {1}",
+				FeatureOps::FeatureName(FeatureRef(p_feature)), e.GetMessageString());
 		}
 	}
 
-	bool FeatureBody::moveFeature(Feature* feature, int p_index)
+	bool FeatureBody::moveFeature(Geometry::FeatureHandle p_feature, int p_index)
 	{
-		if (feature == nullptr) {
+		if (!p_feature) {
 			return false;
 		}
-		const int count = static_cast<int>(mInternal->featureList.size());
+		GeometryService& geometry = GeometryService::Get();
+		const std::vector<Geometry::FeatureHandle> current = mInternal->featureList;
+		const int count = static_cast<int>(current.size());
 		if (count < 2) {
 			return false;
 		}
 		p_index = std::clamp(p_index, 0, count - 1);
 		int from = -1;
 		for (int i = 0; i < count; ++i) {
-			if (mInternal->featureList[i] == feature) {
+			if (current[i] == p_feature) {
 				from = i;
 				break;
 			}
@@ -403,12 +343,14 @@ namespace MOON {
 		// before them: those are the ones a new order has to re-derive the base of. A
 		// datum keeps the support it was picked on instead (a shape, not a position), so
 		// it is not one of them.
-		std::vector<Feature*> stackedOnTheChain;
+		std::vector<Geometry::FeatureHandle> stackedOnTheChain;
 		{
-			Feature* previous3D = nullptr;
-			for (Feature* candidate : mInternal->featureList) {
-				if (dynamic_cast<Feature3D*>(candidate) != nullptr) {
-					if (previous3D != nullptr && candidate->getBaseFeature() == previous3D) {
+			Geometry::FeatureHandle previous3D{};
+			for (Geometry::FeatureHandle candidate : current) {
+				if (geometry.IsFeature3D(candidate)) {
+					if (previous3D
+						&& FeatureOps::BaseFeature(FeatureRef(candidate))
+							== FeatureRef(previous3D)) {
 						stackedOnTheChain.push_back(candidate);
 					}
 					previous3D = candidate;
@@ -419,19 +361,19 @@ namespace MOON {
 		// The order a move would leave behind, and the check that nothing ends up above
 		// what it is built from: a profile, a path or a shape that comes later cannot be
 		// resolved at all, so flying blind here would build half a document.
-		std::vector<Feature*> order = mInternal->featureList;
+		std::vector<Geometry::FeatureHandle> order = current;
 		order.erase(order.begin() + from);
-		order.insert(order.begin() + p_index, feature);
+		order.insert(order.begin() + p_index, p_feature);
 		for (int i = 0; i < static_cast<int>(order.size()); ++i) {
-			for (Feature* dependency : DependenciesOf(order[i])) {
+			for (Geometry::FeatureHandle dependency : DirectDependencies(order[i])) {
 				const auto at = std::find(order.begin(), order.end(), dependency);
 				if (at != order.end() && std::distance(order.begin(), at) > i) {
 					CORE_WARN(
 						"[FeatureBody] {0} stays where it is: {1} is built from it, and "
 						"moving it there would put it after {2}",
-						feature->GetName(),
-						order[i]->GetName(),
-						dependency->GetName());
+						FeatureOps::FeatureName(FeatureRef(p_feature)),
+						FeatureOps::FeatureName(FeatureRef(order[i])),
+						FeatureOps::FeatureName(FeatureRef(dependency)));
 					return false;
 				}
 			}
@@ -442,66 +384,76 @@ namespace MOON {
 		// The chain is the order, so the bases are re-derived from the new places: a
 		// feature sits on the 3D feature before it, and one that ends up first in the
 		// chain has nothing below it.
-		for (Feature* candidate : stackedOnTheChain) {
-			if (std::find(mInternal->featureList.begin(), mInternal->featureList.end(), candidate)
-				== mInternal->featureList.end()) {
+		for (Geometry::FeatureHandle candidate : stackedOnTheChain) {
+			if (std::find(order.begin(), order.end(), candidate) == order.end()) {
 				continue;
 			}
-			Feature* previousBase = candidate->getBaseFeature();
-			if (setBaseFeatureFor(candidate) == false) {
-				candidate->setBaseFeature(nullptr);
+			const FeatureRef candidateRef(candidate);
+			const FeatureRef previousBase = FeatureOps::BaseFeature(candidateRef);
+			if (setBaseFeatureFor(candidateRef) == false) {
+				FeatureOps::SetBaseFeature(candidateRef, FeatureRef{});
 			}
-			if (candidate->getBaseFeature() != previousBase) {
+			if (FeatureOps::BaseFeature(candidateRef) != previousBase) {
 				// The elements it referred to are named after the shape it sat on: those
 				// names belong to the old base and would only be resorted to as a wrong
 				// guess on the new one, so they are dropped and taken again.
-				candidate->setReferenceNames({});
+				FeatureOps::SetReferenceNames(
+					candidateRef, std::vector<std::vector<std::string>>{});
 			}
 		}
 
 		// Everything from the new place of the moved feature on is rebuilt, in the order
 		// it now has.
-		for (int i = std::min(from, p_index); i < static_cast<int>(mInternal->featureList.size()); ++i) {
-			rebuildFeature(mInternal->featureList[i]);
+		for (int i = std::min(from, p_index); i < static_cast<int>(order.size()); ++i) {
+			rebuildFeature(order[i]);
 		}
 		// The tree shows the chain in this order, so it is redrawn from it.
 		GetTreeViewSync.Refresh();
 		return true;
 	}
 
-	Feature* FeatureBody::getLastBaseFeature(Feature* target)
+	Geometry::FeatureHandle FeatureBody::getLastBaseFeature(
+		Geometry::FeatureHandle p_target)
 	{
-		if (mInternal->featureList.size() > 0) {
-			for (int i = mInternal->featureList.size()-1;i>=0;i--) {
-				if (mInternal->featureList[i] == target) {
+		const std::vector<Geometry::FeatureHandle>& chain = mInternal->featureList;
+		if (chain.size() > 0) {
+			for (int i = static_cast<int>(chain.size()) - 1; i >= 0; i--) {
+				if (chain[i] == p_target) {
 					for (int k = i - 1; k >= 0; k--) {
-						Feature3D* feature = dynamic_cast<Feature3D*>(mInternal->featureList[k]);
-						if (feature) {
-							return mInternal->featureList[k];
+						if (GeometryService::Get().IsFeature3D(chain[k])) {
+							return chain[k];
 						}
 					}
 				}
 			}
 		}
-		return nullptr;
+		return {};
 	}
-	bool FeatureBody::setBaseFeatureFor(Feature* feature)
+	bool FeatureBody::setBaseFeatureFor(FeatureRef p_feature)
 	{
-		if (feature) {
-			Feature* baseFeature=getLastBaseFeature(feature);
+		if (p_feature) {
+			const Geometry::FeatureHandle baseFeature
+				= getLastBaseFeature(p_feature.GetGeometryHandle());
 			if (baseFeature) {
-				feature->setBaseFeature(baseFeature);
+				FeatureOps::SetBaseFeature(p_feature, FeatureRef(baseFeature));
 				return true;
 			}
 		}
 		return false;
 	}
-	const std::vector<Feature*>& FeatureBody::getFeatures() const
+	const std::vector<Geometry::FeatureHandle>& FeatureBody::getFeatureHandles() const
 	{
 		return mInternal->featureList;
 	}
-	void FeatureBody::setFeatures(const std::vector<Feature*>& p_features)
+
+	std::vector<FeatureRef> FeatureBody::getFeatureRefs() const
 	{
-		mInternal->featureList = p_features;
+		std::vector<FeatureRef> features;
+		features.reserve(mInternal->featureList.size());
+		for (Geometry::FeatureHandle handle : mInternal->featureList) {
+			features.push_back(FeatureRef(handle));
+		}
+		return features;
 	}
+
 }

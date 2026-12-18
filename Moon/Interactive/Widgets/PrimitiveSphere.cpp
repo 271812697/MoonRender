@@ -25,10 +25,13 @@ namespace MOON {
 
 	void PrimitiveSphere::createTopoShape()
 	{	
-		const Geometry::GeometryResult sphere
-			= GeometryService::Get().MakeSphere(radius);
-		Feature* topoActor = FeatureOps::Create("Feature3D", "SphereFeature", "Sphere", 0);
-		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
+		auto& geo = GeometryService::Get();
+		const Geometry::GeometryResultHandle sphere = geo.MakeSphere(radius);
+		FeatureRef topoActor = FeatureOps::Create("Feature3D", "SphereFeature", "Sphere", 0);
+		if (!topoActor) {
+			geo.ReleaseResult(sphere);
+			return;
+		}
 
 		Eigen::Matrix4f mat3 = Coord3(translation, Eigen::Matrix3f::Identity(), { 1,1,1 });
 		Eigen::Matrix4f mat =  mat3;
@@ -39,10 +42,10 @@ namespace MOON {
 			mat(3, 0), mat(3, 1), mat(3, 2), mat(3, 3)
 		);
 		
-		const Geometry::GeometryResult transformed
-			= GeometryService::Get().TransformShape(sphere.shape.getShape(), mm);
-		topo.setShape(transformed.shape.getShape(), false);
-		topoActor->makeDone();
+		const Geometry::GeometryResultHandle transformed = geo.TransformShape(sphere, mm);
+		geo.ReleaseResult(sphere);
+		FeatureOps::SetFeatureShape(topoActor, geo.TakeShape(transformed));
+		FeatureOps::MakeDoneAsync(topoActor);
 	}
 
 }

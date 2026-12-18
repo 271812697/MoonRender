@@ -47,9 +47,9 @@
 
 
 namespace MOON {
-    BaseTaskDialog* createFeatureDialog(Feature* feature) {
+    BaseTaskDialog* createFeatureDialog(FeatureRef feature) {
         // The pad has no class of its own any more: its type is in the row.
-        if (FeatureOps::IsType(*feature, "ExtrudeFeature")) {
+        if (FeatureOps::IsType(feature, "ExtrudeFeature")) {
             // Editing a pad that is already in the chain: the interaction is the one that exists,
             // the panel only edits it. Begin() builds nothing here - it puts the handles on the
             // pad that is already there, which is what the user drags.
@@ -59,90 +59,88 @@ namespace MOON {
         }
 
         // The sketch has no class of its own any more: its type is in the row.
-        if (FeatureOps::IsType(*feature, "SketcherFeature")) {
+        if (FeatureOps::IsType(feature, "SketcherFeature")) {
 			SketchTaskDialog* dialog = new SketchTaskDialog(nullptr, feature);
             return dialog;
         }
 
 		// The thickness has no class of its own any more: its type is in the feature's row, so
 		// this is what tells it apart (stage S5, docs/FeatureRebuild.md).
-		const char* type = FeatureTypeOf(feature);
-		if (type != nullptr && std::string(type) == "ThicknessFeature") {
+		if (FeatureOps::FeatureType(feature) == "ThicknessFeature") {
 			ThicknessTaskDialog* dialog = new ThicknessTaskDialog(nullptr, feature);
 			return dialog;
 		}
         // The fillet has no class of its own any more: its type is in the feature's row.
-        if (FeatureOps::IsType(*feature, "FilletFeature")) {
+        if (FeatureOps::IsType(feature, "FilletFeature")) {
             auto interaction = std::make_unique<FilletInteraction>(feature);
             interaction->Begin();
             return new FilletTask(std::move(interaction));
         }
         // The chamfer, the same way: it has no class of its own any more either.
-        if (FeatureOps::IsType(*feature, "ChamferFeature")) {
+        if (FeatureOps::IsType(feature, "ChamferFeature")) {
             auto interaction = std::make_unique<ChamferInteraction>(feature);
             interaction->Begin();
             return new ChamferTask(std::move(interaction));
         }
         // The revolve has no class of its own any more: its type and its add-or-subtract flag
         // are in the feature's row.
-        if (FeatureOps::IsType(*feature, "RevolveFeature")) {
+        if (FeatureOps::IsType(feature, "RevolveFeature")) {
             RevolutionTask* dialog = new RevolutionTask(
-                FeatureOps::RevolveAddSubType(*feature) == 0
+                FeatureOps::RevolveAddSubType(feature) == 0
                     ? RevolutionType::ReAdditive : RevolutionType::ReSubtractive,
                 nullptr, feature);
             return dialog;
         }
         // The datum line has no class of its own any more: its type is in the feature's row.
-        if (FeatureOps::IsType(*feature, "DatumLineFeature")) {
+        if (FeatureOps::IsType(feature, "DatumLineFeature")) {
             DatumLineTask* dialog = new DatumLineTask(nullptr, feature);
             return dialog;
         }
         // The datum plane has no class of its own any more: its type is in the row.
-        if (FeatureOps::IsType(*feature, "DatumPlaneFeature")) {
+        if (FeatureOps::IsType(feature, "DatumPlaneFeature")) {
             DatumPlaneTask* dialog = new DatumPlaneTask(nullptr, feature);
             return dialog;
         }
         // The pipe has no class of its own any more: type and add/cut are in the row.
-        if (FeatureOps::IsType(*feature, "PipeFeature")) {
+        if (FeatureOps::IsType(feature, "PipeFeature")) {
             PipeTask* dialog = new PipeTask(
-                nullptr, FeatureOps::PipeAddSubType(*feature), feature);
+                nullptr, FeatureOps::PipeAddSubType(feature), feature);
             return dialog;
         }
         // The loft and the helix are edited in their own panels, the same way every other
         // feature is: without a case here, double clicking one of their rows in the tree
         // found nothing to open.
         // The loft's add-or-subtract flag is a member of LoftFeature.
-        if (FeatureOps::IsType(*feature, "LoftFeature")) {
-            LoftFeature* loft = dynamic_cast<LoftFeature*>(feature);
+        if (FeatureOps::IsType(feature, "LoftFeature")) {
             return new LoftTask(
-                nullptr, loft != nullptr ? loft->addSubType : 0, feature);
+                nullptr, FeatureOps::LoftAddSubType(feature), feature);
         }
         // The helix's type and add/cut flag are members of HelixFeature.
-        if (FeatureOps::IsType(*feature, "HelixFeature")) {
+        if (FeatureOps::IsType(feature, "HelixFeature")) {
             return new HelixTask(
-                nullptr, FeatureOps::HelixAddSubType(*feature), feature);
+                nullptr, FeatureOps::HelixAddSubType(feature), feature);
         }
         // The circular pattern has no class of its own any more: type and mode are in the row.
-        if (FeatureOps::IsType(*feature, "PolarPatternFeature")) {
+        if (FeatureOps::IsType(feature, "PolarPatternFeature")) {
             PolarPatternTask* dialog = new PolarPatternTask(
                 nullptr,
-                static_cast<TransformMode>(FeatureOps::PolarMode(*feature)),
+                static_cast<TransformMode>(FeatureOps::PolarMode(feature)),
                 feature);
             return dialog;
         }
         // The mirror has no class of its own any more: its type and its mode are in the row.
-        if (FeatureOps::IsType(*feature, "MirrorFeature")) {
+        if (FeatureOps::IsType(feature, "MirrorFeature")) {
             MirrorTask* dialog = new MirrorTask(
                 nullptr,
-                static_cast<TransformMode>(FeatureOps::MirrorMode(*feature)),
+                static_cast<TransformMode>(FeatureOps::MirrorMode(feature)),
                 feature);
             return dialog;
         }
         // The linear pattern has no class of its own any more: type and mode are in the row.
-        if (FeatureOps::IsType(*feature, "LinearPatternFeature")) {
+        if (FeatureOps::IsType(feature, "LinearPatternFeature")) {
             LinearPatternTask* dialog = new LinearPatternTask(
                 nullptr,
-                static_cast<TransformMode>(FeatureOps::LinearMode(*feature)),
+                static_cast<TransformMode>(FeatureOps::LinearMode(feature)),
                 feature);
             return dialog;
         }
@@ -230,12 +228,12 @@ namespace MOON {
     {
         return m_currentTask != nullptr;
     }
-    Feature* TaskViewWidget::editingFeature() const
+    FeatureRef TaskViewWidget::editingFeature() const
     {
         // Every modelling panel takes its feature from ShapeHelper; the sketch panel
         // is not one of those and answers with nothing.
         auto* helper = dynamic_cast<ShapeHelper*>(m_currentTask);
-        return helper != nullptr ? helper->getFeature() : nullptr;
+        return helper != nullptr ? helper->getFeature() : FeatureRef{};
     }
     void TaskViewWidget::clickCancel()
     {
@@ -247,12 +245,13 @@ namespace MOON {
         }
         clearTask();
     }
-    void TaskViewWidget::onSelectedFeature(void* feature)
+    void TaskViewWidget::onSelectedFeature(quint64 featureHandle)
     {
 		if (!hasTask())
 		{
             
-            setTaskDialog(createFeatureDialog( static_cast<Feature*>(feature)));
+            setTaskDialog(createFeatureDialog(FeatureRef(
+                Geometry::FeatureHandle(featureHandle))));
 		}
     }
     void TaskViewWidget::clickOk()

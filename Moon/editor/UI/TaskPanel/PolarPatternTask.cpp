@@ -38,25 +38,25 @@ namespace MOON {
         Internal(PolarPatternTask* pad, TransformMode type) :self(pad), polarType(type) {
             auto f = self->getFeature();
             if (f) {
-                feature = FeatureOps::IsType(*f, "PolarPatternFeature") ? f : nullptr;
+                feature = FeatureOps::IsType(f, "PolarPatternFeature") ? f : FeatureRef{};
                 return;
             }
 
             feature = FeatureOps::Create(
                 "PolarPatternFeature", "PolarPattern", "PolarPattern", 0);
-            FeatureOps::SetPolarMode(*feature, static_cast<int>(polarType));
+            FeatureOps::SetPolarMode(feature, static_cast<int>(polarType));
             self->setFeature(feature);
             isCreateFeature = true;
 
             // The whole mode patterns the shape of the last feature of the body, so
             // a selection is only needed to say which body that is; what is picked
             // inside it matters for the axis alone.
-            Feature* baseFeature = nullptr;
+            FeatureRef baseFeature;
             std::vector<std::string>subValues;
             ViewTool::getSelectedBasedFeature(baseFeature, subValues);
             if (baseFeature) {
-                feature->setBaseFeature(baseFeature);
-                feature->setSubValues(subValues);
+                FeatureOps::SetBaseFeature(feature, baseFeature);
+                FeatureOps::SetSubValues(feature, subValues);
             }
             else {
                 FeatureBody::Active()->setBaseFeatureFor(feature);
@@ -64,12 +64,13 @@ namespace MOON {
 
             // A circular pattern normally turns inside the plane of the sketch the
             // body was built from, so start on the normal axis of that sketch.
-            FeatureOps::PolarApplySketchAxis(*feature, FeatureOps::PolarAxisType(*feature));
+            SketcherObjManager::instance().ApplySketchAxis(
+                feature, FeatureOps::PolarAxisType(feature));
             // The default original is the shape below, when the panel opened in the
             // "feature" mode with nothing picked yet.
-            std::vector<Feature*> originals = GetOriginals(*feature);
-            AddBaseFeatureAsDefaultOriginal(*feature, FeatureOps::PolarMode(*feature), originals);
-            SetOriginals(*feature, originals);
+            std::vector<FeatureRef> originals = GetOriginals(feature);
+            AddBaseFeatureAsDefaultOriginal(feature, FeatureOps::PolarMode(feature), originals);
+            SetOriginals(feature, originals);
         }
         ~Internal() {
         }
@@ -79,14 +80,14 @@ namespace MOON {
          * pocket, a groove or a fillet that cut into the shape. */
         bool isSubtractivePattern() const
         {
-            if (feature == nullptr
-                || FeatureOps::PolarMode(*feature) != static_cast<int>(TransformMode::Feature)) {
+            if (!feature
+                || FeatureOps::PolarMode(feature) != static_cast<int>(TransformMode::Feature)) {
                 // The whole shape mode repeats the shape below as it is, which is
                 // never a cut.
                 return false;
             }
-            for (Feature* original : GetOriginals(*feature)) {
-                if (original != nullptr && FeatureOps::IsToolSubtractive(*original)) {
+            for (FeatureRef original : GetOriginals(feature)) {
+                if (original && FeatureOps::IsToolSubtractive(original)) {
                     return true;
                 }
             }
@@ -97,14 +98,14 @@ namespace MOON {
         TransformMode polarType;
         friend PolarPatternTask;
         bool isCreateFeature = false;
-        Feature* feature = nullptr;
+        FeatureRef feature;
         EnumProperty* modeProp = nullptr;
         EnumProperty* axisProp = nullptr;
         SliderIntProperty* occurrencesProp = nullptr;
         SliderFloatProperty* angleProp = nullptr;
         BoolProperty* reverseProp = nullptr;
     };
-    PolarPatternTask::PolarPatternTask(QWidget* parent, TransformMode type, Feature* feature)
+    PolarPatternTask::PolarPatternTask(QWidget* parent, TransformMode type, FeatureRef feature)
         : ParamTaskDialog(parent), ShapeHelper(feature), mInternal(new Internal(this, type))
     {
         setGenerateShapeName("PolarShape");
@@ -115,16 +116,16 @@ namespace MOON {
         mPreviewOption.g = 0.0f;
         mPreviewOption.b = 0.0f;
 
-        Feature* pattern = mInternal->feature;
+        FeatureRef pattern = mInternal->feature;
         PropertyComponent* p = addGroupParam("Polar");
 
         mInternal->modeProp = new EnumProperty("Polar Type", p);
-        mInternal->modeProp->setInitIndex(pattern ? FeatureOps::PolarMode(*pattern) : 0);
+        mInternal->modeProp->setInitIndex(pattern ? FeatureOps::PolarMode(pattern) : 0);
         addParam(mInternal->modeProp);
 
         mInternal->axisProp = new EnumProperty("Axis", p);
         mInternal->axisProp->setInitIndex(
-            pattern ? FeatureOps::PolarAxisType(*pattern) : FeatureOps::PolarAxisSketchNormal);
+            pattern ? FeatureOps::PolarAxisType(pattern) : FeatureOps::PolarAxisSketchNormal);
         addParam(mInternal->axisProp);
 
         mInternal->occurrencesProp = new SliderIntProperty("Occurrences", p);
@@ -149,12 +150,12 @@ namespace MOON {
                 auto* group = m_comps[it->second].first;
                 group->setCollapsed(false);
                 group->addSubWidget(new OriginalsList(
-                    *pattern,
+                    pattern,
                     // The list is a link in a row (RepeatData): the widget reads and
                     // writes it through the feature, which keeps that row in step.
-                    [pattern]() { return MOON::GetOriginals(*pattern); },
-                    [pattern](const std::vector<Feature*>& p_originals) {
-                        MOON::SetOriginals(*pattern, p_originals);
+                    [pattern]() { return MOON::GetOriginals(pattern); },
+                    [pattern](const std::vector<FeatureRef>& p_originals) {
+                        MOON::SetOriginals(pattern, p_originals);
                     },
                     [this]() { refreshPreview(); },
                     this));
@@ -187,51 +188,51 @@ namespace MOON {
             return QVariant::fromValue(list);
         }
         else if (propertyName == "Polar:Occurrences") {
-            return QVariant::fromValue(FeatureOps::PolarOccurrences(*mInternal->feature));
+            return QVariant::fromValue(FeatureOps::PolarOccurrences(mInternal->feature));
         }
         else if (propertyName == "Polar:Angle") {
-            return QVariant::fromValue(FeatureOps::PolarAngle(*mInternal->feature));
+            return QVariant::fromValue(FeatureOps::PolarAngle(mInternal->feature));
         }
         else if (propertyName == "Polar:Reverse") {
-            return QVariant::fromValue(FeatureOps::PolarReverse(*mInternal->feature));
+            return QVariant::fromValue(FeatureOps::PolarReverse(mInternal->feature));
         }
         return QVariant();
     }
 
     void PolarPatternTask::setParamValue(const QString& propertyName, const QVariant& value)
     {
-        Feature* feature = mInternal->feature;
+        FeatureRef feature = mInternal->feature;
         if (feature == nullptr) {
             return;
         }
 
         bool updatePreView = false;
         if (propertyName == "Polar:Polar Type") {
-            FeatureOps::SetPolarMode(*feature, value.value<int>());
+            FeatureOps::SetPolarMode(feature, value.value<int>());
             updatePreView = true;
         }
         else if (propertyName == "Polar:Axis") {
             const int axisType = value.value<int>();
-            FeatureOps::SetPolarAxisType(*feature, axisType);
+            FeatureOps::SetPolarAxisType(feature, axisType);
             if (axisType != FeatureOps::PolarAxisPickedEdge
-                && !FeatureOps::PolarApplySketchAxis(*feature, axisType)) {
+                && !SketcherObjManager::instance().ApplySketchAxis(feature, axisType)) {
                 CORE_WARN(
                     "[PolarPattern] {0}: there is no sketch below it to take the axis "
                     "from, pick an edge instead",
-                    feature->GetName());
+                    FeatureOps::FeatureName(feature));
             }
             updatePreView = true;
         }
         else if (propertyName == "Polar:Occurrences") {
-            FeatureOps::SetPolarOccurrences(*feature, std::max(value.toInt(), 1));
+            FeatureOps::SetPolarOccurrences(feature, std::max(value.toInt(), 1));
             updatePreView = true;
         }
         else if (propertyName == "Polar:Angle") {
-            FeatureOps::SetPolarAngle(*feature, value.toFloat());
+            FeatureOps::SetPolarAngle(feature, value.toFloat());
             updatePreView = true;
         }
         else if (propertyName == "Polar:Reverse") {
-            FeatureOps::SetPolarReverse(*feature, value.toBool());
+            FeatureOps::SetPolarReverse(feature, value.toBool());
             updatePreView = true;
         }
 
@@ -254,39 +255,42 @@ namespace MOON {
     {
         clearPreviewShape();
         if (mInternal->isCreateFeature && mInternal->feature) {
-            FeatureEntity::RemoveFromScene(*mInternal->feature);
-            delete mInternal->feature;
+            // The feature model is owned by the backend FeatureStore; Destroy sends the
+            // DestroyFeature command after detaching the scene/body rows.
+            FeatureEntity::Destroy(mInternal->feature);
             mInternal->feature = nullptr;
         }
     }
-    void PolarPatternTask::onSelectEdge(const std::vector<Part::TopoShape>& edge)
+    void PolarPatternTask::onSelectEdge(const PickReference& p_edge)
     {
-        Feature* feature = mInternal->feature;
+        const FeatureRef feature = mInternal->feature;
         if (feature == nullptr
-            || FeatureOps::PolarAxisType(*feature) != FeatureOps::PolarAxisPickedEdge) {
+            || FeatureOps::PolarAxisType(feature) != FeatureOps::PolarAxisPickedEdge) {
             return;
         }
-        if (edge.size() < 2 || edge[1].isNull()) {
+        if (!p_edge.isValid() || !p_edge.owner) {
             return;
         }
-
-        try {
-            const Geometry::GeometryResult result
-                = GeometryService::Get().QueryCurveAxis(edge[1].getShape());
+        const Geometry::GeometryResultHandle query
+            = GeometryService::Get().QueryFeatureReference(
+                p_edge.owner.GetGeometryHandle(), p_edge.reference,
+                Geometry::SubShapeQueryKind::CurveAxis);
+        m_pickQuery.WhenReady(query, [this, feature](AsyncGeometryResult p_async) {
+            if (!p_async.ok) {
+                CORE_ERROR(
+                    "[PolarPattern] {0}: {1}",
+                    FeatureOps::FeatureName(feature), p_async.error);
+                return;
+            }
+            const Geometry::GeometryResult& result = p_async.result;
             if (!result.ok) {
                 return;
             }
             const gp_Pnt base(result.point.x, result.point.y, result.point.z);
             const gp_Dir direction(
                 result.direction.x, result.direction.y, result.direction.z);
-            FeatureOps::SetPolarAxis(*feature, gp_Ax1(base, direction));
+            FeatureOps::SetPolarAxis(feature, gp_Ax1(base, direction));
             refreshPreview();
-        }
-        catch (const Standard_Failure& e) {
-            CORE_ERROR("[PolarPattern] {0}: {1}", feature->GetName(), e.GetMessageString());
-        }
-        catch (const std::exception& e) {
-            CORE_ERROR("[PolarPattern] {0}: {1}", feature->GetName(), e.what());
-        }
+        });
     }
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include "feature/FeatureRef.h"
 #include "editor/UI/TaskPanel/ParamTaskDialog.h"
 namespace MOON
 {
@@ -7,7 +8,7 @@ namespace MOON
 	{
 		Q_OBJECT
 	public:
-		explicit DatumLineTask(QWidget* parent = nullptr, Feature* feature = nullptr);
+		explicit DatumLineTask(QWidget* parent = nullptr, FeatureRef feature = nullptr);
 		virtual ~DatumLineTask() override;
 
 		virtual QVariant getParamValue(const QString& propertyName) override;

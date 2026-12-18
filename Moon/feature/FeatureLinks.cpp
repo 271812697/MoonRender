@@ -1,105 +1,100 @@
 ﻿#include "feature/FeatureLinks.h"
 
 #include "core/EcsContext.h"
+#include "core/geometry/GeometryService.h"
 #include "feature/Feature.h"
-#include "feature/FeatureBaseProfile.h"
+#include "feature/FeatureParameters.h"
 #include "feature/FeatureManager.h"
-#include "feature/LinearPatternFeature.h"
-#include "feature/LoftFeature.h"
-#include "feature/MirrorFeature.h"
-#include "feature/PipeFeature.h"
-#include "feature/PolarPatternFeature.h"
-#include "feature/SketcherFeature.h"
 
 namespace MOON
 {
-	void MirrorLinks(Feature& p_feature)
+	namespace
+	{
+		std::vector<Geometry::FeatureHandle> HandlesOf(
+			const std::vector<FeatureRef>& p_features)
+		{
+			std::vector<Geometry::FeatureHandle> handles;
+			handles.reserve(p_features.size());
+			for (FeatureRef feature : p_features)
+			{
+				handles.push_back(feature.GetGeometryHandle());
+			}
+			return handles;
+		}
+
+		std::vector<FeatureRef> RefsOf(
+			const std::vector<Geometry::FeatureHandle>& p_handles)
+		{
+			std::vector<FeatureRef> features;
+			features.reserve(p_handles.size());
+			for (Geometry::FeatureHandle handle : p_handles)
+			{
+				features.push_back(handle ? FeatureRef(handle) : FeatureRef{});
+			}
+			return features;
+		}
+	}
+
+	void MirrorLinks(FeatureRef p_feature)
 	{
 		// The links live on the classes themselves now; nothing needs mirroring.
 		(void)p_feature;
 	}
 
-	Feature* ResolveLinkIn(Feature& p_owner, ::Ecs::Entity p_entity)
+	std::vector<FeatureRef> GetSections(FeatureRef p_loft)
 	{
-		(void)p_owner;
-		if (p_entity.isNull())
-		{
-			return nullptr;
-		}
-		return GetEcsContext.GetFeatureManager().Find(p_entity);
+		GeometryService& geometry = GeometryService::Get();
+		return RefsOf(geometry.TakeResult(geometry.GetFeatureLinks(
+			p_loft.GetGeometryHandle(),
+			static_cast<uint32_t>(
+				FeatureParameters::FeaturePropertyId::Sections))).features);
 	}
 
-	std::vector<Feature*> GetSections(Feature& p_loft)
+	void SetSections(FeatureRef p_loft, const std::vector<FeatureRef>& p_sections)
 	{
-		if (auto* loft = dynamic_cast<LoftFeature*>(&p_loft))
-		{
-			return loft->sections;
-		}
-		return {};
+		GeometryService& geometry = GeometryService::Get();
+		geometry.ReleaseResult(geometry.SetFeatureLinks(
+			p_loft.GetGeometryHandle(),
+			static_cast<uint32_t>(
+				FeatureParameters::FeaturePropertyId::Sections),
+			HandlesOf(p_sections)));
 	}
 
-	void SetSections(Feature& p_loft, const std::vector<Feature*>& p_sections)
+	std::vector<FeatureRef> GetOriginals(FeatureRef p_feature)
 	{
-		if (auto* loft = dynamic_cast<LoftFeature*>(&p_loft))
-		{
-			loft->sections = p_sections;
-		}
+		GeometryService& geometry = GeometryService::Get();
+		return RefsOf(geometry.TakeResult(geometry.GetFeatureLinks(
+			p_feature.GetGeometryHandle(),
+			static_cast<uint32_t>(
+				FeatureParameters::FeaturePropertyId::Originals))).features);
 	}
 
-	std::vector<Feature*> GetOriginals(Feature& p_feature)
+	void SetOriginals(FeatureRef p_feature, const std::vector<FeatureRef>& p_originals)
 	{
-		if (auto* mirror = dynamic_cast<MirrorFeature*>(&p_feature))
-		{
-			return mirror->originals;
-		}
-		if (auto* polar = dynamic_cast<PolarPatternFeature*>(&p_feature))
-		{
-			return polar->originals;
-		}
-		if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature))
-		{
-			return linear->originals;
-		}
-		return {};
+		GeometryService& geometry = GeometryService::Get();
+		geometry.ReleaseResult(geometry.SetFeatureLinks(
+			p_feature.GetGeometryHandle(),
+			static_cast<uint32_t>(
+				FeatureParameters::FeaturePropertyId::Originals),
+			HandlesOf(p_originals)));
 	}
 
-	void SetOriginals(Feature& p_feature, const std::vector<Feature*>& p_originals)
+	FeatureRef GetProfile(FeatureRef p_feature)
 	{
-		if (auto* mirror = dynamic_cast<MirrorFeature*>(&p_feature))
-		{
-			mirror->originals = p_originals;
-			return;
-		}
-		if (auto* polar = dynamic_cast<PolarPatternFeature*>(&p_feature))
-		{
-			polar->originals = p_originals;
-			return;
-		}
-		if (auto* linear = dynamic_cast<LinearPatternFeature*>(&p_feature))
-		{
-			linear->originals = p_originals;
-		}
+		GeometryService& geometry = GeometryService::Get();
+		return FeatureRef(geometry.TakeResult(geometry.GetFeatureLink(
+			p_feature.GetGeometryHandle(),
+			static_cast<uint32_t>(
+				FeatureParameters::FeaturePropertyId::Profile))).feature);
 	}
 
-	Feature* GetProfile(Feature& p_feature)
+	void SetProfile(FeatureRef p_feature, FeatureRef p_profile)
 	{
-		if (auto* profile = dynamic_cast<FeatureBaseProfile*>(&p_feature))
-		{
-			return profile->getProfile();
-		}
-		if (auto* pipe = dynamic_cast<PipeFeature*>(&p_feature))
-		{
-			return pipe->getProfile();
-		}
-		return nullptr;
-	}
-
-	void SetProfile(Feature& p_feature, Feature* p_profile)
-	{
-		SketcherFeature* sketch = dynamic_cast<SketcherFeature*>(p_profile);
-		if (auto* profile = dynamic_cast<FeatureBaseProfile*>(&p_feature))
-		{
-			profile->setProfile(sketch);
-		}
+		GeometryService& geometry = GeometryService::Get();
+		geometry.ReleaseResult(geometry.SetFeatureLink(
+			p_feature.GetGeometryHandle(),
+			static_cast<uint32_t>(
+				FeatureParameters::FeaturePropertyId::Profile),
+			p_profile.GetGeometryHandle()));
 	}
 }

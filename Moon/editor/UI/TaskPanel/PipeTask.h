@@ -1,4 +1,5 @@
-#pragma once
+﻿#pragma once
+#include "feature/FeatureRef.h"
 #include "editor/UI/TaskPanel/ParamTaskDialog.h"
 #include "editor/UI/TaskPanel/ShapeHelper.h"
 #include <vector>
@@ -24,7 +25,7 @@ namespace MOON
 		explicit PipeTask(
 			QWidget* parent = nullptr,
 			int p_addSubType = 0,
-			Feature* p_feature = nullptr);
+			FeatureRef p_feature = nullptr);
 		virtual ~PipeTask() override;
 
 		virtual QVariant getParamValue(const QString& propertyName) override;
@@ -36,8 +37,8 @@ namespace MOON
 	protected:
 		/** A face picked in the viewport is taken as the profile, an edge as the
 		 * path - the two things a sweep is made of. */
-		virtual void onSelectFace(const std::vector<Part::TopoShape>& face) override;
-		virtual void onSelectEdge(const std::vector<Part::TopoShape>& edge) override;
+		virtual void onSelectFace(const PickReference& p_face) override;
+		virtual void onSelectEdge(const PickReference& p_edge) override;
 
 	private:
 		/** Takes the selected sketch as the profile. */

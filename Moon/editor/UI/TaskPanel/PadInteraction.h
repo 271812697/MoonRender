@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include <functional>
 #include <memory>
 #include <string>
@@ -6,6 +6,7 @@
 #include <gp_Pln.hxx>
 
 #include "editor/UI/TaskPanel/FeatureInteraction.h"
+#include "editor/UI/TaskPanel/GeometryResultCallbacks.h"
 #include "Interactive/Interactive/EventObject.h"
 #include "editor/UI/TaskPanel/ShapeHelper.h"
 
@@ -36,21 +37,21 @@ namespace MOON
 	{
 	public:
 		explicit PadInteraction(ExtrudeType p_type);
-		explicit PadInteraction(Feature* p_feature);
+		explicit PadInteraction(FeatureRef p_feature);
 		~PadInteraction() override;
 
 		PadInteraction(const PadInteraction&) = delete;
 		PadInteraction& operator=(const PadInteraction&) = delete;
 
-		void Attach(const Part::TopoShape& p_face) override;
+		void Attach(const PickReference& p_pick) override;
 		void Begin() override;
 		bool HasBegun() const override;
 		void Commit() override;
 		void Abort() override;
-		Feature* GetFeature() override;
+		FeatureRef GetFeature() override;
 		void SetVisible(bool p_visible) override;
 
-		Feature* GetPad() const { return m_feature; }
+		FeatureRef GetPad() const { return m_feature; }
 
 		/** The parameters the panel edits. Numbers and choices are kept apart only because the
 		 * panel's widgets are: there is no QVariant here, so the interaction stays free of Qt. */
@@ -81,11 +82,15 @@ namespace MOON
 		/** Shows the handles of a pad that already exists, without building one. */
 		void startOnExisting();
 
-		Feature* m_feature = nullptr;
+		FeatureRef m_feature;
 		/** Whether Commit/Abort own the feature (one built here) or it is somebody else's (one
 		 * that already existed and is only being edited). */
 		bool m_createdFeature = false;
 		ExtrudeType m_type = Additive;
+		/** Editor-side mirror of the parameter values this interaction writes, so the
+		 * panel callbacks never have to wait for a backend getter while dragging. */
+		int m_extrudeType = 0;
+		int m_dirType = 0;
 		std::unique_ptr<PadHandleSet> m_handles;
 		/** The plane the operation stands on, once it is known. */
 		gp_Pln m_plane;
@@ -101,5 +106,7 @@ namespace MOON
 		 * let go while the handle they belong to is still there. */
 		ExecuteCommandPair m_lengthObserver{ 0, nullptr };
 		ExecuteCommandPair m_angleObserver{ 0, nullptr };
+		/** The async plane lookup started by Attach() on a picked face. */
+		GeometryQuerySubscription m_attachQuery;
 	};
 }

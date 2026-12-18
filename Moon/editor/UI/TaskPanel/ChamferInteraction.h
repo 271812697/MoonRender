@@ -1,9 +1,10 @@
-#pragma once
+﻿#pragma once
 #include <functional>
 #include <memory>
 
 #include "Interactive/Interactive/EventObject.h"
 #include "editor/UI/TaskPanel/FeatureInteraction.h"
+#include "editor/UI/TaskPanel/GeometryResultCallbacks.h"
 #include "editor/UI/TaskPanel/ShapeHelper.h"
 
 namespace MOON
@@ -27,22 +28,22 @@ namespace MOON
 	{
 	public:
 		ChamferInteraction();
-		explicit ChamferInteraction(Feature* p_feature);
+		explicit ChamferInteraction(FeatureRef p_feature);
 		~ChamferInteraction() override;
 
 		ChamferInteraction(const ChamferInteraction&) = delete;
 		ChamferInteraction& operator=(const ChamferInteraction&) = delete;
 
-		void Attach(const Part::TopoShape& p_edge) override;
+		void Attach(const PickReference& p_pick) override;
 		void Begin() override;
 		bool HasBegun() const override;
 		void Commit() override;
 		void Abort() override;
-		Feature* GetFeature() override;
+		FeatureRef GetFeature() override;
 		void SetVisible(bool p_visible) override;
 		void SetBeginCallback(std::function<void()> p_callback) override;
 
-		Feature* GetChamfer() const { return m_feature; }
+		FeatureRef GetChamfer() const { return m_feature; }
 
 		/** Puts the size on the feature and the handles, and redraws the preview: what the panel
 		 * and the edges list go through when they change the chamfer. */
@@ -60,7 +61,7 @@ namespace MOON
 		/** An edge was picked while the task is open: it is added to the chamfer, the same thing
 		 * the panel's "Add from Selection" does with the selection. Nothing is added while the
 		 * operation is only offered - there is no panel and no list yet. */
-		void onSelectEdge(const std::vector<Part::TopoShape>& p_edge) override;
+		void onSelectEdge(const PickReference& p_edge) override;
 
 		/** A handle was dragged. Before the chamfer exists this is what starts it.
 		 *
@@ -84,13 +85,19 @@ namespace MOON
 
 		/** Makes the arrows on first use, and subscribes them to this object. */
 		void ensureHandles();
-		/** Places both arrows on the edge the chamfer sits on. */
-		bool placeHandles();
+		/** Places both arrows from the async dress-up placement query's result. */
+		bool applyPlacement(const Geometry::GeometryResult& p_result);
+		/** Asks the backend for the handle placement, optionally showing the arrows when it
+		 * arrives. */
+		void requestPlacement(bool p_showWhenReady);
+		/** Applies the diagonal-derived defaults from the same query. p_zeroSize is the
+		 * offered-on-a-pick state (identity size); false is the task-bar default. */
+		void applyMetricDefaults(const Geometry::GeometryResult& p_result, bool p_zeroSize);
 		/** Makes the feature for a chamfer that was opened from the task bar (no pick to attach
 		 * to) and gives it a size that actually produces a chamfer. */
 		bool buildFeature();
 
-		Feature* m_feature = nullptr;
+		FeatureRef m_feature;
 		/** Whether this object made the feature (and so has to delete it when the task is
 		 * dropped). A chamfer that already exists is only edited. */
 		bool m_createdFeature = false;
@@ -100,6 +107,9 @@ namespace MOON
 		/** The smallest size worth asking the kernel for, in model units (a share of the shape's
 		 * size). Below it the chamfer is the shape itself and nothing is previewed. */
 		double m_minBuildSize = 0.0;
+		/** Editor-side copy of the size written to the feature, so handle/panel
+		 * callbacks do not need a synchronous FeatureOps getter. */
+		double m_size = 0.0;
 		/** Size per unit of arrow travel.
 		 *
 		 * An equal-distance chamfer takes the same amount off both faces next to the edge, and the
@@ -116,5 +126,7 @@ namespace MOON
 		std::function<void()> m_onBegin;
 		std::function<void()> m_onParamChanged;
 		std::function<void()> m_onEdgesChanged;
+		/** The async placement query started by Attach/Begin. */
+		GeometryQuerySubscription m_placeQuery;
 	};
 }

@@ -1,6 +1,8 @@
 ﻿#pragma once
 #include <gp_Dir.hxx>
 #include <string>
+#include "feature/FeatureRef.h"
+#include "core/PickReference.h"
 namespace Part {
 	class TopoShape;
 }
@@ -8,7 +10,7 @@ namespace MOON {
 	class Feature;
 	class ShapeHelper {
 	public:
-		ShapeHelper(Feature* feature);
+		ShapeHelper(FeatureRef feature);
 		virtual ~ShapeHelper();
 		
 		void previewShape();
@@ -27,19 +29,21 @@ namespace MOON {
 		void rollBackToBase();
 		/** Puts the visibility back the way it was before rollBackToBase(). */
 		void restoreFeature();
-		void setFeature(Feature* feature);
-		Feature* getFeature();
+		void setFeature(FeatureRef feature);
+		FeatureRef getFeature();
 		void setFeatureSubValues(const std::vector<std::string>& subValues);
-		//void 
-		Part::TopoShape& getPreviewShape();
 		
 	protected:
 		void onSelectAny();
-		virtual void onSelectEdge(const std::vector<Part::TopoShape>& edge);
-		virtual void onSelectFace(const std::vector<Part::TopoShape>& face);
+		/** A picked sub-shape, as its feature reference. Tasks that only store references can
+		 * act right away; a task that needs a derived value (a plane, an axis, a handle
+		 * position) records a geometry query keyed by the reference and continues in its
+		 * callback (see GeometryResultCallbacks). */
+		virtual void onSelectEdge(const PickReference& p_edge);
+		virtual void onSelectFace(const PickReference& p_face);
 		/** A picked vertex: a point of the shape below, which is what a task that
 		 * places something at an exact corner of it needs. */
-		virtual void onSelectVertex(const std::vector<Part::TopoShape>& vertex);
+		virtual void onSelectVertex(const PickReference& p_vertex);
 		void setGenerateShapeName(const char* name);
 		struct PreviewOption {
 			bool isTransparent = true;

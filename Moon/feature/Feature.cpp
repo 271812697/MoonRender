@@ -4,10 +4,8 @@
 #include "core/log.h"
 #include "feature/FeatureBaseProfile.h"
 #include "feature/FeatureBody.h"
-#include "feature/SketcherFeature.h"
+#include "feature/FeatureOps.h"
 #include "feature/SubShapeRef.h"
-#include "Sketcher/SketcherObj.h"
-#include "Sketcher/SketcherObjManager.h"
 #include "TopoShape.h"
 
 #include <Standard_Failure.hxx>
@@ -19,16 +17,6 @@
 
 namespace MOON
 {
-	namespace
-	{
-		std::atomic<Feature::ShapeCommitCallback> s_shapeCommitCallback{ nullptr };
-	}
-
-	void Feature::SetShapeCommitCallback(ShapeCommitCallback p_callback)
-	{
-		s_shapeCommitCallback.store(p_callback, std::memory_order_release);
-	}
-
 	void FeatureTransform::Reset() noexcept
 	{
 		m_localMatrix = Maths::FMatrix4::Identity;
@@ -43,32 +31,14 @@ namespace MOON
 		: m_name(p_name), m_tag(p_tag)
 	{
 		transform.Reset();
-		m_geometryHandle = GeometryService::Get().BindFeature(*this);
-
-		// A feature is made into the body that is active. The entity that carries it in the
-		// scene (and the presentation of its shape) is created by the external bridge, not
-		// here: the feature object knows nothing about the ECS.
-		m_body = FeatureBody::Active();
-		if (m_body != nullptr)
-		{
-			m_body->addFeature(this);
-		}
-		else
-		{
-			CORE_WARN(
-				"[Feature] {0} was made without a body, so it belongs to no chain", p_name);
-		}
+		// The feature object is pure model data. The backend FeatureStore allocates its handle
+		// and owns it; joining a body and creating the entity/presentation happen on the editor
+		// side after the CreateFeature command has returned the handle.
 	}
 
 	Feature::~Feature()
 	{
-		GeometryService::Get().UnbindFeature(m_geometryHandle);
 		m_geometryHandle = {};
-		if (m_body != nullptr)
-		{
-			m_body->removeFeature(this);
-			m_body = nullptr;
-		}
 	}
 
 	bool Feature::execute()
@@ -85,7 +55,8 @@ namespace MOON
 	{
 		if (GeometryService::Get().IsRunning() && !GeometryService::Get().IsGeometryThread())
 		{
-			return GeometryService::Get().QueryWorldTopoShape(m_geometryHandle);
+			return GeometryService::Get().TakeShape(
+				GeometryService::Get().QueryWorldTopoShape(m_geometryHandle));
 		}
 		Part::TopoShape shape = GetTopoShape();
 		if (shape.isNull())
@@ -158,7 +129,8 @@ namespace MOON
 		{
 			try
 			{
-				GeometryService::Get().RefineFeature(m_geometryHandle);
+				GeometryService::Get().TakeResult(
+					GeometryService::Get().RefineFeature(m_geometryHandle));
 				return;
 			}
 			catch (const std::exception& err)
@@ -185,20 +157,6 @@ namespace MOON
 				GetName(),
 				err.GetMessageString());
 		}
-	}
-
-	SketcherObj* Feature::findBaseSketch()
-	{
-		for (Feature* f = getBaseFeature(); f != nullptr; f = f->getBaseFeature())
-		{
-			auto* profile = dynamic_cast<FeatureBaseProfile*>(f);
-			if (profile == nullptr || profile->getProfile() == nullptr)
-			{
-				continue;
-			}
-			return profile->getProfile()->getSketcherObj();
-		}
-		return SketcherObjManager::instance().GetCurrentActiveSketcherObj();
 	}
 
 	Part::TopoShape Feature::getToolShape()
@@ -232,8 +190,8 @@ namespace MOON
 		if (GeometryService::Get().IsRunning()
 			&& !GeometryService::Get().IsGeometryThread())
 		{
-			std::vector<Part::TopoShape> shapes
-				= GeometryService::Get().QueryBaseSubShapes(GetGeometryHandle());
+			const std::vector<Part::TopoShape> shapes = GeometryService::Get().TakeResult(
+				GeometryService::Get().QueryBaseSubShapes(GetGeometryHandle())).shapes;
 			return shapes.empty() ? Part::TopoShape() : shapes.front();
 		}
 		return resolveBaseSubShape(0);
@@ -244,7 +202,8 @@ namespace MOON
 		if (GeometryService::Get().IsRunning()
 			&& !GeometryService::Get().IsGeometryThread())
 		{
-			return GeometryService::Get().QueryBaseSubShapes(GetGeometryHandle());
+			return GeometryService::Get().TakeResult(
+				GeometryService::Get().QueryBaseSubShapes(GetGeometryHandle())).shapes;
 		}
 		std::vector<Part::TopoShape> ret;
 		ret.reserve(subValues.size());
@@ -260,8 +219,8 @@ namespace MOON
 		if (GeometryService::Get().IsRunning()
 			&& !GeometryService::Get().IsGeometryThread())
 		{
-			std::vector<Part::TopoShape> shapes
-				= GeometryService::Get().QueryBaseSubShapes(GetGeometryHandle());
+			const std::vector<Part::TopoShape> shapes = GeometryService::Get().TakeResult(
+				GeometryService::Get().QueryBaseSubShapes(GetGeometryHandle())).shapes;
 			return shapes.empty() ? Part::TopoShape() : shapes.front();
 		}
 		return resolveBaseSubShape(0);
@@ -272,7 +231,8 @@ namespace MOON
 		if (GeometryService::Get().IsRunning()
 			&& !GeometryService::Get().IsGeometryThread())
 		{
-			return GeometryService::Get().QueryBaseSubShapes(GetGeometryHandle());
+			return GeometryService::Get().TakeResult(
+				GeometryService::Get().QueryBaseSubShapes(GetGeometryHandle())).shapes;
 		}
 		std::vector<Part::TopoShape> ret;
 		ret.reserve(subValues.size());
@@ -288,30 +248,12 @@ namespace MOON
 		return m_previewShape;
 	}
 
-	void Feature::forgetBody()
-	{
-		m_body = nullptr;
-	}
-
 	void Feature::makeDone()
 	{
-		// The commit point of a feature's result: the shape is refined and the features built
-		// on top of it are rebuilt. Tessellation, topology entities and picking belong to the
-		// external presentation layer, which is notified here through the shape-commit
-		// callback and schedules the work asynchronously (see FeatureEntity).
-		refineResultShape();
-		MarkShapeChanged();
-		// Called before the dependents are rebuilt: the callback only bumps the generation and
-		// queues a background tessellation command on the geometry backend (on a worker it takes
-		// SceneLock briefly), so the feature chain does not wait for tessellation.
-		if (ShapeCommitCallback const callback
-			= s_shapeCommitCallback.load(std::memory_order_acquire)) {
-			callback(*this);
-		}
-		if (m_body != nullptr)
-		{
-			m_body->populateFeature(this);
-		}
+		// Compatibility bridge: record the refine + commit + dependent-rebuild commands and wait
+		// for them. Callers that can compose/await handles should use FeatureOps::MakeDoneCommand
+		// directly; the geometry backend now owns the chain (no recursive main-thread makeDone).
+		FeatureOps::MakeDone(*this);
 	}
 
 	Part::TopoShape Feature3D::getToolShape()

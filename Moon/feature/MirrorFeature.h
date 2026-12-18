@@ -50,15 +50,6 @@ namespace MOON
 		virtual ~MirrorFeature() override;
 		virtual bool execute() override;
 
-		/** Puts the mirror plane on one of the planes of the sketch the shape below
-		 * was built from.
-		 *
-		 * The sketch the user is editing is used when nothing in the chain below has
-		 * one. \return false when there is no such sketch, in which case the plane
-		 * is left as it was.
-		 */
-		bool applySketchPlane(int p_plane);
-
 		/** Takes the plane from a planar face, which is normally a face of the shape
 		 * below. \return false when the face is missing or is not planar. */
 		bool applyPlaneFromFace(const Part::TopoShape& p_face);

@@ -5,6 +5,7 @@
 #include "feature/FeatureBody.h"
 #include "feature/FeatureLinks.h"
 #include "feature/FeatureOps.h"
+#include "Sketcher/SketcherObjManager.h"
 #include "TopoShape.h"
 #include "core/ViewTool.h"
 #include "core/log.h"
@@ -34,25 +35,25 @@ namespace MOON {
         Internal(LinearPatternTask* pad, TransformMode type) :self(pad), linearType(type) {
             auto f = self->getFeature();
             if (f) {
-                feature = FeatureOps::IsType(*f, "LinearPatternFeature") ? f : nullptr;
+                feature = FeatureOps::IsType(f, "LinearPatternFeature") ? f : FeatureRef{};
                 return;
             }
 
             feature = FeatureOps::Create(
                 "LinearPatternFeature", "LinearPattern", "LinearPattern", 0);
-            FeatureOps::SetLinearMode(*feature, static_cast<int>(linearType));
+            FeatureOps::SetLinearMode(feature, static_cast<int>(linearType));
             self->setFeature(feature);
             isCreateFeature = true;
 
             // The whole mode patterns the shape of the last feature of the body, so a
             // selection is only needed to say which body that is; what is picked
             // inside it matters for the directions alone.
-            Feature* baseFeature = nullptr;
+            FeatureRef baseFeature;
             std::vector<std::string>subValues;
             ViewTool::getSelectedBasedFeature(baseFeature, subValues);
             if (baseFeature) {
-                feature->setBaseFeature(baseFeature);
-                feature->setSubValues(subValues);
+                FeatureOps::SetBaseFeature(feature, baseFeature);
+                FeatureOps::SetSubValues(feature, subValues);
             }
             else {
                 FeatureBody::Active()->setBaseFeatureFor(feature);
@@ -60,16 +61,16 @@ namespace MOON {
 
             // Moving along the axes of the sketch the body was built from is the
             // common case, so both directions start there.
-            FeatureOps::LinearApplySketchDirection(
-                *feature, 1, FeatureOps::LinearDirectionType(*feature));
-            FeatureOps::LinearApplySketchDirection(
-                *feature, 2, FeatureOps::LinearDirectionType2(*feature));
+            SketcherObjManager::instance().ApplySketchDirection(
+                feature, 1, FeatureOps::LinearDirectionType(feature));
+            SketcherObjManager::instance().ApplySketchDirection(
+                feature, 2, FeatureOps::LinearDirectionType2(feature));
             // The default original is the shape below, when the panel opened in the
             // "feature" mode with nothing picked yet.
-            std::vector<Feature*> originals = MOON::GetOriginals(*feature);
+            std::vector<FeatureRef> originals = MOON::GetOriginals(feature);
             AddBaseFeatureAsDefaultOriginal(
-                *feature, FeatureOps::LinearMode(*feature), originals);
-            MOON::SetOriginals(*feature, originals);
+                feature, FeatureOps::LinearMode(feature), originals);
+            MOON::SetOriginals(feature, originals);
         }
         ~Internal() {
         }
@@ -79,12 +80,12 @@ namespace MOON {
          * a groove or a fillet that cut into the shape. */
         bool isSubtractivePattern() const
         {
-            if (feature == nullptr
-                || FeatureOps::LinearMode(*feature) != static_cast<int>(TransformMode::Feature)) {
+            if (!feature
+                || FeatureOps::LinearMode(feature) != static_cast<int>(TransformMode::Feature)) {
                 return false;
             }
-            for (Feature* original : MOON::GetOriginals(*feature)) {
-                if (original != nullptr && FeatureOps::IsToolSubtractive(*original)) {
+            for (FeatureRef original : MOON::GetOriginals(feature)) {
+                if (original && FeatureOps::IsToolSubtractive(original)) {
                     return true;
                 }
             }
@@ -95,7 +96,7 @@ namespace MOON {
         TransformMode linearType;
         friend LinearPatternTask;
         bool isCreateFeature = false;
-        Feature* feature = nullptr;
+        FeatureRef feature;
         EnumProperty* modeProp = nullptr;
         EnumProperty* directionProp = nullptr;
         EnumProperty* dimensionProp = nullptr;
@@ -112,7 +113,7 @@ namespace MOON {
          * them apart. */
         int pickedDirection = 1;
     };
-    LinearPatternTask::LinearPatternTask(QWidget* parent, TransformMode type, Feature* feature)
+    LinearPatternTask::LinearPatternTask(QWidget* parent, TransformMode type, FeatureRef feature)
         : ParamTaskDialog(parent), ShapeHelper(feature), mInternal(new Internal(this, type))
     {
         setGenerateShapeName("LinearShape");
@@ -123,21 +124,21 @@ namespace MOON {
         mPreviewOption.g = 0.0f;
         mPreviewOption.b = 0.0f;
 
-        Feature* pattern = mInternal->feature;
+        FeatureRef pattern = mInternal->feature;
         PropertyComponent* top = addGroupParam("Linear");
         mInternal->modeProp = new EnumProperty("Pattern Type", top);
-        mInternal->modeProp->setInitIndex(pattern ? FeatureOps::LinearMode(*pattern) : 0);
+        mInternal->modeProp->setInitIndex(pattern ? FeatureOps::LinearMode(pattern) : 0);
         addParam(mInternal->modeProp);
 
         PropertyComponent* first = addGroupParam("Direction 1");
         mInternal->directionProp = new EnumProperty("Direction", first);
         mInternal->directionProp->setInitIndex(
-            pattern ? FeatureOps::LinearDirectionType(*pattern)
+            pattern ? FeatureOps::LinearDirectionType(pattern)
                     : FeatureOps::LinearDirectionSketchX);
         addParam(mInternal->directionProp);
         mInternal->dimensionProp = new EnumProperty("Mode", first);
         mInternal->dimensionProp->setInitIndex(
-            pattern ? FeatureOps::LinearDimensionMode(*pattern)
+            pattern ? FeatureOps::LinearDimensionMode(pattern)
                 : FeatureOps::LinearDimensionExtent);
         addParam(mInternal->dimensionProp);
         mInternal->lengthProp = new SliderFloatProperty("Length", first);
@@ -153,12 +154,12 @@ namespace MOON {
         PropertyComponent* second = addGroupParam("Direction 2");
         mInternal->directionProp2 = new EnumProperty("Direction", second);
         mInternal->directionProp2->setInitIndex(
-            pattern ? FeatureOps::LinearDirectionType2(*pattern)
+            pattern ? FeatureOps::LinearDirectionType2(pattern)
                     : FeatureOps::LinearDirectionSketchY);
         addParam(mInternal->directionProp2);
         mInternal->dimensionProp2 = new EnumProperty("Mode", second);
         mInternal->dimensionProp2->setInitIndex(
-            pattern ? FeatureOps::LinearDimensionMode2(*pattern)
+            pattern ? FeatureOps::LinearDimensionMode2(pattern)
                 : FeatureOps::LinearDimensionExtent);
         addParam(mInternal->dimensionProp2);
         mInternal->lengthProp2 = new SliderFloatProperty("Length", second);
@@ -181,12 +182,12 @@ namespace MOON {
                 auto* group = m_comps[it->second].first;
                 group->setCollapsed(false);
                 group->addSubWidget(new OriginalsList(
-                    *pattern,
+                    pattern,
                     // The list is a link in a row (RepeatData): the widget reads and
                     // writes it through the feature, which keeps that row in step.
-                    [pattern]() { return MOON::GetOriginals(*pattern); },
-                    [pattern](const std::vector<Feature*>& p_originals) {
-                        MOON::SetOriginals(*pattern, p_originals);
+                    [pattern]() { return MOON::GetOriginals(pattern); },
+                    [pattern](const std::vector<FeatureRef>& p_originals) {
+                        MOON::SetOriginals(pattern, p_originals);
                     },
                     [this]() { refreshPreview(); },
                     this));
@@ -225,13 +226,13 @@ namespace MOON {
             return QVariant::fromValue(dimensions);
         }
         else if (propertyName == "Direction 1:Length") {
-            return QVariant::fromValue(FeatureOps::LinearLength(*mInternal->feature));
+            return QVariant::fromValue(FeatureOps::LinearLength(mInternal->feature));
         }
         else if (propertyName == "Direction 1:Occurrences") {
-            return QVariant::fromValue(FeatureOps::LinearOccurrences(*mInternal->feature));
+            return QVariant::fromValue(FeatureOps::LinearOccurrences(mInternal->feature));
         }
         else if (propertyName == "Direction 1:Reverse") {
-            return QVariant::fromValue(FeatureOps::LinearReverse(*mInternal->feature));
+            return QVariant::fromValue(FeatureOps::LinearReverse(mInternal->feature));
         }
         else if (propertyName == "Direction 2:Direction") {
             return QVariant::fromValue(directions);
@@ -240,85 +241,87 @@ namespace MOON {
             return QVariant::fromValue(dimensions);
         }
         else if (propertyName == "Direction 2:Length") {
-            return QVariant::fromValue(FeatureOps::LinearLength2(*mInternal->feature));
+            return QVariant::fromValue(FeatureOps::LinearLength2(mInternal->feature));
         }
         else if (propertyName == "Direction 2:Occurrences") {
-            return QVariant::fromValue(FeatureOps::LinearOccurrences2(*mInternal->feature));
+            return QVariant::fromValue(FeatureOps::LinearOccurrences2(mInternal->feature));
         }
         else if (propertyName == "Direction 2:Reverse") {
-            return QVariant::fromValue(FeatureOps::LinearReverse2(*mInternal->feature));
+            return QVariant::fromValue(FeatureOps::LinearReverse2(mInternal->feature));
         }
         return QVariant();
     }
 
     void LinearPatternTask::setParamValue(const QString& propertyName, const QVariant& value)
     {
-        Feature* feature = mInternal->feature;
+        FeatureRef feature = mInternal->feature;
         if (feature == nullptr) {
             return;
         }
 
         bool updatePreView = false;
         if (propertyName == "Linear:Pattern Type") {
-            FeatureOps::SetLinearMode(*feature, value.value<int>());
+            FeatureOps::SetLinearMode(feature, value.value<int>());
             updatePreView = true;
         }
         else if (propertyName == "Direction 1:Direction") {
             const int directionType = value.value<int>();
-            FeatureOps::SetLinearDirectionType(*feature, directionType);
+            FeatureOps::SetLinearDirectionType(feature, directionType);
             mInternal->pickedDirection = 1;
             if (directionType != FeatureOps::LinearDirectionPickedEdge
-                && !FeatureOps::LinearApplySketchDirection(*feature, 1, directionType)) {
+                && !SketcherObjManager::instance().ApplySketchDirection(
+                    feature, 1, directionType)) {
                 CORE_WARN(
                     "[LinearPattern] {0}: there is no sketch below it to take the first "
                     "direction from, pick an edge instead",
-                    feature->GetName());
+                    FeatureOps::FeatureName(feature));
             }
             updatePreView = true;
         }
         else if (propertyName == "Direction 1:Mode") {
-            FeatureOps::SetLinearDimensionMode(*feature, value.value<int>());
+            FeatureOps::SetLinearDimensionMode(feature, value.value<int>());
             updatePreView = true;
         }
         else if (propertyName == "Direction 1:Length") {
-            FeatureOps::SetLinearLength(*feature, value.toFloat());
+            FeatureOps::SetLinearLength(feature, value.toFloat());
             updatePreView = true;
         }
         else if (propertyName == "Direction 1:Occurrences") {
-            FeatureOps::SetLinearOccurrences(*feature, std::max(value.toInt(), 1));
+            FeatureOps::SetLinearOccurrences(feature, std::max(value.toInt(), 1));
             updatePreView = true;
         }
         else if (propertyName == "Direction 1:Reverse") {
-            FeatureOps::SetLinearReverse(*feature, value.toBool());
+            FeatureOps::SetLinearReverse(feature, value.toBool());
             updatePreView = true;
         }
         else if (propertyName == "Direction 2:Direction") {
             const int directionType = value.value<int>();
-            FeatureOps::SetLinearDirectionType2(*feature, directionType);
+            FeatureOps::SetLinearDirectionType2(feature, directionType);
             mInternal->pickedDirection = 2;
             if (directionType != FeatureOps::LinearDirectionPickedEdge
-                && !FeatureOps::LinearApplySketchDirection(*feature, 2, directionType)) {
+                && !SketcherObjManager::instance().ApplySketchDirection(
+                    feature, 2, directionType)) {
                 CORE_WARN(
                     "[LinearPattern] {0}: there is no sketch below it to take the second "
                     "direction from, pick an edge instead",
-                    feature->GetName());
+                    FeatureOps::FeatureName(feature));
             }
             updatePreView = true;
         }
         else if (propertyName == "Direction 2:Mode") {
-            FeatureOps::SetLinearDimensionMode2(*feature, value.value<int>());
+            FeatureOps::SetLinearDimensionMode2(feature, value.value<int>());
             updatePreView = true;
         }
         else if (propertyName == "Direction 2:Length") {
-            FeatureOps::SetLinearLength2(*feature, value.toFloat());
+            FeatureOps::SetLinearLength2(feature, value.toFloat());
             updatePreView = true;
         }
         else if (propertyName == "Direction 2:Occurrences") {
-            FeatureOps::SetLinearOccurrences2(*feature, std::max(value.toInt(), 1));
+            FeatureOps::SetLinearOccurrences2(feature, std::max(value.toInt(), 1));
             updatePreView = true;
         }
         else if (propertyName == "Direction 2:Reverse") {
-            FeatureOps::SetLinearReverse2(*feature, value.toBool());
+            FeatureOps::SetLinearReverse2(feature, value.toBool());
             updatePreView = true;
         }
 
@@ -341,85 +344,88 @@ namespace MOON {
     {
         clearPreviewShape();
         if (mInternal->isCreateFeature && mInternal->feature) {
-            FeatureEntity::RemoveFromScene(*mInternal->feature);
-            delete mInternal->feature;
+            // The feature model is owned by the backend FeatureStore; Destroy sends the
+            // DestroyFeature command after detaching the scene/body rows.
+            FeatureEntity::Destroy(mInternal->feature);
             mInternal->feature = nullptr;
         }
     }
-    void LinearPatternTask::onSelectEdge(const std::vector<Part::TopoShape>& edge)
+    void LinearPatternTask::onSelectEdge(const PickReference& p_edge)
     {
-        Feature* feature = mInternal->feature;
-        if (feature == nullptr || edge.size() < 2 || edge[1].isNull()) {
+        const FeatureRef feature = mInternal->feature;
+        if (feature == nullptr || !p_edge.isValid() || !p_edge.owner) {
             return;
         }
-
-        try {
-            const Geometry::GeometryResult result
-                = GeometryService::Get().QueryCurveAxis(edge[1].getShape());
+        const Geometry::GeometryResultHandle query
+            = GeometryService::Get().QueryFeatureReference(
+                p_edge.owner.GetGeometryHandle(), p_edge.reference,
+                Geometry::SubShapeQueryKind::CurveAxis);
+        const FeatureRef taskFeature = feature;
+        m_pickQuery.WhenReady(query, [this, taskFeature](AsyncGeometryResult p_async) {
+            if (!p_async.ok) {
+                CORE_ERROR(
+                    "[LinearPattern] {0}: {1}",
+                    FeatureOps::FeatureName(taskFeature), p_async.error);
+                return;
+            }
+            const Geometry::GeometryResult& result = p_async.result;
             if (!result.ok
                 || result.curveKind != static_cast<int32_t>(Geometry::CurveKind::Line)) {
                 CORE_WARN(
                     "[LinearPattern] {0}: the direction edge must be a straight line",
-                    feature->GetName());
+                    FeatureOps::FeatureName(taskFeature));
                 return;
             }
-            const gp_Dir direction(result.direction.x, result.direction.y, result.direction.z);
-            if (mInternal->pickedDirection == 2) {
-                FeatureOps::SetLinearDirection(*feature, 2, direction);
-                FeatureOps::SetLinearDirectionType2(
-                    *feature, FeatureOps::LinearDirectionPickedEdge);
-            }
-            else {
-                FeatureOps::SetLinearDirection(*feature, 1, direction);
-                FeatureOps::SetLinearDirectionType(
-                    *feature, FeatureOps::LinearDirectionPickedEdge);
-            }
-            refreshPreview();
-        }
-        catch (const Standard_Failure& e) {
-            CORE_ERROR(
-                "[LinearPattern] {0}: {1}", feature->GetName(), e.GetMessageString());
-        }
-        catch (const std::exception& e) {
-            CORE_ERROR("[LinearPattern] {0}: {1}", feature->GetName(), e.what());
-        }
+            applyPickedDirection(result.direction);
+        });
     }
-    void LinearPatternTask::onSelectFace(const std::vector<Part::TopoShape>& face)
+    void LinearPatternTask::onSelectFace(const PickReference& p_face)
     {
-        Feature* feature = mInternal->feature;
-        if (feature == nullptr || face.size() < 2 || face[1].isNull()) {
+        const FeatureRef feature = mInternal->feature;
+        if (feature == nullptr || !p_face.isValid() || !p_face.owner) {
             return;
         }
-
-        try {
-            const Geometry::GeometryResult result
-                = GeometryService::Get().QueryFacePlane(face[1].getShape());
+        const Geometry::GeometryResultHandle query
+            = GeometryService::Get().QueryFeatureReference(
+                p_face.owner.GetGeometryHandle(), p_face.reference,
+                Geometry::SubShapeQueryKind::FacePlane);
+        const FeatureRef taskFeature = feature;
+        m_pickQuery.WhenReady(query, [this, taskFeature](AsyncGeometryResult p_async) {
+            if (!p_async.ok) {
+                CORE_ERROR(
+                    "[LinearPattern] {0}: {1}",
+                    FeatureOps::FeatureName(taskFeature), p_async.error);
+                return;
+            }
+            const Geometry::GeometryResult& result = p_async.result;
             if (!result.ok) {
                 CORE_WARN(
                     "[LinearPattern] {0}: the picked face is not planar, it cannot give "
                     "a direction",
-                    feature->GetName());
+                    FeatureOps::FeatureName(taskFeature));
                 return;
             }
-            const gp_Dir direction(result.direction.x, result.direction.y, result.direction.z);
-            if (mInternal->pickedDirection == 2) {
-                FeatureOps::SetLinearDirection(*feature, 2, direction);
-                FeatureOps::SetLinearDirectionType2(
-                    *feature, FeatureOps::LinearDirectionPickedEdge);
-            }
-            else {
-                FeatureOps::SetLinearDirection(*feature, 1, direction);
-                FeatureOps::SetLinearDirectionType(
-                    *feature, FeatureOps::LinearDirectionPickedEdge);
-            }
-            refreshPreview();
+            applyPickedDirection(result.direction);
+        });
+    }
+
+    void LinearPatternTask::applyPickedDirection(const Maths::FVector3& p_direction)
+    {
+        const FeatureRef feature = mInternal->feature;
+        if (feature == nullptr) {
+            return;
         }
-        catch (const Standard_Failure& e) {
-            CORE_ERROR(
-                "[LinearPattern] {0}: {1}", feature->GetName(), e.GetMessageString());
+        const gp_Dir direction(p_direction.x, p_direction.y, p_direction.z);
+        if (mInternal->pickedDirection == 2) {
+            FeatureOps::SetLinearDirection(feature, 2, direction);
+            FeatureOps::SetLinearDirectionType2(
+                feature, FeatureOps::LinearDirectionPickedEdge);
         }
-        catch (const std::exception& e) {
-            CORE_ERROR("[LinearPattern] {0}: {1}", feature->GetName(), e.what());
+        else {
+            FeatureOps::SetLinearDirection(feature, 1, direction);
+            FeatureOps::SetLinearDirectionType(
+                feature, FeatureOps::LinearDirectionPickedEdge);
         }
+        refreshPreview();
     }
 }

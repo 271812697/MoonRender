@@ -340,11 +340,14 @@ namespace MOON {
 
 	void PrimitiveBox::createTopoShape()
 	{
-		const Geometry::GeometryResult box = GeometryService::Get().MakeBox(
+		auto& geo = GeometryService::Get();
+		const Geometry::GeometryResultHandle box = geo.MakeBox(
 			2.0 * scale.x(), 2.0 * scale.y(), 2.0 * scale.z());
-		Feature* topoActor = FeatureOps::Create("Feature3D", "BoxFeature", "Box", 0);
-		// Feature3D owns the Part::TopoShape; the entity reaches it through FeatureManager.
-		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
+		FeatureRef topoActor = FeatureOps::Create("Feature3D", "BoxFeature", "Box", 0);
+		if (!topoActor) {
+			geo.ReleaseResult(box);
+			return;
+		}
 
 		Eigen::Matrix4f mat1 = Coord3(-scale, Eigen::Matrix3f::Identity(), Eigen::Vector3f(1, 1, 1));
 		Eigen::Matrix4f mat2 = Coord3(Eigen::Vector3f(0, 0, 0), rot, Eigen::Vector3f(1, 1, 1));
@@ -356,9 +359,9 @@ namespace MOON {
 			mat(2, 0), mat(2, 1), mat(2, 2), mat(2, 3),
 			mat(3, 0), mat(3, 1), mat(3, 2), mat(3, 3)
 		);
-		const Geometry::GeometryResult transformed
-			= GeometryService::Get().TransformShape(box.shape.getShape(), mm);
-		topo.setShape(transformed.shape.getShape(), false);
-		topoActor->makeDone();
+		const Geometry::GeometryResultHandle transformed = geo.TransformShape(box, mm);
+		geo.ReleaseResult(box);
+		FeatureOps::SetFeatureShape(topoActor, geo.TakeShape(transformed));
+		FeatureOps::MakeDoneAsync(topoActor);
 	}
 }

@@ -70,7 +70,7 @@ namespace MOON {
 		for (::Ecs::Entity cur = Ecs::ParentOf(*scene, entity);
 			!cur.isNull(); cur = Ecs::ParentOf(*scene, cur)) {
 			if (auto* topoComp = MOON::TopoShapeHandleOf(*scene, cur)) {
-				topo.push_back(topoComp->GetTopoShape());
+				topo.push_back(topoComp->GetShapeCopy());
 				if (isFace) {
 					topo.push_back(topoComp->GetTopoFace(childId));
 				}
@@ -86,11 +86,43 @@ namespace MOON {
 		}
 		return false;
 	}
-	Feature* ViewTool::getSelectedFeature()
+	bool ViewTool::getSelectedPickReference(PickReference& p_out)
+	{
+		p_out = PickReference{};
+		const ::Ecs::Entity entity = GetLatestSelectedEntity();
+		if (entity.isNull()) {
+			return false;
+		}
+		Ecs::Scene* scene = CurrentScene();
+		if (scene == nullptr) {
+			return false;
+		}
+		const std::string reference = Ecs::NameOf(*scene, entity);
+		const PickKind kind = PickKindOfReference(reference);
+		if (kind == PickKind::None) {
+			return false;
+		}
+		FeatureRef owner;
+		for (::Ecs::Entity cur = ::Ecs::ParentOf(*scene, entity);
+			!cur.isNull(); cur = ::Ecs::ParentOf(*scene, cur)) {
+			const FeatureRef feature = FeatureOps::FeatureOfEntity(cur);
+			if (feature) {
+				owner = feature;
+				break;
+			}
+		}
+		p_out.entity = entity;
+		p_out.owner = owner;
+		p_out.reference = reference;
+		p_out.kind = kind;
+		return true;
+	}
+	FeatureRef ViewTool::getSelectedFeature()
 	{
 		return FeatureOps::FeatureOfEntity(GetLatestSelectedEntity());
 	}
-	bool ViewTool::getSelectedBasedFeature(Feature*&f,std::vector<std::string>&subValues)
+	bool ViewTool::getSelectedBasedFeature(
+		FeatureRef& f, std::vector<std::string>& subValues)
 	{
 		//if use the method,we pretend that the selectids is from a Feature.
 		::Ecs::Entity const entity = GetLatestSelectedEntity();
@@ -118,7 +150,7 @@ namespace MOON {
 	}
 	bool ViewTool::GetEntityBasedFeature(
 		::Ecs::Entity entity,
-		Feature*& f,
+		FeatureRef& f,
 		std::string& subValue)
 	{
 		if (entity.isNull()) {
@@ -133,7 +165,7 @@ namespace MOON {
 		// of assuming the Feature is the grandparent.
 		for (::Ecs::Entity cur = Ecs::ParentOf(*scene, entity);
 			!cur.isNull(); cur = Ecs::ParentOf(*scene, cur)) {
-			Feature* feature = FeatureOps::FeatureOfEntity(cur);
+			FeatureRef feature = FeatureOps::FeatureOfEntity(cur);
 			if (feature) {
 				f = feature;
 				subValue = Ecs::NameOf(*scene, entity);

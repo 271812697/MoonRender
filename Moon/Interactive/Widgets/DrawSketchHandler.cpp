@@ -34,7 +34,7 @@ namespace MOON
     {
        auto feature=SketcherObjManager::instance().GetCurrentActiveSketcherFeature();
        if (feature) {
-           auto sketchobj = MOON::FeatureOps::SketcherObjectOf(*feature);
+           auto sketchobj = SketcherObjManager::instance().GetSketchObject(feature);
            if (sketchobj) {
                makePlane(sketchobj->getPlane());
            }
@@ -140,5 +140,4 @@ namespace MOON
         return Maths::FVector3(res.x,res.y,res.z);
     }
 }
-
 

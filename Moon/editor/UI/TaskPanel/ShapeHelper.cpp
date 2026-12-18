@@ -2,6 +2,7 @@
 #include "editor/UI/TreeViewPanel/treesync.h"
 #include "TopoShape.h"
 #include "core/FeatureEntity.h"
+#include "feature/FeatureSnapshot.h"
 #include "core/component/CTopoShape.h"
 #include "core/component/TopoShapePresentation.h"
 #include "core/geometry/GeometryService.h"
@@ -33,15 +34,13 @@ namespace MOON {
 			delete selectObserver.command;
 		}
 	protected:
-		Feature* feature = nullptr;
+		FeatureRef feature;
 	private:
 		friend ShapeHelper;
 		ShapeHelper* self = nullptr;
 		
 		
 		// 预览用的实体（形状由 EcsContext 按 entity 持有，见 docs/FeatureRebuild.md 阶段 C）
-		Part::TopoShape m_previewShape;
-		Part::TopoShape m_generateShape;
 		::Ecs::Entity m_previewEntity;
 		std::string name="GenerateShape";
 		ExecuteCommandPair selectObserver;
@@ -52,7 +51,7 @@ namespace MOON {
 		bool featureWasActive = false;
 		bool baseWasActive = false;
 	};
-	ShapeHelper::ShapeHelper(Feature* feature):mInternal(new Internal(this))
+	ShapeHelper::ShapeHelper(FeatureRef feature):mInternal(new Internal(this))
 	{
 		mInternal->selectObserver = SelectionManager::instance().AddObserver(SelectAny, this, &ShapeHelper::onSelectAny);
 		setFeature(feature);
@@ -64,13 +63,10 @@ namespace MOON {
 		// The feature is only touched while it is still part of the body: a panel that
 		// was cancelled deletes the feature it created, and that pointer is dangling
 		// by now.
-		Feature* feature = mInternal->feature;
-		if (mInternal->rolledBack && feature != nullptr) {
-			const std::vector<Feature*>& features
-				= FeatureBody::Active()->getFeatures();
-			if (std::find(features.begin(), features.end(), feature) != features.end()) {
-				restoreFeature();
-			}
+		const FeatureRef feature = mInternal->feature;
+		if (mInternal->rolledBack && feature
+			&& FeatureBody::Containing(feature.GetGeometryHandle()) != nullptr) {
+			restoreFeature();
 		}
 		delete mInternal;
 	}
@@ -79,71 +75,66 @@ namespace MOON {
 		ZoneScoped;
 		auto feature=getFeature();
 		if (feature) {
-			// Through the operation table (feature/FeatureOps.h), like the recompute of a
-			// chain: a preview is the same build, just not committed.
-			if (FeatureOps::Execute(*feature)) {
-				mInternal->m_previewShape = feature->getPreviewShape();
-				auto& view = GetService(Editor::Panels::SceneView);
-				auto scene = view.GetScene();
-				Core::Engine& engine = GetService(Editor::Core::Context).engine;
-				if (mInternal->m_previewEntity.isNull()) {
-					// One preview entity at a time: an old one from a previous panel goes.
-					::Ecs::Entity const stale = scene->FindEntityByName("TopoShapePreview");
-					if (!stale.isNull()) {
-						Core::SceneSystem::DestroyEntityTree(engine, *scene, stale);
-					}
-					mInternal->m_previewEntity =
-						engine.CreateEntity("TopoShapePreview", "TopoShape");
-					scene->AddEntity(mInternal->m_previewEntity);
+			// The preview entity and its material are editor-side state; the shape itself
+			// arrives through the geometry command recorded below (execute feature -> preview
+			// shape delivered to the entity -> tessellation command updates its topology).
+			auto& view = GetService(Editor::Panels::SceneView);
+			auto scene = view.GetScene();
+			Core::Engine& engine = GetService(Editor::Core::Context).engine;
+			if (mInternal->m_previewEntity.isNull()) {
+				// One preview entity at a time: an old one from a previous panel goes.
+				::Ecs::Entity const stale = scene->FindEntityByName("TopoShapePreview");
+				if (!stale.isNull()) {
+					Core::SceneSystem::DestroyEntityTree(engine, *scene, stale);
 				}
-				auto* topoComp = MOON::TopoShapePresentation::Instance().Ensure(
-					engine, *scene, mInternal->m_previewEntity, "TopoShapePreview");
-				if (topoComp == nullptr) {
-					CORE_ERROR("[ShapeHelper] the preview shape could not be made");
-					return;
-				}
-				Part::TopoShape& topo = topoComp->GetTopoShape();
-				topo.setShape(mInternal->m_previewShape);
-				topoComp->discretizationShape();
-				::Ecs::Entity const previewFaces =
-					::Ecs::ChildEntityByName(*scene, mInternal->m_previewEntity, "AllFaces");
-				::Rendering::Data::MaterialInstance* tempMat
-					= previewFaces.isNull() ? nullptr : Ecs::MaterialAtIndex(*scene, previewFaces, 0);
-				if (tempMat == nullptr) {
-					CORE_ERROR("[ShapeHelper] the preview has no face material");
-					return;
-				}
-				tempMat->SetProperty("u_Albedo", Maths::FVector4(mPreviewOption.r, mPreviewOption.g, mPreviewOption.b, mPreviewOption.a));
-				if (mPreviewOption.isTransparent) {
-					// Both styles are spelled out completely: a panel can switch
-					// between them (a pattern that takes material away is drawn
-					// differently from one that adds it), and a flag left over from
-					// the other style would keep the preview hidden or on top.
-					tempMat->SetTransparent(true);
+				mInternal->m_previewEntity =
+					engine.CreateEntity("TopoShapePreview", "TopoShape");
+				scene->AddEntity(mInternal->m_previewEntity);
+			}
+			auto* topoComp = MOON::TopoShapePresentation::Instance().Ensure(
+				engine, *scene, mInternal->m_previewEntity, "TopoShapePreview");
+			if (topoComp == nullptr) {
+				CORE_ERROR("[ShapeHelper] the preview shape could not be made");
+				return;
+			}
+			::Ecs::Entity const previewFaces =
+				::Ecs::ChildEntityByName(*scene, mInternal->m_previewEntity, "AllFaces");
+			::Rendering::Data::MaterialInstance* tempMat
+				= previewFaces.isNull() ? nullptr : Ecs::MaterialAtIndex(*scene, previewFaces, 0);
+			if (tempMat == nullptr) {
+				CORE_ERROR("[ShapeHelper] the preview has no face material");
+				return;
+			}
+			tempMat->SetProperty("u_Albedo", Maths::FVector4(mPreviewOption.r, mPreviewOption.g, mPreviewOption.b, mPreviewOption.a));
+			if (mPreviewOption.isTransparent) {
+				// Both styles are spelled out completely: a panel can switch
+				// between them (a pattern that takes material away is drawn
+				// differently from one that adds it), and a flag left over from
+				// the other style would keep the preview hidden or on top.
+				tempMat->SetTransparent(true);
+				tempMat->SetBlendable(true);
+				tempMat->SetDepthWriting(true);
+				tempMat->SetDepthTest(true);
+				tempMat->SetDrawOrder(0);
+			}
+			else {
+				tempMat->SetTransparent(false);
+				if (mPreviewOption.isBlend) {
 					tempMat->SetBlendable(true);
-					tempMat->SetDepthWriting(true);
-					tempMat->SetDepthTest(true);
-					tempMat->SetDrawOrder(0);
+					tempMat->SetDepthTest(false);
+					tempMat->SetDepthWriting(false);
+					tempMat->SetDrawOrder(10000);
 				}
-				else {
-					tempMat->SetTransparent(false);
-					if (mPreviewOption.isBlend) {
-						tempMat->SetBlendable(true);
-						tempMat->SetDepthTest(false);
-						tempMat->SetDepthWriting(false);
-						tempMat->SetDrawOrder(10000);
-					}
-				}
-				if (!mPreviewOption.useDomainColor) {
-					tempMat->AddFeature("DISABLE_DOMAIN_COLOR");
-				}
-				tempMat->SetBackfaceCulling(false);
-				tempMat->SetFrontfaceCulling(false);
 			}
-			else
-			{
-				CORE_ERROR("Generate Shape failed");
+			if (!mPreviewOption.useDomainColor) {
+				tempMat->AddFeature("DISABLE_DOMAIN_COLOR");
 			}
+			tempMat->SetBackfaceCulling(false);
+			tempMat->SetFrontfaceCulling(false);
+			// One-way: the feature system recomputes the preview shape on its FIFO and the
+			// preview entity is updated by its tessellation command; the editor waits for
+			// neither result.
+			FeatureEntity::PreviewFeature(feature, mInternal->m_previewEntity);
 		}
 	}
 	void ShapeHelper::generateFinalShape()
@@ -161,8 +152,8 @@ namespace MOON {
 			for (const ::Ecs::Entity entity : scene->GetEntities()) {
 				// A feature is an entity (feature/FeatureOps.h): asking the entity, not the actor,
 				// is what keeps this working once a feature is drawn through an anchor actor.
-				if (FeatureOps::FeatureOfEntity(entity) != nullptr
-					&& entity != FeatureEntity::EntityOf(*feature)) {
+				if (FeatureOps::FeatureOfEntity(entity)
+					&& entity != FeatureEntity::EntityOf(feature)) {
 					// Same flag on the descendants as Actor::SetActive used to write (stage C).
 					::Ecs::SetActiveRecursive(*scene, entity, false);
 					GetTreeViewSync.Update(entity);
@@ -170,12 +161,12 @@ namespace MOON {
 			}
 			// The feature this panel belongs to is the tip again: it was taken out of
 			// the scene while the panel was open (see rollBackToBase).
-			if (!FeatureEntity::IsActive(*feature)) {
-				FeatureEntity::SetActive(*feature, true);
-				GetTreeViewSync.Update(FeatureEntity::EntityOf(*feature));
+			if (!FeatureEntity::IsActive(feature)) {
+				FeatureEntity::SetActive(feature, true);
+				GetTreeViewSync.Update(FeatureEntity::EntityOf(feature));
 			}
 			mInternal->rolledBack = false;
-			feature->makeDone();
+			FeatureOps::MakeDoneAsync(feature);
 			//clear preview
 			const ::Ecs::Entity preview = scene->FindEntityByName("TopoShapePreview");
 			if (!preview.isNull()) {
@@ -191,16 +182,13 @@ namespace MOON {
 		// A cancelled panel leaves the feature with the shape its last preview
 		// computed, and that one is the raw result. Refining it here keeps it like
 		// every committed one instead of leaving a seam until the next recompute.
-		Feature* feature = getFeature();
-		if (feature != nullptr) {
-			const std::vector<Feature*>& features
-				= FeatureBody::Active()->getFeatures();
-			if (std::find(features.begin(), features.end(), feature) != features.end()) {
-				feature->refineResultShape();
-				// Discretizing again is what puts the merged faces on screen: the
-				// topology tree that is drawn was built from the raw shape.
-				FeatureOps::RefreshShapeDisplay(*feature);
-			}
+		const FeatureRef feature = getFeature();
+		if (feature
+			&& FeatureBody::Containing(feature.GetGeometryHandle()) != nullptr) {
+			FeatureOps::RefineAsync(feature);
+			// Discretizing again is what puts the merged faces on screen: the
+			// topology tree that is drawn was built from the raw shape.
+			FeatureOps::RefreshShapeDisplay(feature);
 		}
 		auto& view = GetService(Editor::Panels::SceneView);
 		auto scene = view.GetScene();
@@ -215,32 +203,41 @@ namespace MOON {
 	}
 	void ShapeHelper::rollBackToBase()
 	{
-		Feature* feature = getFeature();
-		if (feature == nullptr || mInternal->rolledBack) {
+		const FeatureRef feature = getFeature();
+		if (!feature || mInternal->rolledBack) {
 			return;
 		}
 		// A feature that was never built has nothing in the scene, so there is nothing
 		// to take out of it - and everything below it is still on screen, which is
 		// exactly what the picks have to land on.
-		if (FeatureOps::FeatureShape(*feature).isNull()) {
+		bool hasShape = false;
+		bool hasToolShape = false;
+		if (!FeatureSnapshotStore::Get().TryGetShapePresence(
+				feature.GetGeometryHandle(), hasShape, hasToolShape))
+		{
+			// The snapshot is only transiently unavailable (a command is in flight or the
+			// service runs without the store); keep the old synchronous answer in that case.
+			hasShape = !FeatureOps::FeatureShape(feature).isNull();
+		}
+		if (!hasShape) {
 			return;
 		}
-		mInternal->featureWasActive = FeatureEntity::IsActive(*feature);
+		mInternal->featureWasActive = FeatureEntity::IsActive(feature);
 		if (mInternal->featureWasActive) {
-			FeatureEntity::SetActive(*feature, false);
-			GetTreeViewSync.Update(FeatureEntity::EntityOf(*feature));
+			FeatureEntity::SetActive(feature, false);
+			GetTreeViewSync.Update(FeatureEntity::EntityOf(feature));
 		}
-		Feature* base = feature->getBaseFeature();
-		mInternal->baseWasActive = base != nullptr && FeatureEntity::IsActive(*base);
-		if (base != nullptr && !mInternal->baseWasActive) {
-			FeatureEntity::SetActive(*base, true);
-			GetTreeViewSync.Update(FeatureEntity::EntityOf(*base));
+		const FeatureRef base = FeatureOps::BaseFeature(feature);
+		mInternal->baseWasActive = base && FeatureEntity::IsActive(base);
+		if (base && !mInternal->baseWasActive) {
+			FeatureEntity::SetActive(base, true);
+			GetTreeViewSync.Update(FeatureEntity::EntityOf(base));
 		}
 		mInternal->rolledBack = true;
 		CORE_INFO(
 			"[ShapeHelper] {0}: the tip is rolled back to '{1}' while its panel is open",
-			feature->GetName(),
-			base != nullptr ? base->GetName() : "<nothing>");
+			FeatureOps::FeatureName(feature),
+			base ? FeatureOps::FeatureName(base) : std::string("<nothing>"));
 	}
 	void ShapeHelper::restoreFeature()
 	{
@@ -248,71 +245,71 @@ namespace MOON {
 			return;
 		}
 		mInternal->rolledBack = false;
-		Feature* feature = getFeature();
-		if (feature == nullptr) {
+		const FeatureRef feature = getFeature();
+		if (!feature) {
 			return;
 		}
-		Feature* base = feature->getBaseFeature();
-		if (base != nullptr && !mInternal->baseWasActive) {
-			FeatureEntity::SetActive(*base, false);
-			GetTreeViewSync.Update(FeatureEntity::EntityOf(*base));
+		const FeatureRef base = FeatureOps::BaseFeature(feature);
+		if (base && !mInternal->baseWasActive) {
+			FeatureEntity::SetActive(base, false);
+			GetTreeViewSync.Update(FeatureEntity::EntityOf(base));
 		}
-		if (mInternal->featureWasActive && !FeatureEntity::IsActive(*feature)) {
-			FeatureEntity::SetActive(*feature, true);
-			GetTreeViewSync.Update(FeatureEntity::EntityOf(*feature));
+		if (mInternal->featureWasActive && !FeatureEntity::IsActive(feature)) {
+			FeatureEntity::SetActive(feature, true);
+			GetTreeViewSync.Update(FeatureEntity::EntityOf(feature));
 		}
 	}
-	void ShapeHelper::setFeature(Feature* feature)
+	void ShapeHelper::setFeature(FeatureRef feature)
 	{
 		mInternal->feature = feature;
 		rollBackToBase();
 	}
-	Feature* ShapeHelper::getFeature()
+	FeatureRef ShapeHelper::getFeature()
 	{
 		return mInternal->feature ;
 	}
 	void ShapeHelper::setFeatureSubValues(const std::vector<std::string>& subValues)
 	{
-		mInternal->feature->setSubValues(subValues);
+		FeatureOps::SetSubValues(mInternal->feature, subValues);
 		//mInternal->feature->setsubValues;
 	}
-	Part::TopoShape& ShapeHelper::getPreviewShape()
-	{
-		return mInternal->m_previewShape;
-	}
-
 	void ShapeHelper::onSelectAny()
 	{
 		ZoneScoped;
-		std::vector<Part::TopoShape>shapes;
-		ViewTool::getSelectedTopoShape(shapes);
-		// getSelectedTopoShape() pushes the whole shape first and the picked
-		// sub-shape second, so both entries are needed here.
-		if (shapes.size() >= 2) {
-			if (shapes[1].getShape().ShapeType() == TopAbs_ShapeEnum::TopAbs_EDGE) {
-				CORE_INFO("TopAbs_EDGE selected");
-				onSelectEdge(shapes);
-			}
-			else if (shapes[1].getShape().ShapeType() == TopAbs_ShapeEnum::TopAbs_FACE)
-			{
-				CORE_INFO("TopAbs_FACE selected");
-				onSelectFace(shapes);
-			}
-			else if (shapes[1].getShape().ShapeType() == TopAbs_ShapeEnum::TopAbs_VERTEX)
-			{
-				CORE_INFO("TopAbs_VERTEX selected");
-				onSelectVertex(shapes);
-			}
+		// A pick carries the feature reference the task stores, not a shape: a face or an
+		// edge picked in the viewport is a name ("Face_3", "Edge_1") on a feature. Only a task
+		// that needs a derived value asks the geometry backend for it, asynchronously.
+		PickReference pick;
+		if (!ViewTool::getSelectedPickReference(pick))
+		{
+			return;
+		}
+		switch (pick.kind)
+		{
+		case PickKind::Edge:
+			onSelectEdge(pick);
+			break;
+		case PickKind::Face:
+			onSelectFace(pick);
+			break;
+		case PickKind::Vertex:
+			onSelectVertex(pick);
+			break;
+		default:
+			break;
 		}
 	}
-	void ShapeHelper::onSelectEdge(const std::vector<Part::TopoShape>& edge)
+	void ShapeHelper::onSelectEdge(const PickReference& p_edge)
 	{
+		(void)p_edge;
 	}
-	void ShapeHelper::onSelectFace(const std::vector<Part::TopoShape>& face)
+	void ShapeHelper::onSelectFace(const PickReference& p_face)
 	{
+		(void)p_face;
 	}
-	void ShapeHelper::onSelectVertex(const std::vector<Part::TopoShape>& vertex)
+	void ShapeHelper::onSelectVertex(const PickReference& p_vertex)
 	{
+		(void)p_vertex;
 	}
 	void ShapeHelper::setGenerateShapeName(const char* name)
 	{
@@ -325,13 +322,14 @@ namespace MOON {
 		// OCCT algorithm runs on the UI thread. The backend returns the face to use and the
 		// direction it settled on (for the other methods it may have flipped the direction);
 		// geometry errors are rethrown unchanged as the same Base::ValueError messages.
-		const Geometry::GeometryResult result = GeometryService::Get().ComputeUpToFace(
-			upToFace.getShape(),
-			support.getShape(),
-			sketchshape.getShape(),
-			method,
-			Maths::FVector3{ static_cast<float>(dir.X()), static_cast<float>(dir.Y()),
-				static_cast<float>(dir.Z()) });
+		const Geometry::GeometryResult result = GeometryService::Get().TakeResult(
+			GeometryService::Get().ComputeUpToFace(
+				upToFace.getShape(),
+				support.getShape(),
+				sketchshape.getShape(),
+				method,
+				Maths::FVector3{ static_cast<float>(dir.X()), static_cast<float>(dir.Y()),
+					static_cast<float>(dir.Z()) }));
 		if (!result.ok || !result.hasShape || result.shape.isNull()) {
 			// The backend throws for every geometry error; this only guards a silent empty
 			// result so the caller never receives a null face.

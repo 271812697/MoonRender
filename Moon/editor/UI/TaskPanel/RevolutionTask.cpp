@@ -26,7 +26,7 @@ namespace MOON {
         {
             auto f=self->getFeature();
             if (f) {
-                feature = FeatureOps::IsType(*f, "RevolveFeature") ? f : nullptr;
+                feature = FeatureOps::IsType(f, "RevolveFeature") ? f : FeatureRef{};
                 //faceShape = feature->getProfileFace();
             }
             else
@@ -38,55 +38,61 @@ namespace MOON {
                     mType == RevolutionType::ReAdditive ? "Revolve" : "Groove",
                     mType == RevolutionType::ReAdditive ? 0 : 1);
                 self->setFeature(feature);
-                Feature* baseFeature = nullptr;
+                FeatureRef baseFeature;
                 std::vector<std::string>subValues;
                 ViewTool::getSelectedBasedFeature(baseFeature, subValues);
                 if (baseFeature) {
-                    feature->setBaseFeature(baseFeature);
-                    feature->setSubValues(subValues);
-                    faceShape = FeatureOps::ProfileFace(*feature);
+                    FeatureOps::SetBaseFeature(feature, baseFeature);
+                    FeatureOps::SetSubValues(feature, subValues);
+                    faceShape = FeatureOps::ProfileFace(feature);
                 }
                 else
                 {
                     // 1. 获取当前激活的草图,
-                    auto* sketchFeature = SketcherObjManager::instance().GetLastSketcherFeature();
+                    FeatureRef sketchFeature = SketcherObjManager::instance().GetLastSketcherFeature();
                     if (sketchFeature) {
                         //2.设置基于最后一个feature
                         FeatureBody::Active()->setBaseFeatureFor(feature);
-                        FeatureOps::SetProfile(*feature, sketchFeature);
+                        FeatureOps::SetProfile(feature, sketchFeature);
                         // Through the feature, so the pose of the sketch is taken into
                         // account here exactly like it is where the solid is built.
-                        faceShape = FeatureOps::ProfileFace(*feature);
+                        faceShape = FeatureOps::ProfileFace(feature);
                     }
                 }
                 const Geometry::GeometryResult center
-                    = GeometryService::Get().QueryProfileCenter(faceShape.getShape());
+                    = GeometryService::Get().TakeResult(
+                        GeometryService::Get().QueryProfileCenter(faceShape.getShape()));
                 if (center.ok) {
                     // The handle stands at the centre of the profile; the feature's row is
                     // where that is remembered (see FeatureOps::RevolveOrigin).
-                    FeatureOps::SetRevolveOrigin(*feature, center.point);
+                    FeatureOps::SetRevolveOrigin(feature, center.point);
                 }
             }
             if (feature) {  
-                const Maths::FVector3 origin = FeatureOps::RevolveOrigin(*feature);
+                const Maths::FVector3 origin = FeatureOps::RevolveOrigin(feature);
+                angle = FeatureOps::RevolveAngle(feature);
+                reverse = FeatureOps::RevolveReverse(feature);
+                axisType = FeatureOps::RevolveAxisType(feature);
+                currentAxis = FeatureOps::RevolveAxis(feature);
                 mBehaviour = new ArrowRotateWidget("rotate");
                 mBehaviour->setUpOriginPos(origin.x, origin.y, origin.z);
-                mBehaviour->setAngle(FeatureOps::RevolveAngle(*feature));
+                mBehaviour->setAngle(angle);
                 mBehaviour->setImmediateInvoke(false);
                 mBehaviour->AddObserver(ArrowRotateEvent::AngleChange, self, &RevolutionTask::onAngleChange);
             }
         }
         void setAxis(const gp_Ax1& ax) {
-            FeatureOps::SetRevolveAxis(*feature, ax);
-            gp_Ax1 tempAxis = FeatureOps::RevolveAxis(*feature);
-            if (FeatureOps::RevolveReverse(*feature)) {
+            currentAxis = ax;
+            FeatureOps::SetRevolveAxis(feature, ax);
+            gp_Ax1 tempAxis = ax;
+            if (reverse) {
                 tempAxis.Reverse();
             }
             mBehaviour->setUpRotateAxis(
                 tempAxis.Direction().X(), tempAxis.Direction().Y(), tempAxis.Direction().Z());
             mBehaviour->setUpRotateCenter(ax.Location().X(),
                 tempAxis.Location().Y(), tempAxis.Location().Z());
-            mBehaviour->setAngle(FeatureOps::RevolveAngle(*feature));
+            mBehaviour->setAngle(angle);
 
         }
         bool setSketcherAxis() {
@@ -95,7 +101,7 @@ namespace MOON {
             if (sketchObj) {
                 Base::Vector3d origin = sketchObj->getPlaneOrigin();
                 Base::Vector3d saxis = sketchObj->getPlaneXAxis();
-                if (FeatureOps::RevolveAxisType(*feature) == 1) {
+                if (axisType == 1) {
                     saxis = sketchObj->getPlaneYAxis();
                 }
                 gp_Pnt b(origin.x, origin.y, origin.z);;
@@ -119,12 +125,16 @@ namespace MOON {
         RevolutionTask* self = nullptr;
         RevolutionType mType;
        
-        Feature* feature=nullptr;
+        FeatureRef feature;
         bool isCreatedFeature = false;
+        float angle = 0.0f;
+        bool reverse = false;
+        int axisType = 0;
+        gp_Ax1 currentAxis;
 
     };
 
-    RevolutionTask::RevolutionTask(RevolutionType type,QWidget* parent, Feature* feature )
+    RevolutionTask::RevolutionTask(RevolutionType type,QWidget* parent, FeatureRef feature )
         : ParamTaskDialog(parent),ShapeHelper(feature), mInternal(new Internal(this,type))
     {       
         mInternal->mType = type;
@@ -151,13 +161,14 @@ namespace MOON {
 
     RevolutionTask::~RevolutionTask()
     {
+        m_pickQuery.Cancel();
         delete mInternal;
     }
 
     QVariant RevolutionTask::getParamValue(const QString& propertyName)
     {
         if (propertyName == "Revolve:Angle") {
-            return QVariant::fromValue(FeatureOps::RevolveAngle(*mInternal->feature));
+            return QVariant::fromValue(FeatureOps::RevolveAngle(mInternal->feature));
         }
         else if (propertyName == "Revolve:Axis") {
             QList<QString>list = {"Sketch X", "Sketch Y" ,"Select Edge"  };
@@ -165,7 +176,7 @@ namespace MOON {
         }
        
         else if (propertyName == "Revolve:Reverse") {
-            return QVariant::fromValue(FeatureOps::RevolveReverse(*mInternal->feature));
+            return QVariant::fromValue(FeatureOps::RevolveReverse(mInternal->feature));
         }
         return QVariant();
     }
@@ -175,27 +186,32 @@ namespace MOON {
         ZoneScoped;
         bool updatePreView = false;
         if (propertyName == "Revolve:Angle") {
-            FeatureOps::SetRevolveAngle(*mInternal->feature, value.toFloat());
-            mInternal->mBehaviour->setAngle(
-                FeatureOps::RevolveAngle(*mInternal->feature));
+            const float angle = value.toFloat();
+            FeatureOps::SetRevolveAngle(mInternal->feature, angle);
+            mInternal->angle = angle;
+            mInternal->mBehaviour->setAngle(angle);
             updatePreView = true;
         }
         else if (propertyName == "Revolve:Axis") {
-            FeatureOps::SetRevolveAxisType(*mInternal->feature, value.value<int>());
-            if (FeatureOps::RevolveAxisType(*mInternal->feature) != 2) {
+            const int axisType = value.value<int>();
+            FeatureOps::SetRevolveAxisType(mInternal->feature, axisType);
+            mInternal->axisType = axisType;
+            if (axisType != 2) {
                 if (mInternal->setSketcherAxis()) {
                     updatePreView = true;
                 }
             }
             else
             {
-                mInternal->setAxis(FeatureOps::RevolveAxis(*mInternal->feature));
+                mInternal->setAxis(mInternal->currentAxis);
                 updatePreView = true;
             }
         }
         else if (propertyName == "Revolve:Reverse") {
-            FeatureOps::SetRevolveReverse(*mInternal->feature, value.toBool());
-			mInternal->setAxis(FeatureOps::RevolveAxis(*mInternal->feature));
+            const bool reverse = value.toBool();
+            FeatureOps::SetRevolveReverse(mInternal->feature, reverse);
+            mInternal->reverse = reverse;
+            mInternal->setAxis(mInternal->currentAxis);
             updatePreView = true;
         }
         if (updatePreView&&initilized) {
@@ -215,34 +231,40 @@ namespace MOON {
     {
         clearPreviewShape();
         if (mInternal->isCreatedFeature) {
-            FeatureEntity::RemoveFromScene(*mInternal->feature);
-            delete mInternal->feature;
+            // The feature model is owned by the backend FeatureStore; Destroy sends the
+            // DestroyFeature command after detaching the scene/body rows.
+            FeatureEntity::Destroy(mInternal->feature);
+            mInternal->feature = nullptr;
         }
     }
-    void RevolutionTask::onSelectEdge(const std::vector<Part::TopoShape>& edge)
-    {  
+    void RevolutionTask::onSelectEdge(const PickReference& p_edge)
+    {
         ZoneScoped;
-        if (FeatureOps::RevolveAxisType(*mInternal->feature) == 2) {
-            if (edge.size() < 2 || edge[1].isNull()) {
+        if (mInternal->axisType != 2 || !p_edge.isValid() || !p_edge.owner) {
+            return;
+        }
+        const Geometry::GeometryResultHandle query
+            = GeometryService::Get().QueryFeatureReference(
+                p_edge.owner.GetGeometryHandle(), p_edge.reference,
+                Geometry::SubShapeQueryKind::CurveAxis);
+        m_pickQuery.WhenReady(query, [this](AsyncGeometryResult p_async) {
+            if (!p_async.ok || !p_async.result.ok || mInternal->axisType != 2) {
                 return;
             }
-            const Geometry::GeometryResult result
-                = GeometryService::Get().QueryCurveAxis(edge[1].getShape());
-            if (!result.ok) {
-                return;
-            }
+            const Geometry::GeometryResult& result = p_async.result;
             mInternal->setAxis(gp_Ax1(
                 gp_Pnt(result.point.x, result.point.y, result.point.z),
                 gp_Dir(result.direction.x, result.direction.y, result.direction.z)));
             previewShape();
-        }
+        });
     }
     void RevolutionTask::onAngleChange()
     {
         ZoneScoped;
-        FeatureOps::SetRevolveAngle(*mInternal->feature,
-            static_cast<float>(mInternal->mBehaviour->getAngle()));
-        mInternal->angleProp->updateWidgetValue(
-            FeatureOps::RevolveAngle(*mInternal->feature));
+        const float angle
+            = static_cast<float>(mInternal->mBehaviour->getAngle());
+        FeatureOps::SetRevolveAngle(mInternal->feature, angle);
+        mInternal->angle = angle;
+        mInternal->angleProp->updateWidgetValue(angle);
     }
 }

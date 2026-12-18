@@ -180,34 +180,35 @@ namespace MOON
 			return { p_point.x, p_point.y, p_point.z };
 		}
 
-		int indexOf(const std::vector<Feature*>& p_features, const Feature* p_feature)
+		int indexOf(const std::vector<FeatureRef>& p_features, FeatureRef p_feature)
 		{
-			if (p_feature == nullptr) {
+			if (!p_feature) {
 				return -1;
 			}
+			const Geometry::FeatureHandle handle = p_feature.GetGeometryHandle();
 			for (int i = 0; i < static_cast<int>(p_features.size()); ++i) {
-				if (p_features[i] == p_feature) {
+				if (p_features[i].GetGeometryHandle() == handle) {
 					return i;
 				}
 			}
 			return -1;
 		}
 
-		Feature* at(const std::vector<Feature*>& p_features, int p_index)
+		FeatureRef at(const std::vector<FeatureRef>& p_features, int p_index)
 		{
 			if (p_index < 0 || p_index >= static_cast<int>(p_features.size())) {
-				return nullptr;
+				return FeatureRef{};
 			}
 			return p_features[p_index];
 		}
 
 		std::vector<int> indicesOf(
-			const std::vector<Feature*>& p_features,
-			const std::vector<Feature*>& p_targets
+			const std::vector<FeatureRef>& p_features,
+			const std::vector<FeatureRef>& p_targets
 		)
 		{
 			std::vector<int> indices;
-			for (const Feature* feature : p_targets) {
+			for (FeatureRef feature : p_targets) {
 				const int index = indexOf(p_features, feature);
 				if (index >= 0) {
 					indices.push_back(index);
@@ -300,7 +301,7 @@ namespace MOON
 				&& std::abs(p_color.w - 1.0f) < 1.0e-4f;
 		}
 
-		void writeColor(tinyxml2::XMLElement& p_node, Feature& p_feature)
+		void writeColor(tinyxml2::XMLElement& p_node, FeatureRef p_feature)
 		{
 			// The colour is part of the shape, and the shape's render handle belongs to the
 			// entity (feature/FeatureOps.h) - asking for it by entity is what survives the
@@ -316,7 +317,7 @@ namespace MOON
 			setValues(p_node, "color", { color.x, color.y, color.z, color.w });
 		}
 
-		void readColor(const tinyxml2::XMLElement& p_node, Feature& p_feature)
+		void readColor(const tinyxml2::XMLElement& p_node, FeatureRef p_feature)
 		{
 			const std::vector<double> values = getValues(p_node, "color");
 			if (values.size() < 3) {
@@ -698,7 +699,7 @@ namespace MOON
 		 *
 		 * The list of types lives in FeatureOps (feature/FeatureOps.h) now: a document reads
 		 * them, and that table is the only place that has to know them. */
-		Feature* createFeature(
+		FeatureRef createFeature(
 			const std::string& p_type,
 			const std::string& p_name,
 			const std::string& p_tag,
@@ -751,7 +752,7 @@ namespace MOON
 
 		/** The same, for a feature: its pose is the transform row of its entity, which is what
 		 * a feature carries instead of an actor's transform member (stage S4). */
-		void writePose(tinyxml2::XMLElement& p_parent, const Feature& p_feature)
+		void writePose(tinyxml2::XMLElement& p_parent, FeatureRef p_feature)
 		{
 			Maths::FVector3 position(0.0f, 0.0f, 0.0f);
 			Maths::FQuaternion rotation;
@@ -797,7 +798,7 @@ namespace MOON
 		/** The same, for a feature: what the file carries is laid over the pose the entity's row
 		 * already has, so a <Pose> that only names one of the three keeps the other two (which is
 		 * what the transform overload above does one part at a time). */
-		void readPose(const tinyxml2::XMLElement& p_node, Feature& p_feature)
+		void readPose(const tinyxml2::XMLElement& p_node, FeatureRef p_feature)
 		{
 			const tinyxml2::XMLElement* pose = p_node.FirstChildElement(kPose);
 			if (pose == nullptr) {
@@ -824,12 +825,12 @@ namespace MOON
 			FeatureOps::SetFeatureLocalPose(p_feature, position, rotation, scale);
 		}
 
-		void writeReferences(tinyxml2::XMLElement& p_parent, const Feature& p_feature)
+		void writeReferences(tinyxml2::XMLElement& p_parent, FeatureRef p_feature)
 		{
 			tinyxml2::XMLDocument* doc = p_parent.GetDocument();
 			tinyxml2::XMLElement* node = doc->NewElement(kReferences);
-			const std::vector<std::string>& values = p_feature.getSubValues();
-			const std::vector<std::vector<std::string>>& names = p_feature.getReferenceNames();
+			const std::vector<std::string>& values = FeatureOps::SubValues(p_feature);
+			const std::vector<std::vector<std::string>>& names = FeatureOps::ReferenceNames(p_feature);
 			for (int i = 0; i < static_cast<int>(values.size()); ++i) {
 				tinyxml2::XMLElement* sub = doc->NewElement(kSub);
 				setText(*sub, "value", values[i]);
@@ -845,7 +846,7 @@ namespace MOON
 			p_parent.InsertEndChild(node);
 		}
 
-		void readReferences(const tinyxml2::XMLElement& p_node, Feature& p_feature)
+		void readReferences(const tinyxml2::XMLElement& p_node, FeatureRef p_feature)
 		{
 			const tinyxml2::XMLElement* references = p_node.FirstChildElement(kReferences);
 			if (references == nullptr) {
@@ -868,8 +869,8 @@ namespace MOON
 				}
 				names.push_back(std::move(subNames));
 			}
-			p_feature.setSubValues(values);
-			p_feature.setReferenceNames(names);
+			FeatureOps::SetSubValues(p_feature, values);
+			FeatureOps::SetReferenceNames(p_feature, names);
 		}
 
 		/** The face an "up to face" pad or pocket ends at: the feature it was
@@ -905,20 +906,21 @@ namespace MOON
 			return result;
 		}
 
-		void writeParameters(tinyxml2::XMLElement& p_parent, Feature& p_feature)
+		void writeParameters(tinyxml2::XMLElement& p_parent, FeatureRef p_feature)
 		{
 			tinyxml2::XMLElement* node = p_parent.GetDocument()->NewElement(kParameters);
 			// The chain the indices below point into is the one of the body this feature
 			// belongs to. It used to be asked of FeatureBody::Active(), which *makes* a body
 			// when there is none - saving a document would create one as a side effect (and
 			// that body's scene node a frame later, on a scene that may be going away).
-			static const std::vector<Feature*> kNoChain;
-			FeatureBody* owningBody = p_feature.getBody();
-			const std::vector<Feature*> all = owningBody != nullptr
-				? owningBody->getFeatures()
+			static const std::vector<FeatureRef> kNoChain;
+			FeatureBody* owningBody
+				= FeatureBody::Containing(p_feature.GetGeometryHandle());
+			const std::vector<FeatureRef> all = owningBody != nullptr
+				? owningBody->getFeatureRefs()
 				: kNoChain;
 			if (FeatureOps::IsType(p_feature, "SketcherFeature")) {
-				writeSketch(*node, FeatureOps::SketcherObjectOf(p_feature));
+				writeSketch(*node, SketcherObjManager::instance().GetSketchObject(p_feature));
 			}
 			else if (FeatureOps::IsType(p_feature, "ExtrudeFeature")) {
 				// The seven values are read from the row under the same keys it keeps them in;
@@ -964,7 +966,7 @@ namespace MOON
 							"[MoonDocument] {0} is padded up to a face that was not "
 							"picked as a reference of this body; it comes back as a "
 							"plain length",
-							p_feature.GetName());
+							FeatureOps::FeatureName(p_feature));
 					}
 				}
 			}
@@ -1025,24 +1027,30 @@ namespace MOON
 				setValues(*node, "dir1", { dir1.x, dir1.y, dir1.z });
 				setValues(*node, "dir2", { dir2.x, dir2.y, dir2.z });
 			}
-			else if (auto* thickness = dynamic_cast<ThicknessFeature*>(&p_feature)) {
-				setNumber(*node, "thickNessValue", thickness->thickNessValue);
-				setNumber(*node, "scale", thickness->scale);
-				node->SetAttribute("mode", thickness->mode);
-				node->SetAttribute("joinType", thickness->joinType);
-				node->SetAttribute("reverse", thickness->reverse ? 1 : 0);
-				node->SetAttribute("intersection", thickness->intersection ? 1 : 0);
-				setValues(*node, "dir", {
-					thickness->dir[0], thickness->dir[1], thickness->dir[2] });
+			else if (FeatureOps::IsType(p_feature, "ThicknessFeature")) {
+				setNumber(
+					*node, "thickNessValue", FeatureOps::ThicknessValue(p_feature));
+				setNumber(*node, "scale", FeatureOps::ThicknessScale(p_feature));
+				node->SetAttribute("mode", FeatureOps::ThicknessMode(p_feature));
+				node->SetAttribute("joinType", FeatureOps::ThicknessJoinType(p_feature));
+				node->SetAttribute(
+					"reverse", FeatureOps::ThicknessReverse(p_feature) ? 1 : 0);
+				node->SetAttribute(
+					"intersection",
+					FeatureOps::ThicknessIntersection(p_feature) ? 1 : 0);
+				const Maths::FVector3 dir = FeatureOps::ThicknessDir(p_feature);
+				setValues(*node, "dir", { dir.x, dir.y, dir.z });
+				const Maths::FVector3 midPoint = FeatureOps::ThicknessMidPoint(p_feature);
 				setValues(*node, "midPoint", {
-					thickness->midPoint[0], thickness->midPoint[1], thickness->midPoint[2] });
+					midPoint.x, midPoint.y, midPoint.z });
 			}
-			else if (auto* datumLine = dynamic_cast<DatumLineFeature*>(&p_feature)) {
-				setValues(*node, "origin", {
-					datumLine->origin.x, datumLine->origin.y, datumLine->origin.z });
+			else if (FeatureOps::IsType(p_feature, "DatumLineFeature")) {
+				const Maths::FVector3 origin = FeatureOps::DatumLineOrigin(p_feature);
+				const Maths::FVector3 direction = FeatureOps::DatumLineDirection(p_feature);
+				setValues(*node, "origin", { origin.x, origin.y, origin.z });
 				setValues(*node, "direction", {
-					datumLine->direction.x, datumLine->direction.y, datumLine->direction.z });
-				setNumber(*node, "length", datumLine->length);
+					direction.x, direction.y, direction.z });
+				setNumber(*node, "length", FeatureOps::DatumLineLength(p_feature));
 			}
 			else if (FeatureOps::IsType(p_feature, "DatumPlaneFeature")) {
 				// Everything but the sub-shape references (which travel in the feature's
@@ -1133,10 +1141,10 @@ namespace MOON
 					direction.X(), direction.Y(), direction.Z() });
 				setIndices(*node, "originals", indicesOf(all, GetOriginals(p_feature)));
 			}
-			else if (auto* loft = dynamic_cast<LoftFeature*>(&p_feature)) {
-				node->SetAttribute("addSubType", loft->addSubType);
-				node->SetAttribute("ruled", loft->ruled ? 1 : 0);
-				node->SetAttribute("closed", loft->closed ? 1 : 0);
+			else if (FeatureOps::IsType(p_feature, "LoftFeature")) {
+				node->SetAttribute("addSubType", FeatureOps::LoftAddSubType(p_feature));
+				node->SetAttribute("ruled", FeatureOps::LoftRuled(p_feature) ? 1 : 0);
+				node->SetAttribute("closed", FeatureOps::LoftClosed(p_feature) ? 1 : 0);
 				// The sections are links like a pattern's instances: the indices they
 				// have in the chain of this body. Their references - a section picked as
 				// a face or an edge of its shape - travel in the feature's own reference
@@ -1176,18 +1184,21 @@ namespace MOON
 			p_parent.InsertEndChild(node);
 		}
 
-		bool readParameters(const tinyxml2::XMLElement& p_node, Feature& p_feature)
+		bool readParameters(const tinyxml2::XMLElement& p_node, FeatureRef p_feature)
 		{
 			const tinyxml2::XMLElement* node = p_node.FirstChildElement(kParameters);
 			if (node == nullptr) {
 				return true;  // nothing stored: the feature keeps its defaults
 			}
-			if (auto* loft = dynamic_cast<LoftFeature*>(&p_feature)) {
+			if (FeatureOps::IsType(p_feature, "LoftFeature")) {
 				// A node of an older document that does not carry one of these keeps the
 				// default the constructor put in the feature.
-				loft->addSubType = getInt(*node, "addSubType", loft->addSubType);
-				loft->ruled = getFlag(*node, "ruled", loft->ruled);
-				loft->closed = getFlag(*node, "closed", loft->closed);
+				FeatureOps::SetLoftAddSubType(p_feature, getInt(
+					*node, "addSubType", FeatureOps::LoftAddSubType(p_feature)));
+				FeatureOps::SetLoftRuled(p_feature, getFlag(
+					*node, "ruled", FeatureOps::LoftRuled(p_feature)));
+				FeatureOps::SetLoftClosed(p_feature, getFlag(
+					*node, "closed", FeatureOps::LoftClosed(p_feature)));
 				// The sections themselves are links: they are put in place by the second
 				// pass of the body, where the base, the profile and a pipe's path are
 				// linked up as well.
@@ -1240,7 +1251,7 @@ namespace MOON
 				// nothing at all, which is how a sketch comes back empty.
 				const tinyxml2::XMLElement* sketchNode = node->FirstChildElement(kSketch);
 				return sketchNode != nullptr
-					? readSketch(*sketchNode, FeatureOps::SketcherObjectOf(p_feature))
+					? readSketch(*sketchNode, SketcherObjManager::instance().GetSketchObject(p_feature))
 					: true;
 			}
 			if (FeatureOps::IsType(p_feature, "ExtrudeFeature")) {
@@ -1390,49 +1401,55 @@ namespace MOON
 				}
 				return true;
 			}
-			if (auto* thickness = dynamic_cast<ThicknessFeature*>(&p_feature)) {
+			if (FeatureOps::IsType(p_feature, "ThicknessFeature")) {
 				// A node of an older document that does not carry one of these keeps the
 				// default the constructor put in the feature, so the panel always has a value.
-				thickness->thickNessValue = static_cast<float>(getNumber(
-					*node, "thickNessValue", thickness->thickNessValue));
-				thickness->scale = static_cast<float>(
-					getNumber(*node, "scale", thickness->scale));
-				thickness->mode = getInt(*node, "mode", thickness->mode);
-				thickness->joinType = getInt(*node, "joinType", thickness->joinType);
-				thickness->reverse = getFlag(*node, "reverse", thickness->reverse);
-				thickness->intersection =
-					getFlag(*node, "intersection", thickness->intersection);
+				FeatureOps::SetThicknessValue(p_feature, static_cast<float>(getNumber(
+					*node, "thickNessValue", FeatureOps::ThicknessValue(p_feature))));
+				FeatureOps::SetThicknessScale(p_feature, static_cast<float>(
+					getNumber(*node, "scale", FeatureOps::ThicknessScale(p_feature))));
+				FeatureOps::SetThicknessMode(p_feature,
+					getInt(*node, "mode", FeatureOps::ThicknessMode(p_feature)));
+				FeatureOps::SetThicknessJoinType(p_feature,
+					getInt(*node, "joinType", FeatureOps::ThicknessJoinType(p_feature)));
+				FeatureOps::SetThicknessReverse(p_feature, getFlag(
+					*node, "reverse", FeatureOps::ThicknessReverse(p_feature)));
+				FeatureOps::SetThicknessIntersection(p_feature, getFlag(
+					*node, "intersection",
+					FeatureOps::ThicknessIntersection(p_feature)));
 				const std::vector<double> dir = getValues(*node, "dir");
 				if (dir.size() >= 3) {
-					thickness->dir[0] = static_cast<float>(dir[0]);
-					thickness->dir[1] = static_cast<float>(dir[1]);
-					thickness->dir[2] = static_cast<float>(dir[2]);
+					FeatureOps::SetThicknessDir(p_feature, Maths::FVector3(
+						static_cast<float>(dir[0]),
+						static_cast<float>(dir[1]),
+						static_cast<float>(dir[2])));
 				}
 				const std::vector<double> midPoint = getValues(*node, "midPoint");
 				if (midPoint.size() >= 3) {
-					thickness->midPoint[0] = static_cast<float>(midPoint[0]);
-					thickness->midPoint[1] = static_cast<float>(midPoint[1]);
-					thickness->midPoint[2] = static_cast<float>(midPoint[2]);
+					FeatureOps::SetThicknessMidPoint(p_feature, Maths::FVector3(
+						static_cast<float>(midPoint[0]),
+						static_cast<float>(midPoint[1]),
+						static_cast<float>(midPoint[2])));
 				}
 				return true;
 			}
-			if (auto* datumLine = dynamic_cast<DatumLineFeature*>(&p_feature)) {
+			if (FeatureOps::IsType(p_feature, "DatumLineFeature")) {
 				const std::vector<double> origin = getValues(*node, "origin");
 				const std::vector<double> direction = getValues(*node, "direction");
 				if (origin.size() >= 3) {
-					datumLine->origin = Maths::FVector3(
+					FeatureOps::SetDatumLineOrigin(p_feature, Maths::FVector3(
 						static_cast<float>(origin[0]),
 						static_cast<float>(origin[1]),
-						static_cast<float>(origin[2]));
+						static_cast<float>(origin[2])));
 				}
 				if (direction.size() >= 3) {
-					datumLine->direction = Maths::FVector3(
+					FeatureOps::SetDatumLineDirection(p_feature, Maths::FVector3(
 						static_cast<float>(direction[0]),
 						static_cast<float>(direction[1]),
-						static_cast<float>(direction[2]));
+						static_cast<float>(direction[2])));
 				}
-				datumLine->length = static_cast<float>(
-					getNumber(*node, "length", datumLine->length));
+				FeatureOps::SetDatumLineLength(p_feature, static_cast<float>(
+					getNumber(*node, "length", FeatureOps::DatumLineLength(p_feature))));
 				return true;
 			}
 			if (FeatureOps::IsType(p_feature, "DatumPlaneFeature")) {
@@ -1579,22 +1596,22 @@ namespace MOON
 
 		void writeFeature(
 			tinyxml2::XMLElement& p_parent,
-			Feature& p_feature,
-			const std::vector<Feature*>& p_features
+			FeatureRef p_feature,
+			const std::vector<FeatureRef>& p_features
 		)
 		{
-			const char* type = FeatureTypeOf(&p_feature);
-			if (type == nullptr) {
+			const std::string type = FeatureOps::FeatureType(p_feature);
+			if (type.empty()) {
 				CORE_WARN(
 					"[MoonDocument] {0} has no document type; it is left out of the file",
-					p_feature.GetName());
+					FeatureOps::FeatureName(p_feature));
 				return;
 			}
 			tinyxml2::XMLElement* node = p_parent.GetDocument()->NewElement(kFeature);
-			node->SetAttribute("type", type);
-			node->SetAttribute("name", p_feature.GetName().c_str());
-			node->SetAttribute("tag", p_feature.GetTag().c_str());
-			node->SetAttribute("base", indexOf(p_features, p_feature.getBaseFeature()));
+			node->SetAttribute("type", type.c_str());
+			node->SetAttribute("name", FeatureOps::FeatureName(p_feature).c_str());
+			node->SetAttribute("tag", FeatureOps::FeatureTag(p_feature).c_str());
+			node->SetAttribute("base", indexOf(p_features, FeatureOps::BaseFeature(p_feature)));
 			// The profile is a link every feature with one has, whether it is a class of its own
 			// or (since stage S5) a plain feature whose type is in its row: read it through the
 			// link row, not through a cast to FeatureBaseProfile.
@@ -1613,10 +1630,9 @@ namespace MOON
 			// written for one is where the shape was read from, and the feature reads that
 			// file again when the document is opened (see Feature::execute). Only an
 			// imported feature carries a path; every other one writes nothing.
-			if (auto* shapeFeature = dynamic_cast<Feature3D*>(&p_feature)) {
-				if (!shapeFeature->GetSourcePath().empty()) {
-					node->SetAttribute("source", shapeFeature->GetSourcePath().c_str());
-				}
+			if (const std::string source = FeatureOps::FeatureSourcePath(p_feature);
+				!source.empty()) {
+				node->SetAttribute("source", source.c_str());
 			}
 			// What the tree view's eye switched off is part of the document: a feature is
 			// hidden with its own flag, and everything under it (the render anchors and
@@ -1657,7 +1673,7 @@ namespace MOON
 	{
 		// First pass: build every feature with its own parameters. Nothing is executed
 		// yet, because a feature's links may name features that appear later in the list.
-		std::vector<Feature*> features;
+		std::vector<FeatureRef> features;
 		std::vector<int> baseIndices;
 		std::vector<int> profileIndices;
 		std::vector<int> spineIndices;
@@ -1672,32 +1688,41 @@ namespace MOON
 			node = node->NextSiblingElement(kFeature)) {
 			const std::string type = getText(*node, "type");
 			const std::string name = getText(*node, "name", "feature");
-			Feature* feature = createFeature(
+			FeatureRef feature = createFeature(
 				type, name, getText(*node, "tag", "Feature"), getInt(*node, "addSubType", 0));
-			if (feature == nullptr) {
+			if (!feature) {
 				CORE_ERROR("[MoonDocument] a '{0}' feature is not known to this build", type);
 				return false;
+			}
+			// The sketch business object must exist before its <Sketch> parameters are read;
+			// the feature system itself only receives its final TopoShape below.
+			if (FeatureOps::IsType(feature, "SketcherFeature")) {
+				SketcherObjManager::instance().addSketcherFeature(feature);
 			}
 			features.push_back(feature);  // from here on it is dropped with the rest
 			// The identity goes to the scene's row, by entity (feature/FeatureOps.h): the same
 			// place Actor::SetName/SetTag wrote, but the file does not have to care whether a
 			// feature is an actor any more.
-			FeatureOps::SetFeatureName(*feature, name);
+			FeatureOps::SetFeatureName(feature, name);
 			FeatureOps::SetFeatureTag(
-				*feature, getText(*node, "tag", FeatureOps::FeatureTag(*feature).c_str()));
+				feature, getText(*node, "tag", FeatureOps::FeatureTag(feature).c_str()));
 			// A shape on its own carries the file it was read from - the file is all the
 			// document has of its shape, and the feature reads it again when it is built.
-			if (auto* shapeFeature = dynamic_cast<Feature3D*>(feature)) {
-				shapeFeature->SetSourcePath(getText(*node, "source", ""));
+			if (FeatureOps::IsType(feature, "Feature3D")) {
+				FeatureOps::SetFeatureSourcePath(
+					feature, getText(*node, "source", ""));
 			}
-			readPose(*node, *feature);
-			readReferences(*node, *feature);
-			if (!readParameters(*node, *feature)) {
+			readPose(*node, feature);
+			readReferences(*node, feature);
+			if (!readParameters(*node, feature)) {
 				return false;
+			}
+			if (FeatureOps::IsType(feature, "SketcherFeature")) {
+				SketcherObjManager::instance().CommitFeatureShape(feature);
 			}
 			// A colour the file carries is put back on the shape, which lands it on the
 			// material the feature was made with (see CTopoShape::SetColor).
-			readColor(*node, *feature);
+			readColor(*node, feature);
 			baseIndices.push_back(getInt(*node, "base", -1));
 			profileIndices.push_back(getInt(*node, "profile", -1));
 			// The path of a pipe is a link, i.e. an index on the feature element - but
@@ -1734,35 +1759,33 @@ namespace MOON
 
 		// Second pass: the links, now that every feature exists.
 		for (int i = 0; i < static_cast<int>(features.size()); ++i) {
-			Feature* feature = features[i];
-			feature->setBaseFeature(at(features, baseIndices[i]));
+			FeatureRef feature = features[i];
+			FeatureOps::SetBaseFeature(feature, at(features, baseIndices[i]));
 			// The profile again: through the link, so a feature that is a plain row-based one
 			// (every type ported in stage S5) gets its profile back as well.
-			SetProfile(*feature,
-				at(features, profileIndices[i]));
-			if (FeatureOps::IsType(*feature, "PipeFeature")) {
+			SetProfile(feature, at(features, profileIndices[i]));
+			if (FeatureOps::IsType(feature, "PipeFeature")) {
 				// Through the setter: it keeps the feature's link row in step as well.
-				FeatureOps::SetPipeSpine(*feature, at(features, spineIndices[i]));
+				FeatureOps::SetPipeSpine(feature, at(features, spineIndices[i]));
 			}
-			if (FeatureOps::IsType(*feature, "LoftFeature")) {
-				std::vector<Feature*> sections;
+			if (FeatureOps::IsType(feature, "LoftFeature")) {
+				std::vector<FeatureRef> sections;
 				for (const int index : sectionIndices[i]) {
-					if (Feature* section = at(features, index)) {
+					if (FeatureRef section = at(features, index)) {
 						sections.push_back(section);
 					}
 				}
 				// The sections are a link in a row of its own (SectionsData); the class that
 				// used to keep them is gone, so they are written through the row.
-				SetSections(*feature, sections);
+				SetSections(feature, sections);
 			}
-			if (FeatureOps::IsType(*feature, "HelixFeature")) {
+			if (FeatureOps::IsType(feature, "HelixFeature")) {
 				// Through the setter, which keeps the link row (AxisLinkData) in step.
-				FeatureOps::SetHelixAxisFeature(
-					*feature, at(features, axisIndices[i]));
+				FeatureOps::SetHelixAxisFeature(feature, at(features, axisIndices[i]));
 			}
-			if (FeatureOps::IsType(*feature, "ExtrudeFeature")) {
+			if (FeatureOps::IsType(feature, "ExtrudeFeature")) {
 				const StoredUpToFace& upTo = upToFaceRefs[i];
-				if (Feature* target = at(features, upTo.feature)) {
+				if (FeatureRef target = at(features, upTo.feature)) {
 					if (target == feature) {
 						// A face picked on the feature itself (which is what a pad
 						// that was already built and edited offers to the pick) is
@@ -1771,50 +1794,50 @@ namespace MOON
 						CORE_INFO(
 							"[MoonDocument] {0}: the face '{1}' was picked on the "
 							"feature itself, it is taken from the shape below",
-							feature->GetName(),
+							FeatureOps::FeatureName(feature),
 							upTo.value);
 					}
 					// Through the setter: it keeps the feature's reference row
 					// (UpToFaceData) in step as well.
 					FeatureOps::SetExtrudeUpToFaceTarget(
-						*feature, target, upTo.value, upTo.names);
+						feature, target, upTo.value, upTo.names);
 				}
 			}
-			std::vector<Feature*> originals;
+			std::vector<FeatureRef> originals;
 			for (const int index : originalIndices[i]) {
-				if (Feature* original = at(features, index)) {
+				if (FeatureRef original = at(features, index)) {
 					originals.push_back(original);
 				}
 			}
 			// Through the setters: each keeps its feature's link row (RepeatData) in step,
 			// so the whole-feature mirror below only has to cover the rest.
-			if (FeatureOps::IsType(*feature, "PolarPatternFeature")) {
+			if (FeatureOps::IsType(feature, "PolarPatternFeature")) {
 				// The circular pattern has no class of its own any more either.
-				SetOriginals(*feature, originals);
+				SetOriginals(feature, originals);
 			}
-			else if (FeatureOps::IsType(*feature, "LinearPatternFeature")) {
+			else if (FeatureOps::IsType(feature, "LinearPatternFeature")) {
 				// The linear pattern has no class of its own any more either.
-				SetOriginals(*feature, originals);
+				SetOriginals(feature, originals);
 			}
-			else if (FeatureOps::IsType(*feature, "MirrorFeature")) {
+			else if (FeatureOps::IsType(feature, "MirrorFeature")) {
 				// The mirror has no class of its own any more: its originals are the link row.
-				SetOriginals(*feature, originals);
+				SetOriginals(feature, originals);
 			}
 			// The links of this feature were just put in place: their rows follow. It does
 			// nothing for a feature that has none of them.
-			MirrorLinks(*feature);
+			MirrorLinks(feature);
 		}
 
 		// The sketches of this body go into the manager before its chain is built: the
 		// drawing tools reach a sketch through it, and a tool that asks while the chain is
 		// being built would otherwise find nothing. The sketches of the bodies that were
 		// up before leave the manager once the whole document has been read.
-		for (Feature* feature : features) {
-			if (FeatureOps::IsType(*feature, "SketcherFeature")) {
+		for (FeatureRef feature : features) {
+			if (FeatureOps::IsType(feature, "SketcherFeature")) {
 				SketcherObjManager::instance().addSketcherFeature(feature);
 			}
 		}
-		for (Feature* feature : features) {
+		for (FeatureRef feature : features) {
 			// A feature that throws must not take the load with it. The chain is
 			// rebuilt by walking the links rather than in this order, so a feature can
 			// be asked to build before the shape it needs exists, and both the kernel
@@ -1824,32 +1847,24 @@ namespace MOON
 			bool built = false;
 			try {
 				// Through the operation table, not the virtual: the dispatch of a feature's
-				// operation has one home (feature/FeatureOps.h).
-				built = FeatureOps::Execute(*feature);
+				// operation has one home (feature/FeatureOps.h). The whole per-feature chain
+				// (execute + refine + commit + dependent rebuild) is one composable command
+				// sequence now, so the document never waits between its steps.
+				built = FeatureOps::ExecuteAndMakeDone(feature);
 			}
 			catch (const Base::Exception& e) {
-				CORE_ERROR("[MoonDocument] {0}: {1}", feature->GetName(), e.what());
+				CORE_ERROR("[MoonDocument] {0}: {1}",
+					FeatureOps::FeatureName(feature), e.what());
 			}
 			catch (Standard_Failure& e) {
 				CORE_ERROR(
 					"[MoonDocument] {0}: {1}",
-					feature->GetName(),
+					FeatureOps::FeatureName(feature),
 					e.GetMessageString());
 			}
 			if (!built) {
-				CORE_ERROR("[MoonDocument] {0} could not be built", feature->GetName());
-			}
-			try {
-				feature->makeDone();
-			}
-			catch (const Base::Exception& e) {
-				CORE_ERROR("[MoonDocument] {0}: {1}", feature->GetName(), e.what());
-			}
-			catch (Standard_Failure& e) {
-				CORE_ERROR(
-					"[MoonDocument] {0}: {1}",
-					feature->GetName(),
-					e.GetMessageString());
+				CORE_ERROR("[MoonDocument] {0} could not be built",
+					FeatureOps::FeatureName(feature));
 			}
 		}
 
@@ -1857,14 +1872,14 @@ namespace MOON
 		// the topology ones - are only there once the feature was discretized, and it is
 		// those the eye switches off.
 		for (int i = 0; i < static_cast<int>(features.size()); ++i) {
-			Feature* feature = features[i];
-			FeatureEntity::SetActive(*feature, activeFlags[i]);
+			FeatureRef feature = features[i];
+			FeatureEntity::SetActive(feature, activeFlags[i]);
 			// The topology children are created by the asynchronous discretizer; it applies
 			// these names to the existing anchors/job result and remembers the ones that
 			// only exist after the tessellation lands.
 			if (!hiddenNames[i].empty()) {
 				FeatureEntity::SetHiddenActors(
-					FeatureEntity::EntityOf(*feature), hiddenNames[i]);
+					FeatureEntity::EntityOf(feature), hiddenNames[i]);
 			}
 		}
 		return true;
@@ -1875,7 +1890,7 @@ namespace MOON
 		if (p_body == nullptr) {
 			return;
 		}
-		const std::vector<Feature*>& features = p_body->getFeatures();
+		const std::vector<FeatureRef> features = p_body->getFeatureRefs();
 		tinyxml2::XMLElement* body = p_parent.GetDocument()->NewElement(kBody);
 		body->SetAttribute("name", p_body->GetName().c_str());
 		// The node the features hang under comes before them: their own pose is
@@ -1884,9 +1899,9 @@ namespace MOON
 		if (Ecs::Scene* scene = p_body->GetScene()) {
 			writePose(*body, *scene, p_body->GetEntity());
 		}
-		for (Feature* feature : features) {
-			if (feature != nullptr) {
-				writeFeature(*body, *feature, features);
+		for (FeatureRef feature : features) {
+			if (feature) {
+				writeFeature(*body, feature, features);
 			}
 		}
 		p_parent.InsertEndChild(body);
@@ -1905,8 +1920,8 @@ namespace MOON
 			if (body == nullptr) {
 				continue;
 			}
-			for (Feature* feature : body->getFeatures()) {
-				if (FeatureOps::IsType(*feature, "SketcherFeature")) {
+			for (FeatureRef feature : body->getFeatureRefs()) {
+				if (FeatureOps::IsType(feature, "SketcherFeature")) {
 					SketcherObjManager::instance().removeSketcherFeature(feature);
 				}
 			}
@@ -1987,7 +2002,7 @@ namespace MOON
 			"[MoonDocument] '{0}' was pasted as '{1}' ({2} feature(s))",
 			getText(*bodyNode, "name", "Body"),
 			newBody->GetName(),
-			newBody->getFeatures().size());
+			newBody->getFeatureRefs().size());
 		return newBody;
 	}
 
@@ -2004,7 +2019,7 @@ namespace MOON
 			if (featureBody == nullptr) {
 				continue;
 			}
-			const std::vector<Feature*>& features = featureBody->getFeatures();
+			const std::vector<FeatureRef> features = featureBody->getFeatureRefs();
 			writeBody(*root, featureBody);
 			writtenFeatures += static_cast<int>(features.size());
 		}
@@ -2070,15 +2085,15 @@ namespace MOON
 		// that cannot be built has to leave the loaded scene untouched, which only works
 		// while the bodies that are there are still in one piece.
 		std::vector<std::unique_ptr<FeatureBody>> previousBodies = FeatureBody::TakeAll();
-		std::vector<Feature*> previousFeatures;
+		std::vector<FeatureRef> previousFeatures;
 		for (const std::unique_ptr<FeatureBody>& oldBody : previousBodies) {
-			const std::vector<Feature*>& chain = oldBody->getFeatures();
+			const std::vector<FeatureRef> chain = oldBody->getFeatureRefs();
 			previousFeatures.insert(previousFeatures.end(), chain.begin(), chain.end());
 		}
 		// What this read has made so far, so a failure half way can take it all back out
 		// again and leave the bodies that were there before in place.
 		std::vector<FeatureBody*> createdBodies;
-		std::vector<Feature*> allFeatures;
+		std::vector<FeatureRef> allFeatures;
 		const auto rollback = [&previousBodies, &createdBodies]() {
 			for (FeatureBody* body : createdBodies) {
 				if (body != nullptr) {
@@ -2108,7 +2123,7 @@ namespace MOON
 				rollback();
 				return false;
 			}
-			const std::vector<Feature*>& loaded = newBody->getFeatures();
+			const std::vector<FeatureRef> loaded = newBody->getFeatureRefs();
 			allFeatures.insert(allFeatures.end(), loaded.begin(), loaded.end());
 		}
 
@@ -2116,8 +2131,8 @@ namespace MOON
 		// taken apart now: their features leave the scene with their actors, and their
 		// sketches leave the sketch manager - a stale pointer there is a crash the next
 		// time a drawing tool asks about it.
-		for (Feature* feature : previousFeatures) {
-			if (FeatureOps::IsType(*feature, "SketcherFeature")) {
+		for (FeatureRef feature : previousFeatures) {
+			if (FeatureOps::IsType(feature, "SketcherFeature")) {
 				SketcherObjManager::instance().removeSketcherFeature(feature);
 			}
 		}
@@ -2128,11 +2143,11 @@ namespace MOON
 
 		// A feature the file described but that came out without a shape is worth saying
 		// out loud: the model would otherwise just be missing a part of itself.
-		for (Feature* feature : allFeatures) {
-			if (FeatureOps::FeatureShape(*feature).isNull()) {
+		for (FeatureRef feature : allFeatures) {
+			if (FeatureOps::FeatureShape(feature).isNull()) {
 				CORE_WARN(
 					"[MoonDocument] {0} came back without a shape",
-					feature->GetName());
+					FeatureOps::FeatureName(feature));
 			}
 		}
 		CORE_INFO(

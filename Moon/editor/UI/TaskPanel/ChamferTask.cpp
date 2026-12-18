@@ -56,7 +56,7 @@ namespace MOON {
 		// The combo starts on the type the chamfer holds: without this it always showed the first
 		// entry, whatever a chamfer opened from the tree was built with.
 		type->setInitIndex(
-			feature() != nullptr ? FeatureOps::ChamferType(*feature()) : 0);
+			feature() != nullptr ? FeatureOps::ChamferType(feature()) : 0);
 		addParam(type);
 		mInternal->sizeProp = new SliderFloatProperty("Size", p);
 		// The size a drag starts from can be much smaller than the tenth the old panel began at:
@@ -136,8 +136,8 @@ namespace MOON {
 			if (feature() == nullptr) {
 				return;
 			}
-			feature()->setSubValues({});
-			feature()->setReferenceNames({});
+			FeatureOps::SetSubValues(feature(), {});
+			FeatureOps::SetReferenceNames(feature(), {});
 			refreshReferenceRows();
 			m_chamfer->UpdatePreview();
 		});
@@ -148,15 +148,16 @@ namespace MOON {
 		delete mInternal;
 	}
 
-	Feature* ChamferTask::feature() const
+	FeatureRef ChamferTask::feature() const
 	{
-		return m_chamfer != nullptr ? m_chamfer->GetChamfer() : nullptr;
+		return m_chamfer != nullptr ? m_chamfer->GetChamfer() : FeatureRef{};
 	}
 
 	void ChamferTask::refreshSize()
 	{
 		if (mInternal->sizeProp != nullptr && m_chamfer != nullptr) {
-			mInternal->sizeProp->updateWidgetValue(FeatureOps::ChamferSize(*feature()));
+		mInternal->sizeProp->updateWidgetValue(
+			m_chamfer != nullptr ? m_chamfer->GetSize() : FeatureOps::ChamferSize(feature()));
 		}
 	}
 
@@ -169,19 +170,21 @@ namespace MOON {
 			return QVariant();
 		}
 		if (propertyName == "Chamfer:Size") {
-			return QVariant::fromValue(FeatureOps::ChamferSize(*feature()));
+			return QVariant::fromValue(m_chamfer != nullptr
+				? m_chamfer->GetSize()
+				: FeatureOps::ChamferSize(feature()));
 		}
 		else if (propertyName == "Chamfer:Size2") {
-			return QVariant::fromValue(FeatureOps::ChamferSize2(*feature()));
+			return QVariant::fromValue(FeatureOps::ChamferSize2(feature()));
 		}
 		else if (propertyName == "Chamfer:Angle") {
-			return QVariant::fromValue(FeatureOps::ChamferAngle(*feature()));
+			return QVariant::fromValue(FeatureOps::ChamferAngle(feature()));
 		}
 		else if (propertyName == "Chamfer:Flip Direction") {
-			return QVariant::fromValue(FeatureOps::ChamferFlipDirection(*feature()));
+			return QVariant::fromValue(FeatureOps::ChamferFlipDirection(feature()));
 		}
 		else if (propertyName == "Chamfer:Use ALL Edges") {
-			return QVariant::fromValue(FeatureOps::ChamferUseAllEdges(*feature()));
+			return QVariant::fromValue(FeatureOps::ChamferUseAllEdges(feature()));
 		}
 		return QVariant();
 	}
@@ -192,7 +195,7 @@ namespace MOON {
 		}
 		bool updatePreView = false;
 		if (propertyName == "Chamfer:Type") {
-			FeatureOps::SetChamferType(*feature(), value.value<int>());
+			FeatureOps::SetChamferType(feature(), value.value<int>());
 			updatePreView = true;
 		}
 		else if (propertyName == "Chamfer:Size") {
@@ -201,19 +204,19 @@ namespace MOON {
 			updatePreView = true;
 		}
 		else if (propertyName == "Chamfer:Size2") {
-			FeatureOps::SetChamferSize2(*feature(), value.toFloat());
+			FeatureOps::SetChamferSize2(feature(), value.toFloat());
 			updatePreView = true;
 		}
 		else if (propertyName == "Chamfer:Angle") {
-			FeatureOps::SetChamferAngle(*feature(), value.toFloat());
+			FeatureOps::SetChamferAngle(feature(), value.toFloat());
 			updatePreView = true;
 		}
 		else if (propertyName == "Chamfer:Flip Direction") {
-			FeatureOps::SetChamferFlipDirection(*feature(), value.value<bool>());
+			FeatureOps::SetChamferFlipDirection(feature(), value.value<bool>());
 			updatePreView = true;
 		}
 		else if (propertyName == "Chamfer:Use ALL Edges") {
-			FeatureOps::SetChamferUseAllEdges(*feature(), value.value<bool>());
+			FeatureOps::SetChamferUseAllEdges(feature(), value.value<bool>());
 			// The list is not what the chamfer works from while every edge is used: the label and
 			// the rows follow the flag instead of waiting for the next rebuild.
 			refreshReferenceRows();
@@ -240,9 +243,9 @@ namespace MOON {
 		if (feature() == nullptr) {
 			return;
 		}
-		const std::vector<std::string>& references = feature()->getSubValues();
+		const std::vector<std::string>& references = FeatureOps::SubValues(feature());
 		if (mInternal->edgeLabel != nullptr) {
-			if (FeatureOps::ChamferUseAllEdges(*feature())) {
+			if (FeatureOps::ChamferUseAllEdges(feature())) {
 				mInternal->edgeLabel->setText(tr("Edges: every edge of the shape below"));
 			}
 			else {
@@ -259,7 +262,7 @@ namespace MOON {
 			// With "Use ALL Edges" the list is not what the chamfer works from, so it
 			// is shown but not something to add to or take from.
 			mInternal->edgeList->setEnabled(
-				!FeatureOps::ChamferUseAllEdges(*feature()) && !references.empty());
+				!FeatureOps::ChamferUseAllEdges(feature()) && !references.empty());
 		}
 	}
 
@@ -268,28 +271,28 @@ namespace MOON {
 		if (feature() == nullptr) {
 			return;
 		}
-		Feature& chamferFeature = *feature();
-		Feature* base = nullptr;
+		FeatureRef chamferFeature = feature();
+		FeatureRef base;
 		std::vector<std::string> picked;
 		if (!ViewTool::getSelectedBasedFeature(base, picked) || base == nullptr) {
 			CORE_WARN(
 				"[Chamfer] {0}: select the edge(s) in the viewport or in the tree first",
-				chamferFeature.GetName());
+				FeatureOps::FeatureName(chamferFeature));
 			return;
 		}
-		if (base != chamferFeature.getBaseFeature()) {
+		if (FeatureRef(base) != FeatureOps::BaseFeature(chamferFeature)) {
 			// A chamfer runs along edges of the one shape it is built on: an edge of
 			// another feature is not something it could carry.
 			CORE_WARN(
 				"[Chamfer] {0}: the edges have to come from '{1}', the shape the chamfer "
 				"is built on",
-				chamferFeature.GetName(),
-				chamferFeature.getBaseFeature() != nullptr
-					? chamferFeature.getBaseFeature()->GetName()
+				FeatureOps::FeatureName(chamferFeature),
+				FeatureOps::BaseFeature(chamferFeature) != nullptr
+					? FeatureOps::FeatureName(FeatureOps::BaseFeature(chamferFeature))
 					: "the shape below");
 			return;
 		}
-		std::vector<std::string> references = chamferFeature.getSubValues();
+		std::vector<std::string> references = FeatureOps::SubValues(chamferFeature);
 		for (const std::string& reference : picked) {
 			if (reference.rfind("Edge_", 0) != 0) {
 				continue;  // a chamfer runs along edges; a face or a whole object is not one
@@ -298,15 +301,15 @@ namespace MOON {
 				references.push_back(reference);
 			}
 		}
-		if (references.size() == chamferFeature.getSubValues().size()) {
+		if (references.size() == FeatureOps::SubValues(chamferFeature).size()) {
 			return;  // nothing new was selected
 		}
 		// The mapped names stay with their reference: the ones already there are kept,
 		// the new edges start without any and are resolved - and named - on the next build.
-		std::vector<std::vector<std::string>> names = chamferFeature.getReferenceNames();
+		std::vector<std::vector<std::string>> names = FeatureOps::ReferenceNames(chamferFeature);
 		names.resize(references.size());
-		chamferFeature.setSubValues(references);
-		chamferFeature.setReferenceNames(names);
+		FeatureOps::SetSubValues(chamferFeature, references);
+		FeatureOps::SetReferenceNames(chamferFeature, names);
 		refreshReferenceRows();
 		m_chamfer->UpdatePreview();
 	}
@@ -323,22 +326,22 @@ namespace MOON {
 		if (dropped.empty()) {
 			CORE_WARN(
 				"[Chamfer] {0}: select the rows to remove in the list first",
-				feature()->GetName());
+				FeatureOps::FeatureName(feature()));
 			return;
 		}
-		std::vector<std::vector<std::string>> names = feature()->getReferenceNames();
-		names.resize(feature()->getSubValues().size());
+		std::vector<std::vector<std::string>> names = FeatureOps::ReferenceNames(feature());
+		names.resize(FeatureOps::SubValues(feature()).size());
 		std::vector<std::string> references;
 		std::vector<std::vector<std::string>> keptNames;
-		for (int i = 0; i < static_cast<int>(feature()->getSubValues().size()); ++i) {
+		for (int i = 0; i < static_cast<int>(FeatureOps::SubValues(feature()).size()); ++i) {
 			if (dropped.count(i) != 0) {
 				continue;  // this edge is what is being taken out
 			}
-			references.push_back(feature()->getSubValues()[i]);
+			references.push_back(FeatureOps::SubValues(feature())[i]);
 			keptNames.push_back(names[i]);
 		}
-		feature()->setSubValues(references);
-		feature()->setReferenceNames(keptNames);
+		FeatureOps::SetSubValues(feature(), references);
+		FeatureOps::SetReferenceNames(feature(), keptNames);
 		refreshReferenceRows();
 		m_chamfer->UpdatePreview();
 	}

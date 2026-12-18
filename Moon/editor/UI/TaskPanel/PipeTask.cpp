@@ -40,11 +40,11 @@ namespace MOON
 	class PipeTask::Internal
 	{
 	public:
-		Internal(PipeTask* p_self, int p_addSubType, Feature* p_feature)
+		Internal(PipeTask* p_self, int p_addSubType, FeatureRef p_feature)
 			: self(p_self)
 		{
-			if (p_feature != nullptr) {
-				pipe = FeatureOps::IsType(*p_feature, "PipeFeature") ? p_feature : nullptr;
+			if (p_feature) {
+				pipe = FeatureOps::IsType(p_feature, "PipeFeature") ? p_feature : FeatureRef{};
 			}
 			else {
 				pipe = FeatureOps::Create("PipeFeature", "Pipe", "Pipe", p_addSubType);
@@ -55,25 +55,25 @@ namespace MOON
 				// The profile is a sketch: the one selected, or the sketch the user
 				// built last. The path is picked in the panel (or was selected before
 				// opening it).
-				Feature* selectedSketch
+				FeatureRef selectedSketch
 					= FeatureOps::AsSketch(ViewTool::getSelectedFeature());
+				const FeatureRef lastSketch
+					= SketcherObjManager::instance().GetLastSketcherFeature();
 				SetProfile(
-					*pipe,
-					selectedSketch != nullptr
-						? selectedSketch
-						: SketcherObjManager::instance().GetLastSketcherFeature());
+					pipe,
+					selectedSketch ? selectedSketch : lastSketch);
 				self->setFeature(pipe);
 			}
 			if (pipe == nullptr) {
 				return;
 			}
-			backupMode = FeatureOps::PipeModeOf(*pipe);
-			backupTransition = FeatureOps::PipeTransitionOf(*pipe);
-			backupBinormal = FeatureOps::PipeBinormal(*pipe);
-			backupSpineFeature = FeatureOps::PipeSpine(*pipe);
-			backupReferences = pipe->getSubValues();
-			backupReferenceNames = pipe->getReferenceNames();
-			backupProfile = GetProfile(*pipe);
+			backupMode = FeatureOps::PipeModeOf(pipe);
+			backupTransition = FeatureOps::PipeTransitionOf(pipe);
+			backupBinormal = FeatureOps::PipeBinormal(pipe);
+			backupSpineFeature = FeatureOps::PipeSpine(pipe);
+			backupReferences = FeatureOps::SubValues(pipe);
+			backupReferenceNames = FeatureOps::ReferenceNames(pipe);
+			backupProfile = GetProfile(pipe);
 		}
 
 		~Internal()
@@ -84,7 +84,7 @@ namespace MOON
 		{
 			const std::vector<PipeMode>& modes = PipeModes();
 			for (int i = 0; i < static_cast<int>(modes.size()); ++i) {
-				if (modes[i] == FeatureOps::PipeModeOf(*pipe)) {
+				if (modes[i] == FeatureOps::PipeModeOf(pipe)) {
 					return i;
 				}
 			}
@@ -95,7 +95,7 @@ namespace MOON
 		{
 			const std::vector<PipeTransition>& transitions = PipeTransitions();
 			for (int i = 0; i < static_cast<int>(transitions.size()); ++i) {
-				if (transitions[i] == FeatureOps::PipeTransitionOf(*pipe)) {
+				if (transitions[i] == FeatureOps::PipeTransitionOf(pipe)) {
 					return i;
 				}
 			}
@@ -104,29 +104,29 @@ namespace MOON
 
 		QString profileText() const
 		{
-			Feature* profile = GetProfile(*pipe);
-			if (profile == nullptr) {
+			FeatureRef profile = GetProfile(pipe);
+			if (!profile) {
 				return QObject::tr("none - pick the profile sketch");
 			}
-			return QString::fromStdString(profile->GetName());
+			return QString::fromStdString(FeatureOps::FeatureName(profile));
 		}
 
 		QString spineText() const
 		{
-			Feature* spine = FeatureOps::PipeSpine(*pipe);
-			if (spine == nullptr) {
+			FeatureRef spine = FeatureOps::PipeSpine(pipe);
+			if (!spine) {
 				return QObject::tr("none - pick a path sketch, or an edge of the body");
 			}
-			if (pipe->getSubValues().empty()) {
+			if (FeatureOps::SubValues(pipe).empty()) {
 				return QObject::tr("%1 (whole shape)")
-					.arg(QString::fromStdString(spine->GetName()));
+					.arg(QString::fromStdString(FeatureOps::FeatureName(spine)));
 			}
-			return QString::fromStdString(spine->GetName());
+			return QString::fromStdString(FeatureOps::FeatureName(spine));
 		}
 
 		friend PipeTask;
 		PipeTask* self = nullptr;
-		Feature* pipe = nullptr;
+		FeatureRef pipe;
 		bool isCreatedFeature = false;
 		EnumProperty* modeProperty = nullptr;
 		EnumProperty* transitionProperty = nullptr;
@@ -138,13 +138,13 @@ namespace MOON
 		PipeMode backupMode = PipeMode::Standard;
 		PipeTransition backupTransition = PipeTransition::Transformed;
 		Maths::FVector3 backupBinormal{ 0.0f, 0.0f, 1.0f };
-		Feature* backupSpineFeature = nullptr;
+		FeatureRef backupSpineFeature;
 		std::vector<std::string> backupReferences;
 		std::vector<std::vector<std::string>> backupReferenceNames;
-		Feature* backupProfile = nullptr;
+		FeatureRef backupProfile;
 	};
 
-	PipeTask::PipeTask(QWidget* parent, int p_addSubType, Feature* p_feature)
+	PipeTask::PipeTask(QWidget* parent, int p_addSubType, FeatureRef p_feature)
 		: ParamTaskDialog(parent)
 		, ShapeHelper(p_feature)
 		, mInternal(new Internal(this, p_addSubType, p_feature))
@@ -230,9 +230,9 @@ namespace MOON
 			if (mInternal->pipe == nullptr) {
 				return;
 			}
-			FeatureOps::SetPipeSpine(*mInternal->pipe, nullptr);
-			mInternal->pipe->setSubValues({});
-			mInternal->pipe->setReferenceNames({});
+			FeatureOps::SetPipeSpine(mInternal->pipe, nullptr);
+			FeatureOps::SetSubValues(mInternal->pipe, {});
+			FeatureOps::SetReferenceNames(mInternal->pipe, {});
 			refreshReferenceRows();
 			updatePreview();
 		});
@@ -244,17 +244,16 @@ namespace MOON
 			if (!ViewTool::GetLatestSelectedEntity().isNull()) {
 				applyPickedSpine();
 			}
-			Feature* profile = GetProfile(*mInternal->pipe);
-			if (profile != nullptr
-				&& static_cast<Feature*>(profile)
-					== FeatureOps::PipeSpine(*mInternal->pipe)) {
+			FeatureRef profile = GetProfile(mInternal->pipe);
+			if (profile
+				&& profile == FeatureOps::PipeSpine(mInternal->pipe)) {
 				// The same sketch cannot sweep along itself: it is worth saying which
 				// two things the panel wants rather than leaving a failing preview.
 				CORE_WARN(
 					"[Pipe] {0}: '{1}' is both the profile and the path; set the other "
 					"one from a different sketch or edge",
-					mInternal->pipe->GetName(),
-					profile->GetName());
+					FeatureOps::FeatureName(mInternal->pipe),
+					FeatureOps::FeatureName(profile));
 			}
 		}
 		refreshReferenceRows();
@@ -271,7 +270,7 @@ namespace MOON
 		if (mInternal->pipe == nullptr) {
 			return QVariant();
 		}
-		Feature& pipe = *mInternal->pipe;
+		FeatureRef pipe = mInternal->pipe;
 		if (propertyName == "Sweep:Mode") {
 			QList<QString> labels;
 			for (PipeMode mode : PipeModes()) {
@@ -297,7 +296,7 @@ namespace MOON
 		if (mInternal->pipe == nullptr) {
 			return;
 		}
-		Feature& pipe = *mInternal->pipe;
+		FeatureRef pipe = mInternal->pipe;
 		bool changed = false;
 		if (propertyName == "Sweep:Mode") {
 			const std::vector<PipeMode>& modes = PipeModes();
@@ -341,38 +340,41 @@ namespace MOON
 			return;
 		}
 		if (mInternal->isCreatedFeature) {
-			FeatureEntity::RemoveFromScene(*mInternal->pipe);
-			delete mInternal->pipe;
+			// The feature model is owned by the backend FeatureStore; Destroy sends the
+			// DestroyFeature command after detaching the scene/body rows.
+			FeatureEntity::Destroy(mInternal->pipe);
 			mInternal->pipe = nullptr;
 			setFeature(nullptr);
 			return;
 		}
 		// An existing pipe goes back to what it was when the panel opened.
-		Feature& pipe = *mInternal->pipe;
+		FeatureRef pipe = mInternal->pipe;
 		FeatureOps::SetPipeMode(pipe, mInternal->backupMode);
 		FeatureOps::SetPipeTransition(pipe, mInternal->backupTransition);
 		FeatureOps::SetPipeBinormal(pipe, mInternal->backupBinormal);
 		FeatureOps::SetPipeSpine(pipe, mInternal->backupSpineFeature);
-		pipe.setSubValues(mInternal->backupReferences);
-		pipe.setReferenceNames(mInternal->backupReferenceNames);
+		FeatureOps::SetSubValues(pipe, mInternal->backupReferences);
+		FeatureOps::SetReferenceNames(pipe, mInternal->backupReferenceNames);
 		SetProfile(pipe, mInternal->backupProfile);
-		FeatureOps::Execute(pipe);
+		FeatureOps::ExecuteAsync(pipe);
 		FeatureOps::RefreshShapeDisplay(pipe);
 	}
 
-	void PipeTask::onSelectEdge(const std::vector<Part::TopoShape>& edge)
+	void PipeTask::onSelectEdge(const PickReference& p_edge)
 	{
+		(void)p_edge;
 		applyPickedSpine();
 	}
 
-	void PipeTask::onSelectFace(const std::vector<Part::TopoShape>& face)
+	void PipeTask::onSelectFace(const PickReference& p_face)
 	{
+		(void)p_face;
 		// A face is not a sweep profile here - the profile is a sketch - so the pick
 		// is only worth a hint rather than a silent nothing.
 		CORE_INFO(
 			"[Pipe] {0}: the profile comes from a sketch; select the profile sketch in "
 			"the tree and press 'Set Profile from Selection'",
-			mInternal->pipe != nullptr ? mInternal->pipe->GetName() : "Pipe");
+			mInternal->pipe != nullptr ? FeatureOps::FeatureName(mInternal->pipe) : "Pipe");
 	}
 
 	void PipeTask::applyPickedProfile()
@@ -380,15 +382,15 @@ namespace MOON
 		if (mInternal->pipe == nullptr) {
 			return;
 		}
-		Feature* sketch
+		FeatureRef sketch
 			= FeatureOps::AsSketch(ViewTool::getSelectedFeature());
-		if (sketch == nullptr) {
+		if (!sketch) {
 			CORE_WARN(
 				"[Pipe] {0}: select the profile sketch in the tree first",
-				mInternal->pipe->GetName());
+				FeatureOps::FeatureName(mInternal->pipe));
 			return;
 		}
-		SetProfile(*mInternal->pipe, sketch);
+		SetProfile(mInternal->pipe, sketch);
 		refreshReferenceRows();
 		updatePreview();
 	}
@@ -398,19 +400,19 @@ namespace MOON
 		if (mInternal->pipe == nullptr) {
 			return;
 		}
-		Feature& pipe = *mInternal->pipe;
-		Feature* base = nullptr;
+		FeatureRef pipe = mInternal->pipe;
+		FeatureRef base;
 		std::vector<std::string> picked;
 		if (!ViewTool::getSelectedBasedFeature(base, picked) || base == nullptr) {
 			CORE_WARN(
 				"[Pipe] {0}: select the path - a path sketch, or an edge of the body - "
 				"first",
-				pipe.GetName());
+				FeatureOps::FeatureName(pipe));
 			return;
 		}
-		if (base == &pipe) {
+		if (FeatureRef(base) == pipe) {
 			CORE_WARN(
-				"[Pipe] {0}: the sweep cannot be its own path", pipe.GetName());
+				"[Pipe] {0}: the sweep cannot be its own path", FeatureOps::FeatureName(pipe));
 			return;
 		}
 
@@ -424,8 +426,8 @@ namespace MOON
 			}
 		}
 		FeatureOps::SetPipeSpine(pipe, base);
-		pipe.setSubValues(references);
-		pipe.setReferenceNames(std::vector<std::vector<std::string>>(references.size()));
+		FeatureOps::SetSubValues(pipe, references);
+		FeatureOps::SetReferenceNames(pipe, std::vector<std::vector<std::string>>(references.size()));
 		refreshReferenceRows();
 		updatePreview();
 	}
@@ -445,7 +447,7 @@ namespace MOON
 		if (mInternal->spineList != nullptr) {
 			mInternal->spineList->clear();
 			const std::vector<std::string>& references
-				= mInternal->pipe->getSubValues();
+				= FeatureOps::SubValues(mInternal->pipe);
 			for (int i = 0; i < static_cast<int>(references.size()); ++i) {
 				mInternal->spineList->addItem(QString("%1  %2")
 					.arg(i)

@@ -32,10 +32,13 @@ namespace MOON {
 
 	void PrimitiveCylinder::createTopoShape()
 	{	
-		const Geometry::GeometryResult cylinder
-			= GeometryService::Get().MakeCylinder(radiusTop, height);
-		Feature* topoActor = FeatureOps::Create("Feature3D", "CylinderFearture", "Cylinder", 0);
-		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
+		auto& geo = GeometryService::Get();
+		const Geometry::GeometryResultHandle cylinder = geo.MakeCylinder(radiusTop, height);
+		FeatureRef topoActor = FeatureOps::Create("Feature3D", "CylinderFearture", "Cylinder", 0);
+		if (!topoActor) {
+			geo.ReleaseResult(cylinder);
+			return;
+		}
 
 		Eigen::Matrix4f mat1 = Coord3( Eigen::Vector3f(0,0,-1)*height * 0.5, Eigen::Matrix3f::Identity(), { 1,1,1 });
 		
@@ -48,9 +51,9 @@ namespace MOON {
 			mat(2, 0), mat(2, 1), mat(2, 2), mat(2, 3),
 			mat(3, 0), mat(3, 1), mat(3, 2), mat(3, 3)
 		);
-		const Geometry::GeometryResult transformed
-			= GeometryService::Get().TransformShape(cylinder.shape.getShape(), mm);
-		topo.setShape(transformed.shape.getShape(), false);
-		topoActor->makeDone();
+		const Geometry::GeometryResultHandle transformed = geo.TransformShape(cylinder, mm);
+		geo.ReleaseResult(cylinder);
+		FeatureOps::SetFeatureShape(topoActor, geo.TakeShape(transformed));
+		FeatureOps::MakeDoneAsync(topoActor);
 	}
 }

@@ -1,4 +1,4 @@
-#include "editor/UI/TaskPanel/SelectionTaskLauncher.h"
+﻿#include "editor/UI/TaskPanel/SelectionTaskLauncher.h"
 
 #include <memory>
 #include <string>
@@ -32,14 +32,11 @@ namespace MOON
 	namespace
 	{
 		/** A planar face is a profile: something to grow material from, or a shape to cut into.
-		 * Which of the two is not something the face says. */
-		bool offersPlanarFace(const Part::TopoShape& p_picked)
+		 * Which of the two is not something the face says. The planarity itself is answered by
+		 * the geometry backend for the picked reference, not by a shape held on the UI thread. */
+		bool offersPlanarFace(const PickReference& p_picked, bool p_facePlanar)
 		{
-			if (p_picked.isNull() || p_picked.getShape().ShapeType() != TopAbs_FACE)
-			{
-				return false;
-			}
-			return GeometryService::Get().QueryFacePlane(p_picked.getShape()).ok;
+			return p_picked.kind == PickKind::Face && p_facePlanar;
 		}
 
 		std::unique_ptr<FeatureInteraction> makePad()
@@ -53,9 +50,9 @@ namespace MOON
 		}
 
 		/** An edge of a body is what a fillet or a chamfer runs along. */
-		bool offersEdge(const Part::TopoShape& p_picked)
+		bool offersEdge(const PickReference& p_picked, bool)
 		{
-			return !p_picked.isNull() && p_picked.getShape().ShapeType() == TopAbs_EDGE;
+			return p_picked.kind == PickKind::Edge;
 		}
 
 		std::unique_ptr<FeatureInteraction> makeFillet()
@@ -97,12 +94,13 @@ namespace MOON
 		};
 
 		/** Every operation the picked sub-shape offers, in the order of the table. */
-		std::vector<const TaskOfferRule*> collectRules(const Part::TopoShape& p_picked)
+		std::vector<const TaskOfferRule*> collectRules(
+			const PickReference& p_picked, bool p_facePlanar)
 		{
 			std::vector<const TaskOfferRule*> rules;
 			for (const TaskOfferRule& rule : kOfferRules)
 			{
-				if (rule.matches(p_picked))
+				if (rule.matches(p_picked, p_facePlanar))
 				{
 					rules.push_back(&rule);
 				}
@@ -124,6 +122,7 @@ namespace MOON
 
 	SelectionTaskLauncher::~SelectionTaskLauncher()
 	{
+		m_pickQuery.Cancel();
 		if (m_observer.command != nullptr)
 		{
 			SelectionManager::instance().RemoveObserver(m_observer.tag);
@@ -154,50 +153,79 @@ namespace MOON
 			return;
 		}
 		m_handledPick = pickId;
+		const uint64_t generation = ++m_pickGeneration;
 
 		// A task that is open owns what is on screen. Its own panel and handles are what a pick
 		// talks to now (up to face, a fillet's edge), so nothing is offered over it.
 		if (m_host.hasTask())
 		{
+			m_pickQuery.Cancel();
 			return;
 		}
 		if (pickId == 0)
 		{
 			// Nothing selected: the offer has nothing to stand on.
+			m_pickQuery.Cancel();
 			m_session.DropOffer();
 			return;
 		}
-		std::vector<Part::TopoShape> shapes;
-		if (!ViewTool::getSelectedTopoShape(shapes) || shapes.size() < 2)
+		PickReference pick;
+		if (!ViewTool::getSelectedPickReference(pick) || !pick.owner)
 		{
-			m_session.DropOffer();
-			return;
-		}
-		const std::vector<const TaskOfferRule*> rules = collectRules(shapes[1]);
-		if (rules.empty())
-		{
-			m_session.DropOffer();
-			return;
-		}
-		// The operation is built on the feature the pick belongs to, and it lands in the active
-		// body: without either of them there is nothing to offer.
-		Feature* owner = nullptr;
-		std::vector<std::string> subValues;
-		if (!ViewTool::getSelectedBasedFeature(owner, subValues) || owner == nullptr)
-		{
-			CORE_WARN("[SelectionTaskLauncher] the picked shape belongs to no feature; nothing offered");
+			m_pickQuery.Cancel();
 			m_session.DropOffer();
 			return;
 		}
 		if (FeatureBody::Active() == nullptr)
 		{
 			CORE_WARN("[SelectionTaskLauncher] there is no active body to model into");
+			m_pickQuery.Cancel();
+			m_session.DropOffer();
+			return;
+		}
+		if (pick.kind == PickKind::Face)
+		{
+			// Whether a face offers pad/pocket/sketch depends on its being planar; the answer is
+			// one backend query keyed by the picked reference. The offer follows when it returns.
+			const Geometry::GeometryResultHandle query
+				= GeometryService::Get().QueryFeatureReference(
+					pick.owner.GetGeometryHandle(), pick.reference,
+					Geometry::SubShapeQueryKind::FacePlane);
+			m_pickQuery.WhenReady(
+				query, [this, pick, pickId, generation](AsyncGeometryResult p_async) {
+					if (m_starting || m_host.hasTask()
+						|| m_handledPick != pickId
+						|| m_pickGeneration != generation
+						|| ViewTool::GetLatestSelectedEntity().getId() != pick.entity.getId())
+					{
+						return;
+					}
+					const bool planar = p_async.ok && p_async.result.ok;
+					offerRules(pick, planar);
+				});
+			return;
+		}
+		m_pickQuery.Cancel();
+		offerRules(pick, false);
+	}
+
+	void SelectionTaskLauncher::offerRules(const PickReference& p_pick, bool p_facePlanar)
+	{
+		if (m_host.hasTask() || FeatureBody::Active() == nullptr)
+		{
+			m_session.DropOffer();
+			return;
+		}
+		const std::vector<const TaskOfferRule*> rules
+			= collectRules(p_pick, p_facePlanar);
+		if (rules.empty())
+		{
 			m_session.DropOffer();
 			return;
 		}
 		// Which operation this user meant: remembered per kind of sub-shape, asked when the pick
 		// really has alternatives.
-		const bool isEdge = shapes[1].getShape().ShapeType() == TopAbs_EDGE;
+		const bool isEdge = p_pick.kind == PickKind::Edge;
 		const char*& remembered = isEdge ? m_lastEdgeRule : m_lastFaceRule;
 		const TaskOfferRule* chosen = rules.front();
 		if (remembered != nullptr)
@@ -231,7 +259,7 @@ namespace MOON
 		}
 		else
 		{
-			m_session.Offer(chosen->makeInteraction(), shapes[1], chosen->panel);
+			m_session.Offer(chosen->makeInteraction(), p_pick, chosen->panel);
 		}
 		m_starting = false;
 		// A pick that is replaced forgets the old one, so that picking the same shape again once
@@ -274,6 +302,8 @@ namespace MOON
 
 	void SelectionTaskLauncher::onSelectionCleared()
 	{
+		m_pickQuery.Cancel();
+		++m_pickGeneration;
 		// The click went to empty space. The pick this launcher acted on is forgotten with the
 		// selection, so picking the same shape again offers it again.
 		m_handledPick = 0;

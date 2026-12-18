@@ -3,7 +3,6 @@
 #include "TopoShape.h"
 #include "ElementNamingUtils.h"
 #include "TransformHelper.h"
-#include "Sketcher/SketcherObj.h"
 #include "core/log.h"
 
 #include <vector>
@@ -26,44 +25,6 @@ namespace MOON
 
 	MirrorFeature::~MirrorFeature()
 	{
-	}
-
-	bool MirrorFeature::applySketchPlane(int p_plane)
-	{
-		SketcherObj* sketch = findBaseSketch();
-		if (sketch == nullptr) {
-			return false;
-		}
-
-		const Base::Vector3d origin = sketch->getPlaneOrigin();
-		Base::Vector3d normal;
-		switch (p_plane) {
-			case PlaneSketchX:
-				// The plane that holds the X axis of the sketch runs along it, so the
-				// Y axis is its normal. FreeCAD mirrors across the horizontal axis of
-				// a sketch by taking its vertical axis as that normal, which is the
-				// same thing.
-				normal = sketch->getPlaneYAxis();
-				break;
-			case PlaneSketchY:
-				normal = sketch->getPlaneXAxis();
-				break;
-			default: {
-				double n[3] = {0.0, 0.0, 1.0};
-				sketch->getPlaneNormal(n);
-				normal = Base::Vector3d(n[0], n[1], n[2]);
-				break;
-			}
-		}
-		if (normal.Length() < Precision::Confusion()) {
-			return false;
-		}
-
-		plane = gp_Ax2(
-			gp_Pnt(origin.x, origin.y, origin.z),
-			gp_Dir(normal.x, normal.y, normal.z));
-		planeType = p_plane;
-		return true;
 	}
 
 	bool MirrorFeature::applyPlaneFromFace(const Part::TopoShape& p_face)
@@ -106,13 +67,6 @@ namespace MOON
 				CORE_ERROR(
 					"[Mirror] {0}: there is no shape below it to mirror", GetName());
 				return false;
-			}
-
-			// The plane belongs to the sketch the shape was built from, so it is read
-			// again here rather than trusted from the last time the panel set it:
-			// moving that sketch has to move the plane with it.
-			if (planeType != PlanePickedFace) {
-				applySketchPlane(planeType);
 			}
 
 			ZoneScopedN("Mirror");

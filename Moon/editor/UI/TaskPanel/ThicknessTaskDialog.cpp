@@ -14,114 +14,44 @@
 namespace MOON {
 	namespace
 	{
-		/** The parameters of a thickness, read from and written to the ThicknessFeature. */
+		/** The parameters of a thickness, read and written through the FeatureOps commands. */
 		struct ThicknessParams
 		{
-			static ThicknessFeature* As(Feature* p_feature)
+			static float Value(FeatureRef f) { return FeatureOps::ThicknessValue(f); }
+			static void SetValue(FeatureRef f, float v) { FeatureOps::SetThicknessValue(f, v); }
+			static float Scale(FeatureRef f) { return FeatureOps::ThicknessScale(f); }
+			static void SetScale(FeatureRef f, float v) { FeatureOps::SetThicknessScale(f, v); }
+			static int Mode(FeatureRef f) { return FeatureOps::ThicknessMode(f); }
+			static void SetMode(FeatureRef f, int v) { FeatureOps::SetThicknessMode(f, v); }
+			static int JoinType(FeatureRef f) { return FeatureOps::ThicknessJoinType(f); }
+			static void SetJoinType(FeatureRef f, int v) { FeatureOps::SetThicknessJoinType(f, v); }
+			static bool Reverse(FeatureRef f) { return FeatureOps::ThicknessReverse(f); }
+			static void SetReverse(FeatureRef f, bool v) { FeatureOps::SetThicknessReverse(f, v); }
+			static bool Intersection(FeatureRef f) { return FeatureOps::ThicknessIntersection(f); }
+			static void SetIntersection(FeatureRef f, bool v)
 			{
-				return dynamic_cast<ThicknessFeature*>(p_feature);
+				FeatureOps::SetThicknessIntersection(f, v);
 			}
-			static float Value(Feature* f)
+			static Maths::FVector3 Dir(FeatureRef f) { return FeatureOps::ThicknessDir(f); }
+			static void SetDir(FeatureRef f, const Maths::FVector3& v)
 			{
-				ThicknessFeature* p = As(f);
-				return p != nullptr ? p->thickNessValue : 0.5f;
+				FeatureOps::SetThicknessDir(f, v);
 			}
-			static void SetValue(Feature* f, float v)
+			static Maths::FVector3 MidPoint(FeatureRef f)
 			{
-				if (ThicknessFeature* p = As(f)) {
-					p->thickNessValue = v;
-				}
+				return FeatureOps::ThicknessMidPoint(f);
 			}
-			static float Scale(Feature* f)
+			static void SetMidPoint(FeatureRef f, const Maths::FVector3& v)
 			{
-				ThicknessFeature* p = As(f);
-				return p != nullptr ? p->scale : 1.0f;
-			}
-			static void SetScale(Feature* f, float v)
-			{
-				if (ThicknessFeature* p = As(f)) {
-					p->scale = v;
-				}
-			}
-			static int Mode(Feature* f)
-			{
-				ThicknessFeature* p = As(f);
-				return p != nullptr ? p->mode : 0;
-			}
-			static void SetMode(Feature* f, int v)
-			{
-				if (ThicknessFeature* p = As(f)) {
-					p->mode = v;
-				}
-			}
-			static int JoinType(Feature* f)
-			{
-				ThicknessFeature* p = As(f);
-				return p != nullptr ? p->joinType : 0;
-			}
-			static void SetJoinType(Feature* f, int v)
-			{
-				if (ThicknessFeature* p = As(f)) {
-					p->joinType = v;
-				}
-			}
-			static bool Reverse(Feature* f)
-			{
-				ThicknessFeature* p = As(f);
-				return p != nullptr && p->reverse;
-			}
-			static void SetReverse(Feature* f, bool v)
-			{
-				if (ThicknessFeature* p = As(f)) {
-					p->reverse = v;
-				}
-			}
-			static bool Intersection(Feature* f)
-			{
-				ThicknessFeature* p = As(f);
-				return p != nullptr && p->intersection;
-			}
-			static void SetIntersection(Feature* f, bool v)
-			{
-				if (ThicknessFeature* p = As(f)) {
-					p->intersection = v;
-				}
-			}
-			static Maths::FVector3 Dir(Feature* f)
-			{
-				ThicknessFeature* p = As(f);
-				return p != nullptr ? Maths::FVector3(p->dir[0], p->dir[1], p->dir[2])
-					: Maths::FVector3(0.0f, 0.0f, 1.0f);
-			}
-			static void SetDir(Feature* f, const Maths::FVector3& v)
-			{
-				if (ThicknessFeature* p = As(f)) {
-					p->dir[0] = v.x;
-					p->dir[1] = v.y;
-					p->dir[2] = v.z;
-				}
-			}
-			static Maths::FVector3 MidPoint(Feature* f)
-			{
-				ThicknessFeature* p = As(f);
-				return p != nullptr
-					? Maths::FVector3(p->midPoint[0], p->midPoint[1], p->midPoint[2])
-					: Maths::FVector3(0.0f, 0.0f, 0.0f);
-			}
-			static void SetMidPoint(Feature* f, const Maths::FVector3& v)
-			{
-				if (ThicknessFeature* p = As(f)) {
-					p->midPoint[0] = v.x;
-					p->midPoint[1] = v.y;
-					p->midPoint[2] = v.z;
-				}
+				FeatureOps::SetThicknessMidPoint(f, v);
 			}
 		};
 
 		/// True when a feature in the scene is a thickness.
-		bool IsThickness(Feature* p_feature)
+		bool IsThickness(FeatureRef p_feature)
 		{
-			return dynamic_cast<ThicknessFeature*>(p_feature) != nullptr;
+			return static_cast<bool>(p_feature)
+				&& FeatureOps::IsType(p_feature, "ThicknessFeature");
 		}
 	}
 
@@ -134,34 +64,37 @@ namespace MOON {
             }
             else
             {
-                Feature* baseFeature = nullptr;
+                FeatureRef baseFeature;
                 std::vector<std::string>subValues;
                 ViewTool::getSelectedBasedFeature(baseFeature, subValues);
                 if (baseFeature) {
 					isCreatedFeature = true;
 					feature = FeatureOps::Create(
 						"ThicknessFeature", "Thickness", "Thickness", 0);
-					feature->setBaseFeature(baseFeature);
-					feature->setSubValues(subValues);
+					FeatureOps::SetBaseFeature(feature, baseFeature);
+					FeatureOps::SetSubValues(feature, subValues);
 					self->setFeature(feature);
 
-                    Part::TopoShape baseShape = feature->getBaseTopoShape();
-                    Part::TopoShape baseFace = feature->getBaseTopoFaceShape();
+                    Part::TopoShape baseShape = FeatureOps::BaseWorldShape(feature);
+                    Part::TopoShape baseFace = FeatureOps::BaseTopoFaceShape(feature);
                     const Geometry::GeometryResult boxResult
-                        = GeometryService::Get().MeasureShape(
-                            baseFace.getShape(),
-                            Geometry::ShapeMeasureKind::BoxDiagonal);
+                        = GeometryService::Get().TakeResult(
+                            GeometryService::Get().MeasureShape(
+                                baseFace.getShape(),
+                                Geometry::ShapeMeasureKind::BoxDiagonal));
                     const double boxLen = boxResult.ok ? boxResult.value : 0.0;
                     ThicknessParams::SetScale(feature, static_cast<float>(boxLen * 0.01));
                     ThicknessParams::SetValue(feature, static_cast<float>(boxLen * 0.02));
                     const std::vector<Part::TopoShape> edges = GeometryService::Get()
-                        .QueryContinuousEdges(baseShape.getShape(), baseFace.getShape())
+                        .TakeResult(GeometryService::Get().QueryContinuousEdges(
+                            baseShape.getShape(), baseFace.getShape()))
                         .shapes;
                     if (!edges.empty()) {
                         Part::TopoShape edge = edges[0];
                         const Geometry::GeometryResult placement
-                            = GeometryService::Get().QueryDraggerPlacement(
-                                edge.getShape(), baseFace.getShape());
+                            = GeometryService::Get().TakeResult(
+                                GeometryService::Get().QueryDraggerPlacement(
+                                    edge.getShape(), baseFace.getShape()));
                         if (placement.ok) {
                             // The handle stands on the face that was picked and points the way the
                             // thickness opens; the feature's row is where that is remembered, so a
@@ -206,12 +139,12 @@ namespace MOON {
         SliderFloatProperty* thickNessProp;
         friend ThicknessTaskDialog;
         ThicknessTaskDialog* self = nullptr;
-		Feature* feature = nullptr;
+		FeatureRef feature;
         AxisTranslationWidget* axisBehaviour = nullptr;
         bool isCreatedFeature = false;
     };
 
-    ThicknessTaskDialog::ThicknessTaskDialog(QWidget* parent, Feature* feature)
+    ThicknessTaskDialog::ThicknessTaskDialog(QWidget* parent, FeatureRef feature)
         : ParamTaskDialog(parent),ShapeHelper(feature), mInternal(new Internal(this))
     {
         setGenerateShapeName("ThickShape");
@@ -318,8 +251,10 @@ namespace MOON {
     {
         clearPreviewShape();
         if (mInternal->isCreatedFeature) {
-            FeatureEntity::RemoveFromScene(*mInternal->feature);
-            delete mInternal->feature;
+            // The feature model is owned by the backend FeatureStore; Destroy sends the
+            // DestroyFeature command after detaching the scene/body rows.
+            FeatureEntity::Destroy(mInternal->feature);
+            mInternal->feature = nullptr;
         }
     }
     void ThicknessTaskDialog::onWidgetLengthInvoke() {

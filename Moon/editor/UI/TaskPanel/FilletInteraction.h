@@ -1,9 +1,10 @@
-#pragma once
+﻿#pragma once
 #include <functional>
 #include <memory>
 
 #include "Interactive/Interactive/EventObject.h"
 #include "editor/UI/TaskPanel/FeatureInteraction.h"
+#include "editor/UI/TaskPanel/GeometryResultCallbacks.h"
 #include "editor/UI/TaskPanel/ShapeHelper.h"
 
 namespace MOON
@@ -28,22 +29,22 @@ namespace MOON
 	{
 	public:
 		FilletInteraction();
-		explicit FilletInteraction(Feature* p_feature);
+		explicit FilletInteraction(FeatureRef p_feature);
 		~FilletInteraction() override;
 
 		FilletInteraction(const FilletInteraction&) = delete;
 		FilletInteraction& operator=(const FilletInteraction&) = delete;
 
-		void Attach(const Part::TopoShape& p_edge) override;
+		void Attach(const PickReference& p_pick) override;
 		void Begin() override;
 		bool HasBegun() const override;
 		void Commit() override;
 		void Abort() override;
-		Feature* GetFeature() override;
+		FeatureRef GetFeature() override;
 		void SetVisible(bool p_visible) override;
 		void SetBeginCallback(std::function<void()> p_callback) override;
 
-		Feature* GetFillet() const { return m_feature; }
+		FeatureRef GetFillet() const { return m_feature; }
 
 		/** Puts the radius on the feature and the handles, and redraws the preview: what the panel
 		 * and the edges list go through when they change the fillet. */
@@ -61,7 +62,7 @@ namespace MOON
 		/** An edge was picked while the task is open: it is added to the fillet, the same thing
 		 * the panel's "Add from Selection" does with the selection. Nothing is added while the
 		 * operation is only offered - there is no panel and no list yet. */
-		void onSelectEdge(const std::vector<Part::TopoShape>& p_edge) override;
+		void onSelectEdge(const PickReference& p_edge) override;
 
 		/** A handle was dragged. Before the fillet exists this is what starts it.
 		 *
@@ -85,13 +86,19 @@ namespace MOON
 
 		/** Makes the arrows on first use, and subscribes them to this object. */
 		void ensureHandles();
-		/** Places both arrows on the edge the fillet sits on. */
-		bool placeHandles();
+		/** Places both arrows from the async dress-up placement query's result. */
+		bool applyPlacement(const Geometry::GeometryResult& p_result);
+		/** Asks the backend for the edge's handle placement (and optionally shows the arrows
+		 * when the answer arrives). */
+		void requestPlacement(bool p_showWhenReady);
+		/** Applies the diagonal-derived defaults from the same query. p_zeroRadius is the
+		 * offered-on-a-pick state (identity radius); false is the task-bar default radius. */
+		void applyMetricDefaults(const Geometry::GeometryResult& p_result, bool p_zeroRadius);
 		/** Makes the feature for a fillet that was opened from the task bar (no pick to attach to)
 		 * and gives it a radius that actually produces a fillet. */
 		bool buildFeature();
 
-		Feature* m_feature = nullptr;
+		FeatureRef m_feature;
 		/** Whether this object made the feature (and so has to delete it when the task is
 		 * dropped). A fillet that already exists is only edited. */
 		bool m_createdFeature = false;
@@ -101,6 +108,9 @@ namespace MOON
 		/** The smallest radius worth asking the kernel for, in model units (a share of the shape's
 		 * size). Below it the fillet is the shape itself and nothing is previewed. */
 		double m_minBuildRadius = 0.0;
+		/** Editor-side copy of the radius written to the feature, so handle/panel
+		 * callbacks do not need a synchronous FeatureOps getter. */
+		double m_radius = 0.0;
 		/** Radius per unit of arrow travel.
 		 *
 		 * The arrows move along the two faces next to the edge, and the radius is the circle
@@ -114,5 +124,7 @@ namespace MOON
 		std::function<void()> m_onBegin;
 		std::function<void()> m_onParamChanged;
 		std::function<void()> m_onEdgesChanged;
+		/** The async placement query started by Attach/buildFeature. */
+		GeometryQuerySubscription m_placeQuery;
 	};
 }

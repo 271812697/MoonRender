@@ -1,7 +1,6 @@
 ﻿#include "feature/PipeFeature.h"
 #include "feature/SketcherFeature.h"
 #include "feature/SubShapeRef.h"
-#include "Sketcher/SketcherObj.h"
 #include "core/log.h"
 #include "TopoShape.h"
 
@@ -215,10 +214,10 @@ namespace MOON
 		if (mProfile == nullptr) {
 			return Part::TopoShape();
 		}
-		// The sketch keeps the face it produced, carrying the placement of its plane;
-		// the pose of the sketch feature is applied on top of it, exactly like the
-		// pad's profile goes through here.
-		Part::TopoShape face = mProfile->getSketcherObj()->getDoneFaceShape();
+		// The sketch feature carries the final profile face its business side computed;
+		// the pose of the sketch feature is applied on top of it, exactly like the pad's
+		// profile goes through here.
+		Part::TopoShape face = mProfile->GetProfileShape();
 		Feature::applyWorldTransform(*mProfile, face);
 		return face;
 	}

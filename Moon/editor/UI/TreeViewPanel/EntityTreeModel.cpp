@@ -630,8 +630,10 @@ namespace MOON {
 				// The feature this row stands for - asked by entity (feature/FeatureOps.h), so the
 				// row keeps answering after the feature stops being an actor. Stamped while the
 				// actor is alive: the sort below reads it back instead of following the pointer.
-				if (Feature* feature = FeatureOps::FeatureOfEntity(current.entity)) {
-					temp->setData(QVariant::fromValue(static_cast<void*>(feature)), kFeatureRole);
+				if (FeatureRef feature = FeatureOps::FeatureOfEntity(current.entity)) {
+					temp->setData(
+						QVariant::fromValue<qulonglong>(feature.GetHandle().value),
+						kFeatureRole);
 				}
 				current.parent->appendRow(temp);
 
@@ -670,15 +672,15 @@ namespace MOON {
 		// actor it stands for (a scene that is replaced frees its actors before the tree
 		// is rebuilt), and following such a row's pointer to ask its body is a read of
 		// freed memory. The row's own pointer is only ever compared against this table.
-		std::unordered_map<const Feature*, int> chainIndex;
+		std::unordered_map<uint64_t, int> chainIndex;
 		for (const FeatureBody* body : FeatureBody::All()) {
 			if (body == nullptr) {
 				continue;
 			}
-			const std::vector<Feature*>& chain = body->getFeatures();
+			const std::vector<Geometry::FeatureHandle>& chain = body->getFeatureHandles();
 			for (int i = 0; i < static_cast<int>(chain.size()); ++i) {
-				if (chain[i] != nullptr) {
-					chainIndex.emplace(chain[i], i);
+				if (chain[i]) {
+					chainIndex.emplace(chain[i].value, i);
 				}
 			}
 		}
@@ -696,8 +698,8 @@ namespace MOON {
 			}
 			// Read back what the row was made with, never the actor: a plain actor (an
 			// imported model, a light) has no feature here and keeps its place.
-			auto* feature = static_cast<Feature*>(item->data(kFeatureRole).value<void*>());
-			if (feature == nullptr) {
+			const qulonglong feature = item->data(kFeatureRole).toULongLong();
+			if (feature == 0) {
 				continue;
 			}
 			const auto known = chainIndex.find(feature);
@@ -827,15 +829,17 @@ namespace MOON {
 		item->setData(QVariant::fromValue(entity.getId()), Qt::UserRole);
 		// The feature is asked by entity (feature/FeatureOps.h), which is what a row can ask
 		// after the feature itself stops being an actor.
-		Feature* feature = FeatureOps::FeatureOfEntity(entity);
-		if (feature != nullptr) {
-			item->setData(QVariant::fromValue(static_cast<void*>(feature)), kFeatureRole);
+		const FeatureRef feature = FeatureOps::FeatureOfEntity(entity);
+		if (feature) {
+			item->setData(
+				QVariant::fromValue<qulonglong>(feature.GetHandle().value),
+				kFeatureRole);
 		}
 		// Whether this row carries a name of its own (see flags()): the actor is alive
 		// here, and the answer is kept on the item so that painting a row never has to
 		// follow the pointer again - a row can outlive the actor it stands for.
 		item->setData(
-			feature != nullptr || tag == "Body",
+			static_cast<bool>(feature) || tag == "Body",
 			kRenamableRole
 		);
 		return item;
@@ -1024,14 +1028,20 @@ namespace MOON {
 					}
 					body->SetName(wanted);
 				}
-				else if (Feature* feature = FeatureOps::FeatureOfEntity(entity)) {
+				else if (FeatureRef feature = FeatureOps::FeatureOfEntity(entity)) {
 					// The name has to stay unique inside the body: the tree shows it, and a
 					// document finds a feature by name when it puts back what the eye
 					// switched off.
-					if (FeatureBody* body = feature->getBody()) {
-						for (Feature* other : body->getFeatures()) {
-							if (other != nullptr && other != feature
-								&& other->GetName() == wanted) {
+					for (FeatureBody* body : FeatureBody::All()) {
+						if (body == nullptr) {
+							continue;
+						}
+						for (Geometry::FeatureHandle other
+							: body->getFeatureHandles()) {
+							if (other == feature.GetHandle()) {
+								continue;
+							}
+							if (FeatureOps::FeatureName(FeatureRef(other)) == wanted) {
 								CORE_WARN(
 									"[TreeView] '{0}' is already the name of another feature "
 									"of this body; the name was not changed",
@@ -1042,7 +1052,7 @@ namespace MOON {
 					}
 					// By entity (feature/FeatureOps.h), like the read side: the name is the
 					// scene's row, so a feature that stops being an actor keeps working.
-					FeatureOps::SetFeatureName(*feature, wanted);
+					FeatureOps::SetFeatureName(feature, wanted);
 				}
 				else {
 					return false;  // a row that has no name of its own

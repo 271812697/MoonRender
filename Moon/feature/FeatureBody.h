@@ -3,6 +3,8 @@
 #include <string>
 #include <vector>
 
+#include "core/geometry/GeometryHandles.h"
+#include "feature/FeatureRef.h"
 #include <Ecs/Entity.h>
 
 namespace Ecs { class Scene; }
@@ -22,6 +24,9 @@ namespace MOON {
 		static void SetActive(FeatureBody* p_body);
 		/** The body whose scene node is p_entity, or null. */
 		static FeatureBody* OfEntity(::Ecs::Entity p_entity);
+		/** The body that lists p_feature, or null. Membership is answered from the
+		 * frontend handle lists, never from a pointer stored in the backend model. */
+		static FeatureBody* Containing(Geometry::FeatureHandle p_feature);
 		/** A name for a new body of this scene, based on p_base: "Body", then "Body001",
 		 * "Body002" ... */
 		static std::string UniqueName(const std::string& p_base);
@@ -42,22 +47,27 @@ namespace MOON {
 		 * exists). */
 		::Ecs::Entity GetEntity() const { return m_entity; }
 		virtual ~FeatureBody();
-		void addFeature(Feature* feature);
-		bool removeFeature(Feature* feature);
-		void populateFeature(Feature* feature);
-		/** Rebuilds one feature - execute() and makeDone() - with nothing it throws
-		 * getting out. */
-		void rebuildFeature(Feature* feature);
-		Feature* getLastBaseFeature(Feature* feature);
-		bool setBaseFeatureFor(Feature* feature);
+		void addFeatureHandle(Geometry::FeatureHandle p_feature);
+		bool removeFeature(Geometry::FeatureHandle p_feature);
+		void populateFeature(FeatureRef p_feature);
+		/** The features of this body that depend on p_feature, directly or transitively, in
+		 * chain order. Used to record a RebuildDependents command. */
+		std::vector<Geometry::FeatureHandle> getDependentsToRebuild(
+			Geometry::FeatureHandle p_feature) const;
+		/** Rebuilds one feature's own chain (execute + refine + commit) with nothing it throws
+		 * getting out. Dependents are rebuilt through populateFeature()/RebuildDependents. */
+		void rebuildFeature(Geometry::FeatureHandle p_feature);
+		Geometry::FeatureHandle getLastBaseFeature(Geometry::FeatureHandle p_feature);
+		bool setBaseFeatureFor(FeatureRef p_feature);
 		/** Moves a feature to another place in the chain. The order of the list is the
 		 * chain; a move that would put a feature before something it is built from is
 		 * refused. */
-		bool moveFeature(Feature* feature, int p_index);
-		/** The features of the body, in the order they were created. */
-		const std::vector<Feature*>& getFeatures() const;
-		/** Puts a whole chain in place, without executing it. */
-		void setFeatures(const std::vector<Feature*>& p_features);
+		bool moveFeature(Geometry::FeatureHandle p_feature, int p_index);
+		/** The feature handles of the body, in the order they were created. This is what the
+		 * body actually stores; the model objects live in the backend FeatureStore. */
+		const std::vector<Geometry::FeatureHandle>& getFeatureHandles() const;
+		/** The body's chain as handle references. */
+		std::vector<FeatureRef> getFeatureRefs() const;
 	private:
 		std::string m_name;
 		/** The scene node of this body; the features are its children. */

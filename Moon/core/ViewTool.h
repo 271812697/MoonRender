@@ -2,6 +2,8 @@
 #include <vector>
 #include <string>
 #include <Ecs/Entity.h>
+#include "core/PickReference.h"
+#include "feature/FeatureRef.h"
 
 namespace Part {
     class TopoShape;
@@ -21,15 +23,18 @@ namespace MOON
         /** The entity of the last selection, null when nothing is selected (or it is gone). */
         static ::Ecs::Entity GetLatestSelectedEntity();
         static bool getSelectedTopoShape(std::vector<Part::TopoShape>&topo);
-        static Feature* getSelectedFeature();
-        static bool getSelectedBasedFeature(Feature*& f, std::vector<std::string>& subValues);
+        /** The picked topology leaf as a feature reference (entity + owner feature + sub-shape
+         * name). Pure scene/ECS lookup: it never asks the geometry thread for a shape. */
+        static bool getSelectedPickReference(PickReference& p_out);
+        static FeatureRef getSelectedFeature();
+        static bool getSelectedBasedFeature(FeatureRef& f, std::vector<std::string>& subValues);
         /** Resolves one entity of the scene to the feature that owns it plus the
          * reference of the sub-shape it stands for ("Edge_3", "Face_1", ...).
          * The topology leaves (the Face_ and Edge_ entities) live at an arbitrary
          * depth below the feature, so the whole parent chain is walked. */
         static bool GetEntityBasedFeature(
             ::Ecs::Entity entity,
-            Feature*& f,
+            FeatureRef& f,
             std::string& subValue);
         /** Creates the actor a bare shape is drawn through and answers with its entity. */
         static ::Ecs::Entity CreateTopoEntity(const Part::TopoShape& topo,const char* name=nullptr);

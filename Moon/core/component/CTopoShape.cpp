@@ -341,51 +341,64 @@ namespace Core::ECS::Components
 
 	Part::TopoShape& CTopoShape::GetTopoShape()
 	{
-		// A feature entity's shape is owned by the Feature; the presentation only reads it.
-		// An entity without a Feature (a preview or another loose shape) uses its own copy.
-		if (MOON::Feature* feature
-			= ::MOON::EcsContext::Instance().GetFeatureManager().Find(m_entity)) {
-			return feature->GetTopoShape();
+		// The presentation's own copy is used by previews and other loose shapes; a feature
+		// entity's shape lives in the backend Feature and is read through GetShapeCopy().
+		return m_looseShape;
+	}
+
+	Part::TopoShape CTopoShape::GetShapeCopy()
+	{
+		const MOON::Geometry::FeatureHandle handle
+			= ::MOON::EcsContext::Instance().GetFeatureManager().FindHandle(m_entity);
+		if (handle) {
+			MOON::GeometryService& geometry = MOON::GeometryService::Get();
+			return geometry.TakeShape(geometry.GetFeatureShape(handle));
 		}
 		return m_looseShape;
 	}
 
     Part::TopoShape CTopoShape::GetTopoFace(int childFaceId)
     {
+        const Part::TopoShape shape = GetShapeCopy();
         if (MOON::GeometryService::Get().IsRunning()
             && !MOON::GeometryService::Get().IsGeometryThread())
         {
-            return MOON::GeometryService::Get().QuerySubShape(
-                GetTopoShape().getShape(), static_cast<int32_t>(TopAbs_FACE),
-                childFaceId + 1);
+            return MOON::GeometryService::Get().TakeShape(
+                MOON::GeometryService::Get().QuerySubShape(
+                    shape.getShape(), static_cast<int32_t>(TopAbs_FACE),
+                    childFaceId + 1));
         }
-        return GetTopoShape().getSubTopoShape(TopAbs_FACE, childFaceId + 1);
+        return shape.getSubTopoShape(TopAbs_FACE, childFaceId + 1);
     }
 
     Part::TopoShape CTopoShape::GetTopoEdge(int childFaceId)
     {
+        const Part::TopoShape shape = GetShapeCopy();
         if (MOON::GeometryService::Get().IsRunning()
             && !MOON::GeometryService::Get().IsGeometryThread())
         {
-            return MOON::GeometryService::Get().QuerySubShape(
-                GetTopoShape().getShape(), static_cast<int32_t>(TopAbs_EDGE),
-                childFaceId + 1);
+            return MOON::GeometryService::Get().TakeShape(
+                MOON::GeometryService::Get().QuerySubShape(
+                    shape.getShape(), static_cast<int32_t>(TopAbs_EDGE),
+                    childFaceId + 1));
         }
-        return GetTopoShape().getSubTopoShape(TopAbs_EDGE, childFaceId + 1);
+        return shape.getSubTopoShape(TopAbs_EDGE, childFaceId + 1);
     }
 
     Part::TopoShape CTopoShape::GetTopoVertex(int childVertexId)
     {
         // Same enumeration the vertex batch is built with (TopExp::MapShapes), so
         // the index of a "Vertex_<i>" leaf is the index used here.
+        const Part::TopoShape shape = GetShapeCopy();
         if (MOON::GeometryService::Get().IsRunning()
             && !MOON::GeometryService::Get().IsGeometryThread())
         {
-            return MOON::GeometryService::Get().QuerySubShape(
-                GetTopoShape().getShape(), static_cast<int32_t>(TopAbs_VERTEX),
-                childVertexId + 1);
+            return MOON::GeometryService::Get().TakeShape(
+                MOON::GeometryService::Get().QuerySubShape(
+                    shape.getShape(), static_cast<int32_t>(TopAbs_VERTEX),
+                    childVertexId + 1));
         }
-        return GetTopoShape().getSubTopoShape(TopAbs_VERTEX, childVertexId + 1);
+        return shape.getSubTopoShape(TopAbs_VERTEX, childVertexId + 1);
     }
 
     void CTopoShape::hoverChild(int childId)

@@ -26,8 +26,12 @@
 
 namespace MOON
 {
-	class SketcherObj;
 	class FeatureBody;
+
+	namespace Geometry
+	{
+		class FeatureStore;
+	}
 
 	/** The pose of a feature, as a value. It is a cache of the entity's transform rows filled
 	 * by the external FeatureEntity bridge; the feature classes only read it (DatumPlane and
@@ -107,9 +111,6 @@ namespace MOON
 		{
 			m_referenceNames = p_names;
 		}
-		FeatureBody* getBody() { return m_body; }
-		const FeatureBody* getBody() const { return m_body; }
-		void forgetBody();
 
 		// ---- the shape ---------------------------------------------------------------
 		// The feature owns its Part::TopoShape. execute() may rewrite it as often as a task
@@ -135,20 +136,13 @@ namespace MOON
 		virtual bool isRefineActive() const { return true; }
 		void refineResultShape();
 
-		SketcherObj* findBaseSketch();
 		virtual Part::TopoShape getToolShape();
 		virtual bool isToolSubtractive() const { return false; }
-		/** Commits a computed result: refines the shape, notifies the external shape-commit
-		 * observer (the asynchronous display discretizer), then rebuilds what depends on it.
-		 * No mesh/topology-entity work happens here. */
+		/** Commits a computed result through the composable feature-chain commands: refines the
+		 * shape, commits it (the geometry backend hands the committed shape to the display
+		 * side), then rebuilds the body's dependent features. No mesh/topology-entity work
+		 * happens here. */
 		void makeDone();
-
-		/** Called by makeDone() after refining the result shape. It lets the external
-		 * presentation start its asynchronous work without Feature knowing about entities,
-		 * scenes or rendering. May be called from a worker thread; the observer is responsible
-		 * for taking its scene lock before it touches ECS/scene state. */
-		using ShapeCommitCallback = void(*)(Feature&);
-		static void SetShapeCommitCallback(ShapeCommitCallback p_callback);
 
 		/** The feature's pose cache, filled by the external bridge. */
 		FeatureTransform transform;
@@ -157,11 +151,12 @@ namespace MOON
 		Part::TopoShape resolveBaseSubShape(int p_index);
 
 		Feature* m_baseFeature = nullptr;
-		FeatureBody* m_body = nullptr;
 		std::vector<std::string> subValues;
 		std::vector<std::vector<std::string>> m_referenceNames;
 
 	private:
+		friend class Geometry::FeatureStore;
+
 		std::string m_name;
 		std::string m_tag;
 		Geometry::FeatureHandle m_geometryHandle;

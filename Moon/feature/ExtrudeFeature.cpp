@@ -5,7 +5,6 @@
 #include "TopoShape.h"
 #include "ExtrudeFeature.h"
 #include "SketcherFeature.h"
-#include "Sketcher/SketcherObj.h"
 #include "core/log.h"
 #include "feature/SubShapeRef.h"
 #include "App/ExtrusionHelper.h"

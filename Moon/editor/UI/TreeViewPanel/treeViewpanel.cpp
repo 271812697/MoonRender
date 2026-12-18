@@ -204,8 +204,8 @@ namespace MOON {
 				// Only a feature has something to open: the row's entity is resolved back to
 				// the feature by entity (feature/FeatureOps.h), and the task panel takes it
 				// from there.
-				if (Feature* feature = FeatureOps::FeatureOfEntity(EntityOf(index))) {
-					emit selectFeature(feature);
+				if (FeatureRef feature = FeatureOps::FeatureOfEntity(EntityOf(index))) {
+					emit selectFeature(feature.GetGeometryHandle().value);
 				}
 			});
 	}
@@ -369,9 +369,9 @@ namespace MOON {
 		// row below it (a face, an edge, a render anchor) reaches it through its parents.
 		// Renaming from any of them renames that feature, which is what is meant by it.
 		// All of it by entity (feature/FeatureOps.h), not by "is this actor a feature".
-		Feature* named = FeatureOps::FeatureOfEntity(EntityOf(index));
+		FeatureRef named = FeatureOps::FeatureOfEntity(EntityOf(index));
 		for (::Ecs::Entity parent = ParentOf(clicked);
-			!parent.isNull() && named == nullptr;
+			!parent.isNull() && !named;
 			parent = ParentOf(parent)) {
 			named = FeatureOps::FeatureOfEntity(parent);
 		}
@@ -382,7 +382,7 @@ namespace MOON {
 		// A feature and a body both carry a name of their own - it is what the tree shows
 		// and what a document writes down - so either can be renamed here.
 		QAction* rename = menu.addAction(QString());
-		rename->setEnabled(named != nullptr || clickedBody != nullptr);
+		rename->setEnabled(static_cast<bool>(named) || clickedBody != nullptr);
 		// A body can be copied and pasted: the copy is a body of its own, with every
 		// feature of the one it came from built again and its links landing on the copies
 		// (see MoonDocument::copyBody / pasteBody).
@@ -405,16 +405,19 @@ namespace MOON {
 		// appended after something it should have come before is moved up or down here
 		// (see FeatureBody::moveFeature - a move that would put a feature above what it
 		// is built from is refused, and says why).
-		Feature* feature = FeatureOps::FeatureOfEntity(EntityOf(index));
+		FeatureRef feature = FeatureOps::FeatureOfEntity(EntityOf(index));
 		// The chain a feature is moved in is the one of its own body, not of whatever
 		// body happens to be active.
-		FeatureBody* body = feature != nullptr && feature->getBody() != nullptr
-			? feature->getBody()
-			: FeatureBody::Active();
-		const std::vector<Feature*>& chain = body->getFeatures();
+		FeatureBody* body = feature
+			? FeatureBody::Containing(feature.GetGeometryHandle())
+			: nullptr;
+		if (body == nullptr) {
+			body = FeatureBody::Active();
+		}
+		const std::vector<Geometry::FeatureHandle>& chain = body->getFeatureHandles();
 		int chainIndex = -1;
 		for (int i = 0; i < static_cast<int>(chain.size()); ++i) {
-			if (chain[i] == feature) {
+			if (chain[i] == feature.GetGeometryHandle()) {
 				chainIndex = i;
 				break;
 			}
@@ -453,8 +456,8 @@ namespace MOON {
 			// The row is named by its entity - a feature is an entity and its rows, not the
 			// actor a row might be drawn through (see EntityTreeModel::setData).
 			::Ecs::Entity renameTarget;
-			if (named != nullptr) {
-				renameTarget = FeatureEntity::EntityOf(*named);
+			if (named) {
+				renameTarget = FeatureEntity::EntityOf(named);
 			}
 			else if (clickedBody != nullptr && !clickedBody->GetEntity().isNull()) {
 				renameTarget = clickedBody->GetEntity();
@@ -486,14 +489,14 @@ namespace MOON {
 			deleteEntity(clicked);
 			return;
 		}
-		if (feature == nullptr || chainIndex < 0) {
+		if (!feature || chainIndex < 0) {
 			return;
 		}
 		if (chosen == moveUp) {
-			body->moveFeature(feature, chainIndex - 1);
+			body->moveFeature(feature.GetGeometryHandle(), chainIndex - 1);
 		}
 		else if (chosen == moveDown) {
-			body->moveFeature(feature, chainIndex + 1);
+			body->moveFeature(feature.GetGeometryHandle(), chainIndex + 1);
 		}
 	}
 	bool TreeViewPanel::canDeleteEntity(::Ecs::Entity p_entity) const
@@ -546,7 +549,7 @@ namespace MOON {
 			return;
 		}
 		const ::Ecs::Entity entity = p_entity;
-		if (Feature* feature = FeatureOps::FeatureOfEntity(entity)) {
+		if (FeatureRef feature = FeatureOps::FeatureOfEntity(entity)) {
 			deleteFeatureChain(feature);
 			return;
 		}
@@ -562,31 +565,34 @@ namespace MOON {
 		}
 		refreshSelectionAfterRemoval();
 	}
-	void TreeViewPanel::deleteFeatureChain(Feature* p_feature)
+	void TreeViewPanel::deleteFeatureChain(FeatureRef p_feature)
 	{
 		// The body this chain belongs to, taken before anything is deleted: the features
 		// of the chain go away below, and a feature that is gone cannot be asked for its
 		// body any more.
-		FeatureBody* body = p_feature != nullptr && p_feature->getBody() != nullptr
-			? p_feature->getBody()
-			: FeatureBody::Active();
+		FeatureBody* body = p_feature
+			? FeatureBody::Containing(p_feature.GetGeometryHandle())
+			: nullptr;
+		if (body == nullptr) {
+			body = FeatureBody::Active();
+		}
 		// The body is a chain: every feature listed after this one was built on it,
 		// directly or through the ones in between, so it goes with it.
 		const auto fromFeatureOnwards = [p_feature, body]() {
-			std::vector<Feature*> chain;
+			std::vector<FeatureRef> chain;
 			bool reached = false;
-			for (Feature* feature : body->getFeatures()) {
-				if (feature == p_feature) {
+			for (Geometry::FeatureHandle handle : body->getFeatureHandles()) {
+				if (handle == p_feature.GetGeometryHandle()) {
 					reached = true;
 				}
 				if (reached) {
-					chain.push_back(feature);
+					chain.push_back(FeatureRef(handle));
 				}
 			}
 			return chain;
 			};
 
-		std::vector<Feature*> victims = fromFeatureOnwards();
+		std::vector<FeatureRef> victims = fromFeatureOnwards();
 		if (victims.empty()) {
 			return;
 		}
@@ -594,8 +600,8 @@ namespace MOON {
 		// of a feature that was never committed deletes that feature - so the chain is
 		// read again afterwards.
 		auto& taskPanel = GetService(TaskViewWidget);
-		Feature* editing = taskPanel.editingFeature();
-		if (editing != nullptr
+		FeatureRef editing = taskPanel.editingFeature();
+		if (editing
 			&& std::find(victims.begin(), victims.end(), editing) != victims.end()) {
 			taskPanel.clickCancel();
 			victims = fromFeatureOnwards();
@@ -603,32 +609,29 @@ namespace MOON {
 				return;
 			}
 		}
-		for (Feature* feature : victims) {
+		for (FeatureRef feature : victims) {
 			// The drawing tools and the sketch panel reach a sketch through the
 			// manager, which would be left with a pointer to something that is gone.
-			if (MOON::FeatureOps::IsType(*feature, "SketcherFeature")) {
+			if (MOON::FeatureOps::IsType(feature, "SketcherFeature")) {
 				SketcherObjManager::instance().removeSketcherFeature(feature);
 			}
-		}
-		for (Feature* feature : victims) {
-			FeatureEntity::RemoveFromScene(*feature);
 		}
 		// From the top of the chain down, so a feature never outlives the one it was
 		// built on.
 		for (int i = static_cast<int>(victims.size()) - 1; i >= 0; --i) {
-			delete victims[i];
+			FeatureEntity::Destroy(victims[i]);
 		}
 		// What is left below was hidden when the features above it were built, so the
 		// new top of the chain takes their place: without this the body would simply
 		// disappear from the viewport with the features that just went.
-		const std::vector<Feature*>& remaining = body->getFeatures();
+		const std::vector<FeatureRef> remaining = body->getFeatureRefs();
 		if (!remaining.empty()) {
-			Feature* tip = remaining.back();
-			for (Feature* feature : remaining) {
+			FeatureRef tip = remaining.back();
+			for (FeatureRef feature : remaining) {
 				const bool visible = feature == tip;
-				if (FeatureEntity::IsActive(*feature) != visible) {
-					FeatureEntity::SetActive(*feature, visible);
-					GetTreeViewSync.Update(FeatureEntity::EntityOf(*feature));
+				if (FeatureEntity::IsActive(feature) != visible) {
+					FeatureEntity::SetActive(feature, visible);
+					GetTreeViewSync.Update(FeatureEntity::EntityOf(feature));
 				}
 			}
 		}

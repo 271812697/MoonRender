@@ -4,7 +4,6 @@
 #include "TopoShapeOpCode.h"
 #include "ElementNamingUtils.h"
 #include "TransformHelper.h"
-#include "Sketcher/SketcherObj.h"
 #include "core/log.h"
 
 #include <algorithm>
@@ -33,40 +32,6 @@ namespace MOON
 	{
 	}
 
-	bool PolarPatternFeature::applySketchAxis(int p_axis)
-	{
-		SketcherObj* sketch = findBaseSketch();
-		if (sketch == nullptr) {
-			return false;
-		}
-
-		const Base::Vector3d origin = sketch->getPlaneOrigin();
-		Base::Vector3d direction;
-		switch (p_axis) {
-			case AxisSketchX:
-				direction = sketch->getPlaneXAxis();
-				break;
-			case AxisSketchY:
-				direction = sketch->getPlaneYAxis();
-				break;
-			default: {
-				double normal[3] = {0.0, 0.0, 1.0};
-				sketch->getPlaneNormal(normal);
-				direction = Base::Vector3d(normal[0], normal[1], normal[2]);
-				break;
-			}
-		}
-		if (direction.Length() < Precision::Confusion()) {
-			return false;
-		}
-
-		axis = gp_Ax1(
-			gp_Pnt(origin.x, origin.y, origin.z),
-			gp_Dir(direction.x, direction.y, direction.z));
-		axisType = p_axis;
-		return true;
-	}
-
 	bool PolarPatternFeature::execute()
 	{
 		try {
@@ -76,13 +41,6 @@ namespace MOON
 					"[PolarPattern] {0}: there is no shape below it to pattern",
 					GetName());
 				return false;
-			}
-
-			// The axis belongs to the sketch the body was built from, so it is read
-			// again here instead of being trusted from the last time the panel set
-			// it: moving that sketch has to move the pivot with it.
-			if (axisType != AxisPickedEdge) {
-				applySketchAxis(axisType);
 			}
 
 			gp_Ax1 rotationAxis = axis;

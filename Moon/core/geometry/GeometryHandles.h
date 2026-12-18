@@ -21,10 +21,8 @@ namespace MOON::Geometry
 	};
 
 	struct FeatureTag {};
-	struct SketchTag {};
 	struct ResultTag {};
 
 	using FeatureHandle = TypedHandle<FeatureTag>;
-	using SketchHandle = TypedHandle<SketchTag>;
 	using GeometryResultHandle = TypedHandle<ResultTag>;
 }

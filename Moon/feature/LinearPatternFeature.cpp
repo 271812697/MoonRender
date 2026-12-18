@@ -3,7 +3,6 @@
 #include "TopoShape.h"
 #include "ElementNamingUtils.h"
 #include "TransformHelper.h"
-#include "Sketcher/SketcherObj.h"
 #include "core/log.h"
 
 #include <algorithm>
@@ -25,44 +24,6 @@ namespace MOON
 	{
 	}
 
-	bool LinearPatternFeature::applySketchDirection(int p_direction, int p_axis)
-	{
-		SketcherObj* sketch = findBaseSketch();
-		if (sketch == nullptr) {
-			return false;
-		}
-
-		Base::Vector3d axis;
-		switch (p_axis) {
-			case DirectionSketchX:
-				axis = sketch->getPlaneXAxis();
-				break;
-			case DirectionSketchY:
-				axis = sketch->getPlaneYAxis();
-				break;
-			default: {
-				double normal[3] = {0.0, 0.0, 1.0};
-				sketch->getPlaneNormal(normal);
-				axis = Base::Vector3d(normal[0], normal[1], normal[2]);
-				break;
-			}
-		}
-		if (axis.Length() < Precision::Confusion()) {
-			return false;
-		}
-
-		const gp_Dir dir(axis.x, axis.y, axis.z);
-		if (p_direction == 2) {
-			direction2 = dir;
-			directionType2 = p_axis;
-		}
-		else {
-			direction = dir;
-			directionType = p_axis;
-		}
-		return true;
-	}
-
 	bool LinearPatternFeature::execute()
 	{
 		try {
@@ -72,16 +33,6 @@ namespace MOON
 					"[LinearPattern] {0}: there is no shape below it to pattern",
 					GetName());
 				return false;
-			}
-
-			// The directions belong to the sketch the body was built from, so they are
-			// read again here instead of being trusted from the last time the panel set
-			// them: turning that sketch has to turn the pattern with it.
-			if (directionType != DirectionPickedEdge) {
-				applySketchDirection(1, directionType);
-			}
-			if (directionType2 != DirectionPickedEdge) {
-				applySketchDirection(2, directionType2);
 			}
 
 			const int count1 = std::max(occurrences, 1);

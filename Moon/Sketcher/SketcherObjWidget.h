@@ -336,4 +336,3 @@ namespace MOON {
 		std::chrono::steady_clock::time_point m_lastLabelClickTime;
 	};
 }
-

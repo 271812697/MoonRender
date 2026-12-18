@@ -1,4 +1,5 @@
-#pragma once
+﻿#pragma once
+#include "feature/FeatureRef.h"
 #include "editor/UI/TaskPanel/ParamTaskDialog.h"
 #include "editor/UI/TaskPanel/ShapeHelper.h"
 #include <vector>
@@ -26,7 +27,7 @@ namespace MOON
 		explicit LoftTask(
 			QWidget* parent = nullptr,
 			int p_addSubType = 0,
-			Feature* p_feature = nullptr);
+			FeatureRef p_feature = nullptr);
 		virtual ~LoftTask() override;
 
 		virtual QVariant getParamValue(const QString& propertyName) override;
@@ -38,8 +39,8 @@ namespace MOON
 	protected:
 		/** A face picked in the viewport is a section of the loft, taken as the
 		 * reference it was picked as; an edge is not used by a loft. */
-		virtual void onSelectFace(const std::vector<Part::TopoShape>& face) override;
-		virtual void onSelectEdge(const std::vector<Part::TopoShape>& edge) override;
+		virtual void onSelectFace(const PickReference& p_face) override;
+		virtual void onSelectEdge(const PickReference& p_edge) override;
 
 	private:
 		/** Takes the selected sketch as the profile. */

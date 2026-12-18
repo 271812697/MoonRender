@@ -2,6 +2,8 @@
 
 #include <Ecs/Entity.h>
 
+#include "feature/FeatureRef.h"
+
 #include <vector>
 
 namespace MOON
@@ -14,21 +16,18 @@ namespace MOON
 	 * (a pattern's originals, a loft's sections, a profile's sketch, a pipe's spine), so there
 	 * is no second copy to keep in step. The function remains as a no-op for source
 	 * compatibility. */
-	void MirrorLinks(Feature& p_feature);
-
-	/** The feature an entity names, resolved through the FeatureManager. */
-	Feature* ResolveLinkIn(Feature& p_owner, ::Ecs::Entity p_entity);
+	void MirrorLinks(FeatureRef p_feature);
 
 	/** The sections of a loft - the profile is not one of them; it is the profile link. */
-	std::vector<Feature*> GetSections(Feature& p_loft);
-	void SetSections(Feature& p_loft, const std::vector<Feature*>& p_sections);
+	std::vector<FeatureRef> GetSections(FeatureRef p_loft);
+	void SetSections(FeatureRef p_loft, const std::vector<FeatureRef>& p_sections);
 
 	/** The instances a transform feature repeats: a mirror's, a circular pattern's or a
 	 * linear one's. */
-	std::vector<Feature*> GetOriginals(Feature& p_feature);
-	void SetOriginals(Feature& p_feature, const std::vector<Feature*>& p_originals);
+	std::vector<FeatureRef> GetOriginals(FeatureRef p_feature);
+	void SetOriginals(FeatureRef p_feature, const std::vector<FeatureRef>& p_originals);
 
 	/** The profile link of a profile-based feature. */
-	Feature* GetProfile(Feature& p_feature);
-	void SetProfile(Feature& p_feature, Feature* p_profile);
+	FeatureRef GetProfile(FeatureRef p_feature);
+	void SetProfile(FeatureRef p_feature, FeatureRef p_profile);
 }

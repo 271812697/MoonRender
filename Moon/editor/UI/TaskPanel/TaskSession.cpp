@@ -1,4 +1,4 @@
-#include "editor/UI/TaskPanel/TaskSession.h"
+﻿#include "editor/UI/TaskPanel/TaskSession.h"
 
 #include "editor/UI/TaskPanel/FeatureInteraction.h"
 #include "editor/UI/TaskPanel/BaseTaskDialog.h"
@@ -27,7 +27,7 @@ namespace MOON
 	}
 
 	void TaskSession::Offer(std::unique_ptr<FeatureInteraction> p_interaction,
-		const Part::TopoShape& p_picked, PanelFactory p_panel)
+		const PickReference& p_picked, PanelFactory p_panel)
 	{
 		DropOffer();
 		if (!p_interaction)

@@ -118,8 +118,8 @@ namespace MOON {
             if (feature() == nullptr) {
                 return;
             }
-            feature()->setSubValues({});
-            feature()->setReferenceNames({});
+            FeatureOps::SetSubValues(feature(), {});
+            FeatureOps::SetReferenceNames(feature(), {});
             refreshReferenceRows();
             m_fillet->UpdatePreview();
         });
@@ -131,10 +131,10 @@ namespace MOON {
         delete mInternal;
     }
 
-    Feature* FilletTask::feature() const
-    {
-        return m_fillet != nullptr ? m_fillet->GetFillet() : nullptr;
-    }
+	FeatureRef FilletTask::feature() const
+	{
+		return m_fillet != nullptr ? m_fillet->GetFillet() : FeatureRef{};
+	}
 
     void FilletTask::refreshRadius()
     {
@@ -149,10 +149,12 @@ namespace MOON {
             return QVariant();
         }
         if (propertyName == "Fillet:Radius") {
-            return QVariant::fromValue(FeatureOps::FilletRadius(*feature()));
+            return QVariant::fromValue(m_fillet != nullptr
+                ? m_fillet->GetRadius()
+                : FeatureOps::FilletRadius(feature()));
         }
         else if (propertyName == "Fillet:Use ALL Edges") {
-            return QVariant::fromValue(FeatureOps::FilletUseAllEdges(*feature()));
+            return QVariant::fromValue(FeatureOps::FilletUseAllEdges(feature()));
         }
         return QVariant();
     }
@@ -168,7 +170,7 @@ namespace MOON {
             updatePreView = true;
         }
         else if (propertyName == "Fillet:Use ALL Edges") {
-            FeatureOps::SetFilletUseAllEdges(*feature(), value.value<bool>());
+            FeatureOps::SetFilletUseAllEdges(feature(), value.value<bool>());
             updatePreView = true;
         }
         if (updatePreView) {
@@ -195,9 +197,9 @@ namespace MOON {
         if (feature() == nullptr) {
             return;
         }
-        const std::vector<std::string>& references = feature()->getSubValues();
+        const std::vector<std::string>& references = FeatureOps::SubValues(feature());
         if (mInternal->edgeLabel != nullptr) {
-            if (FeatureOps::FilletUseAllEdges(*feature())) {
+            if (FeatureOps::FilletUseAllEdges(feature())) {
                 mInternal->edgeLabel->setText(tr("Edges: every edge of the shape below"));
             }
             else {
@@ -214,7 +216,7 @@ namespace MOON {
             // With "Use ALL Edges" the list is not what the fillet works from, so it is
             // shown but not something to add to or take from.
             mInternal->edgeList->setEnabled(
-                !FeatureOps::FilletUseAllEdges(*feature()) && !references.empty());
+                !FeatureOps::FilletUseAllEdges(feature()) && !references.empty());
         }
     }
 
@@ -223,28 +225,28 @@ namespace MOON {
         if (feature() == nullptr) {
             return;
         }
-        Feature& filletFeature = *feature();
-        Feature* base = nullptr;
+        FeatureRef filletFeature = feature();
+        FeatureRef base;
         std::vector<std::string> picked;
         if (!ViewTool::getSelectedBasedFeature(base, picked) || base == nullptr) {
             CORE_WARN(
                 "[Fillet] {0}: select the edge(s) in the viewport or in the tree first",
-                filletFeature.GetName());
+                FeatureOps::FeatureName(filletFeature));
             return;
         }
-        if (base != filletFeature.getBaseFeature()) {
+        if (FeatureRef(base) != FeatureOps::BaseFeature(filletFeature)) {
             // A fillet runs along edges of the one shape it is built on: an edge of
             // another feature is not something it could carry.
             CORE_WARN(
                 "[Fillet] {0}: the edges have to come from '{1}', the shape the fillet is "
                 "built on",
-                filletFeature.GetName(),
-                filletFeature.getBaseFeature() != nullptr
-                    ? filletFeature.getBaseFeature()->GetName()
+                FeatureOps::FeatureName(filletFeature),
+                FeatureOps::BaseFeature(filletFeature) != nullptr
+                    ? FeatureOps::FeatureName(FeatureOps::BaseFeature(filletFeature))
                     : "the shape below");
             return;
         }
-        std::vector<std::string> references = filletFeature.getSubValues();
+        std::vector<std::string> references = FeatureOps::SubValues(filletFeature);
         for (const std::string& reference : picked) {
             if (reference.rfind("Edge_", 0) != 0) {
                 continue;  // a fillet runs along edges; a face or a whole object is not one
@@ -253,15 +255,15 @@ namespace MOON {
                 references.push_back(reference);
             }
         }
-        if (references.size() == filletFeature.getSubValues().size()) {
+        if (references.size() == FeatureOps::SubValues(filletFeature).size()) {
             return;  // nothing new was selected
         }
         // The mapped names stay with their reference: the ones already there are kept,
         // the new edges start without any and are resolved - and named - on the next build.
-        std::vector<std::vector<std::string>> names = filletFeature.getReferenceNames();
+        std::vector<std::vector<std::string>> names = FeatureOps::ReferenceNames(filletFeature);
         names.resize(references.size());
-        filletFeature.setSubValues(references);
-        filletFeature.setReferenceNames(names);
+        FeatureOps::SetSubValues(filletFeature, references);
+        FeatureOps::SetReferenceNames(filletFeature, names);
         refreshReferenceRows();
         m_fillet->UpdatePreview();
     }
@@ -278,22 +280,22 @@ namespace MOON {
         if (dropped.empty()) {
             CORE_WARN(
                 "[Fillet] {0}: select the rows to remove in the list first",
-                feature()->GetName());
+                FeatureOps::FeatureName(feature()));
             return;
         }
-        std::vector<std::vector<std::string>> names = feature()->getReferenceNames();
-        names.resize(feature()->getSubValues().size());
+        std::vector<std::vector<std::string>> names = FeatureOps::ReferenceNames(feature());
+        names.resize(FeatureOps::SubValues(feature()).size());
         std::vector<std::string> references;
         std::vector<std::vector<std::string>> keptNames;
-        for (int i = 0; i < static_cast<int>(feature()->getSubValues().size()); ++i) {
+        for (int i = 0; i < static_cast<int>(FeatureOps::SubValues(feature()).size()); ++i) {
             if (dropped.count(i) != 0) {
                 continue;  // this edge is what is being taken out
             }
-            references.push_back(feature()->getSubValues()[i]);
+            references.push_back(FeatureOps::SubValues(feature())[i]);
             keptNames.push_back(names[i]);
         }
-        feature()->setSubValues(references);
-        feature()->setReferenceNames(keptNames);
+        FeatureOps::SetSubValues(feature(), references);
+        FeatureOps::SetReferenceNames(feature(), keptNames);
         refreshReferenceRows();
         m_fillet->UpdatePreview();
     }

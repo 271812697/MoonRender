@@ -140,17 +140,18 @@ namespace MOON {
                 // dialog until OK hands it to the document (see dropUncommittedFeature).
                 isCreateFeature = true;
                 feature = SketcherObjManager::instance().CreateSketcherFeature();
-                //MOON::FeatureOps::SketcherObjectOf(*feature)->setActive(true);
+                // sketch->setActive(true);
 				self->setFeature(feature);
-                Feature* baseFeature = nullptr;
+                FeatureRef baseFeature;
                 std::vector<std::string>subValues;
                 ViewTool::getSelectedBasedFeature(baseFeature, subValues);
                 if (baseFeature) {
-                    feature->setBaseFeature(baseFeature);
-                    feature->setSubValues(subValues);
-                    Part::TopoShape face = feature->getBaseTopoFaceShape();
+                    FeatureOps::SetBaseFeature(feature, baseFeature);
+                    FeatureOps::SetSubValues(feature, subValues);
+                    Part::TopoShape face = FeatureOps::BaseTopoFaceShape(feature);
                     const Geometry::GeometryResult result
-                        = GeometryService::Get().QueryFacePlane(face.getShape());
+                        = GeometryService::Get().TakeResult(
+                            GeometryService::Get().QueryFacePlane(face.getShape()));
                     // A face that gives no plane keeps the fallback the default gp_Pln used
                     // to stand for: origin (0, 0, 0), +Z normal and +X/+Y in-plane axes.
                     SketcherPlane2D plane;
@@ -166,7 +167,7 @@ namespace MOON {
                         plane.xAxis = Base::Vector3d{ 1.0, 0.0, 0.0 };
                         plane.yAxis = Base::Vector3d{ 0.0, 1.0, 0.0 };
                     }
-                    MOON::FeatureOps::SketcherObjectOf(*feature)->setPlane(plane);
+                    sketchObject()->setPlane(plane);
                 }
                 else
                 {
@@ -225,16 +226,16 @@ namespace MOON {
             // forget this one before it is freed.
             SketcherObjManager::instance().removeSketcherFeature(feature);
             // The actor and, through the scene, the topology actors hanging under it.
-            // The feature body is handled by the destructor, which unlists the feature.
-            FeatureEntity::RemoveFromScene(*feature);
-            delete feature;
+            // FeatureEntity::Destroy also unlists it from the body and destroys the backend
+            // model object.
+            FeatureEntity::Destroy(feature);
             feature = nullptr;
             self->setFeature(nullptr);
         }
     private:
         friend SketchTaskDialog;
         SketchTaskDialog* self = nullptr;
-        Feature* feature = nullptr;
+        FeatureRef feature;
         SketchPlane* behaviour = nullptr;
         /** True when the feature above was created by this dialog, i.e. when the user
          * asked for a new sketch rather than opened an existing one. */
@@ -251,13 +252,19 @@ namespace MOON {
         SketcherObjWidget* ensureWidget()
         {
             if (!widget && feature != nullptr) {
-                widget = std::make_unique<SketcherObjWidget>(MOON::FeatureOps::SketcherObjectOf(*feature));
+                widget = std::make_unique<SketcherObjWidget>(sketchObject());
             }
             return widget.get();
         }
+        SketcherObj* sketchObject() const
+        {
+            return feature
+                ? SketcherObjManager::instance().GetSketchObject(feature)
+                : nullptr;
+        }
     };
 
-    SketchTaskDialog::SketchTaskDialog(QWidget* parent, Feature* feature)
+    SketchTaskDialog::SketchTaskDialog(QWidget* parent, FeatureRef feature)
         : ParamTaskDialog(parent),mInternal(new Internal(this)),ShapeHelper(feature)
     {
         PropertyComponent* sketchGroup = addGroupParam("Sketch");
@@ -360,7 +367,7 @@ namespace MOON {
                 group->addSubWidget(info);
 
                 auto refresh = [this, info]() {
-                    auto* object = mInternal->feature != nullptr ? MOON::FeatureOps::SketcherObjectOf(*mInternal->feature) : nullptr;
+                    auto* object = mInternal->feature != nullptr ? mInternal->sketchObject() : nullptr;
                     if (object == nullptr) {
                         return;
                     }
@@ -371,7 +378,7 @@ namespace MOON {
                 };
 
                 connect(rotate, &QPushButton::clicked, this, [this, refresh]() {
-                    auto* object = mInternal->feature != nullptr ? MOON::FeatureOps::SketcherObjectOf(*mInternal->feature) : nullptr;
+                    auto* object = mInternal->feature != nullptr ? mInternal->sketchObject() : nullptr;
                     if (object == nullptr) {
                         return;
                     }
@@ -416,13 +423,13 @@ namespace MOON {
         connect(mCurveList, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
             if (mInternal && mInternal->feature) {
                 const int geoId = item->data(Qt::UserRole).toInt();
-                MOON::FeatureOps::SketcherObjectOf(*mInternal->feature)->selectGeo(geoId);
+                mInternal->sketchObject()->selectGeo(geoId);
             }
         });
         connect(mCurveList, &QListWidget::itemEntered, this, [this](QListWidgetItem* item) {
             if (mInternal && mInternal->feature) {
                 const int geoId = item->data(Qt::UserRole).toInt();
-                MOON::FeatureOps::SketcherObjectOf(*mInternal->feature)->setPreselect(geoId);
+                mInternal->sketchObject()->setPreselect(geoId);
             }
         });
         refreshLists();
@@ -436,13 +443,13 @@ namespace MOON {
     QVariant SketchTaskDialog::getParamValue(const QString& propertyName)
     {
         if (propertyName == "Sketch:Draw Grid" && mInternal->feature) {
-            return QVariant::fromValue(MOON::FeatureOps::SketcherObjectOf(*mInternal->feature)->isDrawGrid());
+            return QVariant::fromValue(mInternal->sketchObject()->isDrawGrid());
         }
         if (propertyName == "Sketch:Snap To Grid" && mInternal->feature) {
-            return QVariant::fromValue(MOON::FeatureOps::SketcherObjectOf(*mInternal->feature)->isSnapToGrid());
+            return QVariant::fromValue(mInternal->sketchObject()->isSnapToGrid());
         }
         if (propertyName == "Sketch:Grid Target Px" && mInternal->feature) {
-            return QVariant::fromValue(MOON::FeatureOps::SketcherObjectOf(*mInternal->feature)->gridTargetPx());
+            return QVariant::fromValue(mInternal->sketchObject()->gridTargetPx());
         }
         if (mInternal && mInternal->feature) {
             const auto& opt = mInternal->ensureWidget()->drawOption();
@@ -498,13 +505,13 @@ namespace MOON {
     void SketchTaskDialog::setParamValue(const QString& propertyName, const QVariant& value)
     {
         if (propertyName == "Sketch:Draw Grid" && mInternal->feature) {
-            MOON::FeatureOps::SketcherObjectOf(*mInternal->feature)->setDrawGrid(value.value<bool>());
+            mInternal->sketchObject()->setDrawGrid(value.value<bool>());
         }
         if (propertyName == "Sketch:Snap To Grid" && mInternal->feature) {
-            MOON::FeatureOps::SketcherObjectOf(*mInternal->feature)->setSnapToGrid(value.value<bool>());
+            mInternal->sketchObject()->setSnapToGrid(value.value<bool>());
         }
         if (propertyName == "Sketch:Grid Target Px" && mInternal->feature) {
-            MOON::FeatureOps::SketcherObjectOf(*mInternal->feature)->setGridTargetPx(value.toFloat());
+            mInternal->sketchObject()->setGridTargetPx(value.toFloat());
         }
         if (mInternal && mInternal->feature) {
             auto& opt = mInternal->ensureWidget()->drawOption();
@@ -567,8 +574,10 @@ namespace MOON {
         // through FeatureOps::Execute; this was the one place that still called the virtual, and
         // the sketch was never built - the committed shape stayed empty, so nothing was drawn and
         // the topology tree had no leaves.
-        MOON::FeatureOps::Execute(*mInternal->feature);
-        mInternal->feature->makeDone();
+        SketcherObjManager::instance().CommitFeatureShape(mInternal->feature);
+        SketcherObjManager::instance().RefreshSketchDerivedFeatures(
+            mInternal->feature);
+        MOON::FeatureOps::ExecuteAndMakeDoneAsync(mInternal->feature);
         // The document owns the sketch from here on - it is in the body and in the
         // tree - so closing the panel must not drop it (see dropUncommittedFeature).
         mInternal->committed = true;
@@ -586,7 +595,7 @@ namespace MOON {
     void SketchTaskDialog::onSelectPlane()
     {
         if (mInternal->behaviour) {
-            MOON::FeatureOps::SketcherObjectOf(*mInternal->feature)->setPlane(mInternal->behaviour->getSelectPlane());
+            mInternal->sketchObject()->setPlane(mInternal->behaviour->getSelectPlane());
         }
     }
     void SketchTaskDialog::refreshLists()
@@ -595,7 +604,7 @@ namespace MOON {
             || !mExternalList) {
             return;
         }
-        SketcherObj* obj = MOON::FeatureOps::SketcherObjectOf(*mInternal->feature);
+        SketcherObj* obj = mInternal->sketchObject();
         if (!obj) {
             return;
         }
@@ -805,7 +814,7 @@ namespace MOON {
                         // Opened at the cursor: the request position is in the row's own
                         // coordinates, and the row is rebuilt whenever the list changes.
                         if (menu.exec(QCursor::pos()) == remove) {
-                            MOON::FeatureOps::SketcherObjectOf(*mInternal->feature)->removeConstraint(userData);
+                            mInternal->sketchObject()->removeConstraint(userData);
                             mListCache.clear();
                             refreshLists();
                         }
@@ -969,7 +978,7 @@ namespace MOON {
         if (!mInternal || !mInternal->feature || !mCurveList) {
             return;
         }
-        SketcherObj* obj = MOON::FeatureOps::SketcherObjectOf(*mInternal->feature);
+        SketcherObj* obj = mInternal->sketchObject();
         if (!obj) {
             return;
         }
@@ -1007,7 +1016,7 @@ namespace MOON {
             mCurveHoverRow = row;
             row->setStyleSheet("background-color: #cfe2f5;");
             if (mInternal && mInternal->feature) {
-                MOON::FeatureOps::SketcherObjectOf(*mInternal->feature)->setPreselect(geoId);
+                mInternal->sketchObject()->setPreselect(geoId);
             }
         }
         else if (mCurveHoverRow == row) {

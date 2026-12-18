@@ -1,6 +1,8 @@
-#pragma once
+﻿#pragma once
+#include "feature/FeatureRef.h"
 #include "editor/UI/TaskPanel/ParamTaskDialog.h"
 #include "editor/UI/TaskPanel/ShapeHelper.h"
+#include "editor/UI/TaskPanel/GeometryResultCallbacks.h"
 #include "feature/TransformMode.h"
 #include <vector>
 namespace MOON {
@@ -11,7 +13,7 @@ namespace MOON {
 		explicit PolarPatternTask(
 			QWidget* parent = nullptr,
 			TransformMode mode = TransformMode::Feature,
-			Feature* feature = nullptr
+			FeatureRef feature = nullptr
 		);
 		virtual ~PolarPatternTask()override;
 		
@@ -22,12 +24,13 @@ namespace MOON {
 		virtual void clickCancel() override;
 	protected:
 		/** The edge picked for the "Select Edge" axis. */
-		virtual void onSelectEdge(const std::vector<Part::TopoShape>& edge)override;
+		virtual void onSelectEdge(const PickReference& p_edge) override;
 	private:
 		/** Draws the preview again, picking the preview material that fits what the
 		 * pattern does to the shape below it. */
 		void refreshPreview();
 		class Internal;
 		Internal* mInternal = nullptr;
+		GeometryQuerySubscription m_pickQuery;
 	};
 }

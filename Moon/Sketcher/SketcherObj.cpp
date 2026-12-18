@@ -3,7 +3,6 @@
 #include "Geometry.h"
 
 #include "base/Tools.h"
-#include "core/geometry/GeometryService.h"
 #include "core/log.h"
 #include "core/TopoNameDebug.h"
 
@@ -131,7 +130,6 @@ namespace MOON {
         // the origin or one of the axes, without the user having to bring them in as
         // external geometry first (see ensureAxisGeometry).
         ensureAxisGeometry();
-        m_geometryHandle = GeometryService::Get().BindSketch(*this);
     }
 
     void SketcherObj::ensureAxisGeometry()
@@ -176,8 +174,6 @@ namespace MOON {
     }
     SketcherObj::~SketcherObj()
     {
-        GeometryService::Get().UnbindSketch(m_geometryHandle);
-        m_geometryHandle = {};
         for (Sketcher::Constraint* c : mConstraintList) {
             delete c;
         }
@@ -185,18 +181,10 @@ namespace MOON {
     }
     void SketcherObj::makeDone()
     {
-        // Building the wire/face is OCCT shape work: it goes through the sketch's geometry
-        // handle to the geometry backend. The backend calls makeDone() again on its own thread,
-        // which takes the inline branch below.
-        if (GeometryService::Get().IsRunning() && !GeometryService::Get().IsGeometryThread())
-        {
-            GeometryService::Get().BuildSketch(m_geometryHandle);
-            return;
-        }
-        BuildShapesOnGeometryThread();
+        BuildShapes();
     }
 
-    void SketcherObj::BuildShapesOnGeometryThread()
+    void SketcherObj::BuildShapes()
     {
         doneWireShape = toShape();
         doneFaceShape = Part::TopoShape();
