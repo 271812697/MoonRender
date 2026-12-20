@@ -28,7 +28,8 @@ namespace Rendering::HAL
 		*/
 		TShaderProgram(BackendConstructionTag);
 
-		/** Does not touch GL: the program is deleted by Backend::Records::DestroyProgram. */
+/** Does not touch GL: the program is freed by OpenGLDriver::DestroyProgramObject where the
+ * context is. */
 		~TShaderProgram() = default;
 
 		/** Compiles and links the stages, then reflects the program's uniforms.

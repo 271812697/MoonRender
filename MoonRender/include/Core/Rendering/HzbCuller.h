@@ -58,11 +58,12 @@ namespace Core::Rendering
 		struct InstanceKey
 		{
 			const ::Rendering::Resources::Mesh* mesh = nullptr;
-			int64_t actorID = 0;
+			/// The instance's entity (the BVH's MeshInstance carries one).
+			Ecs::Entity entity;
 
 			bool operator==(const InstanceKey& p_other) const
 			{
-				return mesh == p_other.mesh && actorID == p_other.actorID;
+				return mesh == p_other.mesh && entity == p_other.entity;
 			}
 		};
 
@@ -71,8 +72,8 @@ namespace Core::Rendering
 			size_t operator()(const InstanceKey& p_key) const
 			{
 				const size_t meshHash = std::hash<const void*>{}(p_key.mesh);
-				const size_t actorHash = std::hash<int64_t>{}(p_key.actorID);
-				return meshHash ^ (actorHash + 0x9e3779b97f4a7c15ULL + (meshHash << 6) + (meshHash >> 2));
+				const size_t entityHash = std::hash<uint32_t>{}(p_key.entity.getId());
+				return meshHash ^ (entityHash + 0x9e3779b97f4a7c15ULL + (meshHash << 6) + (meshHash >> 2));
 			}
 		};
 
@@ -96,7 +97,7 @@ namespace Core::Rendering
 		 */
 		bool IsOccluded(
 			const ::Rendering::Resources::Mesh* p_mesh,
-			int64_t p_actorID
+			Ecs::Entity p_entity
 		) const;
 
 		const HzbStats& GetStats() const { return m_stats; }

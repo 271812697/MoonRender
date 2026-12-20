@@ -5,12 +5,12 @@
 #include <Rendering/Overlay/Im2D.h>
 #include <Rendering/Overlay/Im2DFont.h>
 #include "Sketcher/SketcherObjManager.h"
+#include "feature/FeatureOps.h"
 #include "Sketcher/SketcherObj.h"
 #include "Interactive/SketchPicking.h"
 #include <ThirdParty/imgui/imgui/imgui.h>
 #include "renderer/SceneView.h"
 #include "Sketcher/SketcheTool2D.h"
-#include "feature/SketcherFeature.h"
 #include "editor/Toolbar/sketchToolbar.h"
 #include "core/Global/ServiceLocator.h"
 namespace MOON
@@ -34,7 +34,7 @@ namespace MOON
     {
        auto feature=SketcherObjManager::instance().GetCurrentActiveSketcherFeature();
        if (feature) {
-           auto sketchobj= feature->getSketcherObj();
+           auto sketchobj = MOON::FeatureOps::SketcherObjectOf(*feature);
            if (sketchobj) {
                makePlane(sketchobj->getPlane());
            }

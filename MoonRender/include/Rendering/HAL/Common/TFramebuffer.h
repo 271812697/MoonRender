@@ -30,7 +30,8 @@ namespace Rendering::HAL
 		*/
 		TFramebuffer(BackendConstructionTag);
 
-		/** Does not touch GL: the name is deleted by Backend::Records::DestroyFramebuffer. */
+/** Does not touch GL: the name is freed by OpenGLDriver::DestroyFramebufferObject where the
+ * context is. */
 		~TFramebuffer() = default;
 
 		void Bind() const;

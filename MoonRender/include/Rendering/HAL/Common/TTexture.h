@@ -39,9 +39,9 @@ namespace Rendering::HAL
 		TTexture(Settings::ETextureType p_type, std::string_view p_debugName, BackendConstructionTag);
 
 		/**
-		* Destroys the texture. The GL name (and a texture buffer's data buffer) goes here: this
-		* object only ever exists on the side that owns the context, and Backend::Records::
-		* DestroyTexture queues the deallocation to that side.
+		* Destroys the record. Does not touch GL: the name (and a texture buffer's data buffer)
+		* is freed by OpenGLDriver::DestroyTextureObject where the context is, so this can run
+		* wherever the slot is released.
 		*/
 		~TTexture();
 

@@ -1,7 +1,7 @@
-#pragma once
+﻿#pragma once
 #include <memory>
 
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
 #include <Rendering/Data/MaterialInstance.h>
 #include <Rendering/Resources/Model.h>
 #include <Rendering/View/AViewControllable.h>
@@ -10,8 +10,8 @@
 namespace Core::Resources {
 	class Material;
 }
-namespace Core::ECS {
-	class Actor;
+namespace Core {
+	class Engine;
 }
 
 namespace Editor::Panels
@@ -41,7 +41,10 @@ namespace Editor::Panels
 		/** p_driver is the render module's driver; the view creates its GL resources in that
 		 * context - the renderer, the preview mesh, the scene's actors - so the caller must have
 		 * it current. */
-		explicit PreviewView(::Rendering::Context::Driver& p_driver);
+				/** p_engine owns the preview actor's components: its ManagerSet is shared with the
+		 * scene view (a preview is a second scene, not a second engine). */
+		PreviewView(::Rendering::Context::Driver& p_driver, ::Core::Engine& p_engine);
+		~PreviewView() override;
 
 		/** The material to show on the mesh. Null means "nothing to preview": the material slot
 		 * is cleared and no mesh is drawn. The view does not own the material. */
@@ -54,7 +57,7 @@ namespace Editor::Panels
 
 		/** The view's own scene. It is not the editor's: it exists for this view, and nothing
 		 * else draws or edits it. */
-		::Core::SceneSystem::Scene* GetScene() override;
+		::Ecs::Scene* GetScene() override;
 
 		/** Moves the camera through the base class, then the light rig - which is laid out
 		 * around the sphere in the camera's frame, so orbiting never walks the sphere into the
@@ -80,24 +83,27 @@ namespace Editor::Panels
 		 * whichever side the camera orbits to. */
 		void UpdateLightRig();
 
-		/** The mesh, owned here; the actor below points at it. */
+		/** The mesh, owned here; the preview target below draws it. */
 		std::unique_ptr<::Rendering::Resources::Model> m_previewModel;
 		EPreviewMesh m_previewMesh = EPreviewMesh::SPHERE;
-		/** All owned by m_scene. */
-		::Core::ECS::Actor* m_previewActor = nullptr;
-		::Core::ECS::Actor* m_keyLight = nullptr;
-		::Core::ECS::Actor* m_fillLight = nullptr;
-		::Core::ECS::Actor* m_rimLightRight = nullptr;
-		::Core::ECS::Actor* m_rimLightLeft = nullptr;
-		::Core::ECS::Actor* m_headLight = nullptr;
+		/** The entities of the preview scene: the target and the light rig (stage C of
+		 * docs/FeatureRebuild.md - a view of a scene, keyed by entity). */
+		::Ecs::Entity m_previewActor;
+		::Ecs::Entity m_keyLight;
+		::Ecs::Entity m_fillLight;
+		::Ecs::Entity m_rimLightRight;
+		::Ecs::Entity m_rimLightLeft;
+		::Ecs::Entity m_headLight;
 		::Core::Resources::MaterialAsset* m_material = nullptr;
 		/** The instance the preview draws with. An instance, not the asset: the CAD mesh needs a
 		 * domain colour table on the material, and that must not be written into the asset the
 		 * resource browser and the shapes share. */
 		std::unique_ptr<::Rendering::Data::MaterialInstance> m_previewInstance;
 		::Rendering::Data::Texture* m_domainColorTable = nullptr;
+		/// The engine the preview's entities are created and destroyed through.
+		::Core::Engine& m_engine;
 		/** Declared last so it is destroyed first: the actors that point at the sphere's meshes
 		 * go before the model does. */
-		::Core::SceneSystem::Scene m_scene;
+		::Ecs::Scene m_scene;
 	};
 }

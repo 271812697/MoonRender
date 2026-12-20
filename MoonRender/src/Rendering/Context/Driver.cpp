@@ -9,7 +9,6 @@
 #include <iostream>
 #include <Rendering/Backend/CommandBufferQueue.h>
 #include <Rendering/Backend/CommandStream.h>
-#include <Rendering/Backend/DeferredDeleter.h>
 #include <Rendering/Backend/BackendResources.h>
 #include <Rendering/Backend/DrawMeshRequest.h>
 #include <Rendering/Backend/OpenGLDriver.h>
@@ -39,9 +38,14 @@ namespace
 
 Rendering::Context::Driver& Rendering::Context::Driver::Get()
 {
-	Rendering::Context::Driver* const driver = s_currentDriver.load(std::memory_order_acquire);
+	Rendering::Context::Driver* const driver = TryGet();
 	assert(driver != nullptr && "No render module is running: there is no driver to make or use a resource");
 	return *driver;
+}
+
+Rendering::Context::Driver* Rendering::Context::Driver::TryGet()
+{
+	return s_currentDriver.load(std::memory_order_acquire);
 }
 
 Rendering::Context::Driver::Driver(const Rendering::Settings::DriverSettings& p_driverSettings)
@@ -66,10 +70,6 @@ Rendering::Context::Driver::Driver(const Rendering::Settings::DriverSettings& p_
 	m_openGLDriver->ResetAppliedState(m_pipelineState);
 	SetPipelineState(m_defaultPipelineState);
 
-	// From here on there is a context for GL objects to be destroyed on, so a resource released
-	// asynchronously can be queued instead of deleted where it is dropped.
-	Rendering::Backend::DeferredDeleter::SetActive(true);
-
 	m_vendor = m_gfxBackend->GetVendor();
 	m_hardware = m_gfxBackend->GetHardware();
 	m_version = m_gfxBackend->GetVersion();
@@ -86,12 +86,6 @@ Rendering::Context::Driver::~Driver()
 	{
 		s_currentDriver.store(nullptr, std::memory_order_release);
 	}
-
-	// What was still queued for deletion is released now, while the context the driver belongs to
-	// is still current (the owner destroys the driver with it current). After this there is no
-	// context to defer to any more, so later releases destroy where they happen.
-	Rendering::Backend::DeferredDeleter::Flush();
-	Rendering::Backend::DeferredDeleter::SetActive(false);
 }
 
 /** Expands a parenthesised argument list (the `params` column of DriverAPI.inc) into separate
@@ -251,11 +245,7 @@ void Rendering::Context::Driver::FlushAndWait()
 }
 
 void Rendering::Context::Driver::ExecuteAll()
-{	// Resources whose last reference was dropped asynchronously (a mesh freed by a feature rebuild
-	// or a job thread) are destroyed here: this is a point where the module's context is current
-	// and the batch that could still have referenced them has just been replayed.
-	Rendering::Backend::DeferredDeleter::Flush();
-
+{
 	// Back end: take the published batches, run them, give the ring back. This is the body of the
 	// render thread's loop (Filament's FEngine::execute) - it just happens to run on the recording
 	// thread when there is no render thread.
@@ -311,7 +301,6 @@ bool Rendering::Context::Driver::IsDriverThread() const
 
 bool Rendering::Context::Driver::WaitAndExecute()
 {
-	Rendering::Backend::DeferredDeleter::Flush();
 	const std::vector<Rendering::Backend::CircularBuffer::Range> batches = m_commandQueue->WaitForCommands();
 	if (batches.empty())
 	{
@@ -363,7 +352,6 @@ void Rendering::Context::Driver::RequestExit()
 
 bool Rendering::Context::Driver::Execute()
 {
-	Rendering::Backend::DeferredDeleter::Flush();
 	const std::vector<Rendering::Backend::CircularBuffer::Range> batches = m_commandQueue->WaitForCommands();
 	if (batches.empty())
 	{
@@ -511,8 +499,10 @@ void Rendering::Context::Driver::Draw(Rendering::Data::PipelineState p_pso, cons
 	EnqueuePipelineState(p_pso);
 
 	::Rendering::Backend::DrawMeshRequest request;
-	request.mesh = &p_mesh;
-	request.subIndex = index;
+	request.vertexArray = p_mesh.GetVertexArrayHandle(index);
+	request.vertexBuffer = p_mesh.GetVertexBufferHandle();
+	request.indexBuffer = p_mesh.GetIndexBufferHandle(index);
+	request.indexCount = p_mesh.GetIndexCount(index);
 	request.primitiveMode = p_primitiveMode;
 	request.instances = p_instances;
 	EnqueueDrawMesh(request);

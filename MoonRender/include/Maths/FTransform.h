@@ -214,6 +214,14 @@ namespace Maths
 		*/
 		FVector3 GetLocalRight() const;
 
+		/**
+		* Splits a world matrix into position / rotation / scale.
+		* Same decomposition as the one applied to the internal world matrix, exposed so that
+		* callers holding only a matrix (the SoA transform columns) can recover the TRS.
+		*/
+		static void DecomposeWorldMatrix(const FMatrix4& p_matrix, FVector3& p_position,
+			FQuaternion& p_rotation, FVector3& p_scale);
+
 	private:
 		void PreDecomposeWorldMatrix();
 		void PreDecomposeLocalMatrix();

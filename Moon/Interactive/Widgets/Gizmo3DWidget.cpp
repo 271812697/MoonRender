@@ -1,4 +1,5 @@
 ﻿#include "Interactive/Widgets/Gizmo3DWidget.h"
+#include <Core/SceneSystem/BvhService.h>
 #include "Interactive/Widgets/GizmoGeometry.h"
 #include "Interactive/Im3DRenderer.h"
 #include "Interactive/MathUtil/MathUtil.h"
@@ -185,12 +186,12 @@ namespace MOON
 		{
 			return false;
 		}
-		auto* scene = m_sceneView->GetScene();
-		if (scene == nullptr)
+		auto* bvhService = m_sceneView->GetBvhService();
+		if (bvhService == nullptr)
 		{
 			return false;
 		}
-		const auto box = scene->GetSceneBoundingBox();
+		const auto box = bvhService->GetSceneBoundingBox();
 		if (!box.isValid())
 		{
 			return false;

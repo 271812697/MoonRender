@@ -1,6 +1,5 @@
 ﻿
 #include "feature/FeatureBody.h"
-#include "SketcherFeature.h"
 #include "feature/FeatureBaseProfile.h"
 #include "feature/ExtrudeFeature.h"
 #include "feature/LinearPatternFeature.h"
@@ -9,13 +8,16 @@
 #include "feature/MirrorFeature.h"
 #include "feature/PipeFeature.h"
 #include "feature/PolarPatternFeature.h"
+#include "feature/SketcherFeature.h"
 #include "core/log.h"
 #include "core/callbackManager.h"
 #include "TopoShape.h"
+#include <Core/Engine.h>
 #include "Core/Global/ServiceLocator.h"
 #include "editor/UI/TreeViewPanel/treesync.h"
 #include "renderer/Context.h"
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
+#include <Ecs/EntityInfoManager.h>
 #include <algorithm>
 #include <Standard_Failure.hxx>
 
@@ -111,19 +113,13 @@ namespace MOON {
 	FeatureBody::FeatureBody(const std::string& p_name) :mInternal(new Internal(this))
 		, m_name(p_name)
 	{
-		// The anchor is the body's node in the scene: the tree shows the body by it, and
-		// the features of the body hang under it. A body made before there is a scene
-		// simply has none yet.
-		//
-		// "New Project" is the case that matters here: it makes the first body the moment
-		// the workspace is asked for, which is before the viewport that owns the scene has
-		// come up - and asking for the service the scene lives in by then throws (that is
-		// what used to take the application down on the way into a new project). The node
-		// is made from the queue the viewport drains on its first frame instead, so the
-		// body is there at once and its node joins the tree a frame later.
+		// The body's node in the scene: the tree shows the body by it, and its features
+		// hang under it. A body made before there is a scene simply has none yet.
 		if (Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>()) {
-			if (auto* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene()) {
-				m_anchor = &scene->CreateActor(p_name, "Body");
+			auto& context = GetService(Editor::Core::Context);
+			if (auto* scene = context.sceneManager.GetCurrentScene()) {
+				m_entity = context.engine.CreateEntity(p_name, "Body");
+				scene->AddEntity(m_entity);
 				return;
 			}
 		}
@@ -135,12 +131,11 @@ namespace MOON {
 				if (body.get() != self) {
 					continue;
 				}
-				if (body->m_anchor == nullptr) {
-					if (auto* scene
-						= GetService(Editor::Core::Context).sceneManager.GetCurrentScene()) {
-						body->m_anchor = &scene->CreateActor(body->m_name, "Body");
-						// It joins the tree here rather than where the body was made: the
-						// tree shows a body by its node, and until now there was none.
+				if (body->m_entity.isNull()) {
+					auto& context = GetService(Editor::Core::Context);
+					if (auto* scene = context.sceneManager.GetCurrentScene()) {
+						body->m_entity = context.engine.CreateEntity(body->m_name, "Body");
+						scene->AddEntity(body->m_entity);
 						GetTreeViewSync.Refresh();
 					}
 				}
@@ -151,25 +146,21 @@ namespace MOON {
 	FeatureBody::~FeatureBody()
 	{
 		// The features should be gone by now: a body is taken apart by the document
-		// (MoonDocument::close, and open when it replaces one), and that takes every
-		// feature out of the scene with it. This is the net under a body that is dropped
-		// while it still lists features: they are actors of the scene and would go on
-		// living in it, and a feature left pointing at a body that is gone takes the
-		// process down when it goes itself (see Feature::~Feature). The list is walked
-		// rather than modified: forgetting is only about the feature's own pointer.
+		// (MoonDocument::close, and open when it replaces one). This is the net under a
+		// body that is dropped while it still lists features: a feature left pointing at a
+		// body that is gone would outlive it.
 		for (Feature* feature : mInternal->featureList) {
 			if (feature != nullptr) {
 				feature->forgetBody();
 			}
 		}
-		// A body is destroyed while its scene is still up: that is how the document takes
-		// its bodies apart, closing one and replacing one alike. So the scene is there to
-		// be asked, and the node it made for this body is taken out of it.
-		if (m_anchor != nullptr) {
-			if (auto* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene()) {
-				scene->DelayDestroyActor({ m_anchor });
+		if (!m_entity.isNull() && Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>()) {
+			auto& context = GetService(Editor::Core::Context);
+			if (auto* scene = context.sceneManager.GetCurrentScene()) {
+				if (scene->HasEntity(m_entity)) {
+					context.engine.DelayDestroyEntity(m_entity);
+				}
 			}
-			m_anchor = nullptr;
 		}
 		delete mInternal;
 	}
@@ -214,11 +205,23 @@ namespace MOON {
 	void FeatureBody::SetName(const std::string& p_name)
 	{
 		m_name = p_name;
-		// The anchor is how the body appears in the scene and in the tree, so it is
-		// renamed along with the body.
-		if (m_anchor != nullptr) {
-			m_anchor->SetName(p_name);
+		// The scene node is how the body appears in the tree, so it is renamed with it.
+		if (Ecs::Scene* scene = GetScene())
+		{
+			::Ecs::EntityInfoManager& infos = scene->GetManagers().GetEntityInfoManager();
+			if (infos.HasComponent(m_entity))
+			{
+				infos.SetName(m_entity, p_name);
+			}
 		}
+	}
+
+	Ecs::Scene* FeatureBody::GetScene() const
+	{
+		if (!Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>()) {
+			return nullptr;
+		}
+		return GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
 	}
 
 	std::string FeatureBody::UniqueName(const std::string& p_base)
@@ -244,18 +247,20 @@ namespace MOON {
 		return p_base;
 	}
 
-	FeatureBody* FeatureBody::Of(const Core::ECS::Actor* p_anchor)
+	FeatureBody* FeatureBody::OfEntity(::Ecs::Entity p_entity)
 	{
-		if (p_anchor == nullptr) {
+		if (p_entity.isNull()) {
 			return nullptr;
 		}
 		for (const std::unique_ptr<FeatureBody>& body : Bodies()) {
-			if (body->m_anchor == p_anchor) {
+			if (body->m_entity == p_entity) {
 				return body.get();
 			}
 		}
 		return nullptr;
 	}
+
+
 
 	std::vector<std::unique_ptr<FeatureBody>> FeatureBody::TakeAll()
 	{
@@ -497,22 +502,5 @@ namespace MOON {
 	void FeatureBody::setFeatures(const std::vector<Feature*>& p_features)
 	{
 		mInternal->featureList = p_features;
-	}
-	void FeatureBody::clear()
-	{
-		// The actors go with the features: RemoveFromScene takes a feature's actor - and,
-		// through the scene, the render anchors and the topology actors hanging under it -
-		// out of the scene. The features themselves are deleted afterwards, from a copy,
-		// because a destructor unlists itself from the very list being walked.
-		const std::vector<Feature*> features = mInternal->featureList;
-		for (Feature* feature : features) {
-			if (feature != nullptr) {
-				feature->RemoveFromScene();
-			}
-		}
-		for (Feature* feature : features) {
-			delete feature;
-		}
-		mInternal->featureList.clear();
 	}
 }

@@ -1,15 +1,17 @@
 ﻿#pragma once
-#include <memory>
-#include <Maths/FTransform.h>
-#include <Tools/Utils/ReferenceOrValue.h>
+
+#include "Rendering/Entities/TransformHandle.h"
 
 namespace Rendering::Entities
 {
 	/**
-	* Represents an entity with a transformation in space
+	* Represents an entity with a transformation in space.
+	*
+	* The transform is a non-owning view of the ECS transform when there is one, and an identity
+	* owned fallback otherwise (default cameras, lights created outside an actor).
 	*/
 	struct Entity
 	{
-		Tools::Utils::ReferenceOrValue<Maths::FTransform> transform;
+		TransformHandle transform;
 	};
 }

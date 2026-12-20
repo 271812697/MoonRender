@@ -14,10 +14,18 @@ namespace Maths
 		float y;
 		float z;
 		float w;
+		/** The identity rotation.
+		 *
+		 * The value is a constant expression (see the constexpr constructor below), so the
+		 * definition in FQuaternion.cpp is constant-initialised and is ready before any other
+		 * translation unit's globals run. It used to be dynamic, which raced with readers such as
+		 * a default camera's transform: they saw zero-filled memory, which normalises to NaN and
+		 * made ToMatrix4 throw during static initialisation. */
 		static const FQuaternion Identity;
 		FQuaternion();
 		FQuaternion(float p_real);
-		FQuaternion(float p_x, float p_y, float p_z, float p_w);
+		constexpr FQuaternion(float p_x, float p_y, float p_z, float p_w)
+			: x(p_x), y(p_y), z(p_z), w(p_w) {}
 		FQuaternion(FVector3 axis, float angleRad);
 		FQuaternion(const FQuaternion& p_other);
 		FQuaternion(const FMatrix3& p_rotationMatrix);

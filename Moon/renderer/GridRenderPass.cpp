@@ -1,4 +1,5 @@
-#include <Core/Rendering/FramebufferUtil.h>
+﻿#include <Core/Rendering/FramebufferUtil.h>
+#include <Core/SceneSystem/BvhService.h>
 #include "DebugModelRenderFeature.h"
 #include "GridRenderPass.h"
 #include "Core/Global/ServiceLocator.h"
@@ -180,7 +181,8 @@ void Editor::Rendering::GridRenderPass::Draw(::Rendering::Data::PipelineState p_
 	float gridSize = 500.0f;
 	if (m_renderer.HasDescriptor<::Core::Rendering::SceneRenderer::SceneDescriptor>()) {
 		const auto& sceneDescriptor = m_renderer.GetDescriptor<::Core::Rendering::SceneRenderer::SceneDescriptor>();
-		if (auto* bvh = sceneDescriptor.scene.GetBvh()) {
+		auto* bvhService = sceneDescriptor.bvh;
+		if (auto* bvh = bvhService != nullptr ? bvhService->m_sceneBvh : nullptr) {
 			const auto& b = bvh->m_bounds;
 			// Only bounds that are bounds: an empty scene BVH keeps the default box,
 			// whose extent overflows to inf and would scale the plane to a size that

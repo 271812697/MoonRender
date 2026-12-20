@@ -18,10 +18,10 @@ namespace MOON {
 		bool flipDirection = false;
 		bool useAllEdges = false;
 
-		float origin1[3];
-		float origin2[3];
-		float dir1[3];
-		float dir2[3];
+		float origin1[3] = {};
+		float origin2[3] = {};
+		float dir1[3] = {};
+		float dir2[3] = {};
 		float len = 0;
 		Part::TopoShape toolShape;
 		bool toolSubtractive = true;

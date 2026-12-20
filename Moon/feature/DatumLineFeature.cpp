@@ -1,5 +1,4 @@
 ﻿#include "feature/DatumLineFeature.h"
-#include "core/component/CTopoShape.h"
 #include "core/log.h"
 #include "TopoShape.h"
 #include <BRepBuilderAPI_MakeEdge.hxx>
@@ -61,7 +60,7 @@ namespace MOON
 			// no mapped names: a datum has nothing it was derived from and nothing
 			// above it references by name yet. Going through setResultShape() would
 			// only warn about that on every recompute.
-			topoShape->setShape(edge);
+			GetTopoShape().setShape(edge);
 			getPreviewShape().setShape(edge);
 			return true;
 		}

@@ -10,15 +10,12 @@
 #include <Rendering/Backend/BackendResources.h>
 #include <Rendering/Context/Driver.h>
 #include <Rendering/Resources/Texture.h>
-#include <Core/ECS/Components/CAmbientSphereLight.h>
-#include <Core/ECS/Components/CDirectionalLight.h>
-#include <Core/ECS/Components/CMaterialRenderer.h>
-#include <Core/ECS/Components/CBatchMeshTriangle.h>
-#include <Core/ECS/Components/CBatchMeshLine.h>
+#include <Ecs/MaterialOps.h>
+#include <Ecs/EntityInfoOps.h>
 #include <Core/Global/ServiceLocator.h>
 #include <Core/ResourceManagement/MaterialManager.h>
 #include <Core/ResourceManagement/ModelManager.h>
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
 #include <Core/SceneSystem/BvhService.h>
 #include "stb_image/stb_image_resize.h"
 #include <fstream>
@@ -153,7 +150,7 @@ namespace Core::SceneSystem
 	const auto rgb = DomainHsvToRgb(hue, 0.38f, 0.95f);
 	return Maths::FVector4{ rgb.x, rgb.y, rgb.z, 1.0f };
 	}
-	BvhService::BvhService(Scene* sc):scene(sc)
+	BvhService::BvhService(Ecs::Scene* sc):scene(sc)
 	{
 	}
 	void BvhService::AddMaterial(::Rendering::Data::MaterialInstance* material)
@@ -487,21 +484,24 @@ namespace Core::SceneSystem
 			// owns several domains, all sharing the same color), so reusing it here
 			// gives the path tracer the same per-solid coloring as the raster view.
 			std::vector<Maths::FVector4> meshDomainPalette;
-			// The mesh instance actor is the face mesh owner (e.g. the "AllFaces"
+			// The mesh instance's entity is the face mesh owner (e.g. the "AllFaces"
 			// child of a CTopoShape); its material carries the per-domain solid
-			// palette. Walk up to the parent if the actor itself has no material.
+			// palette. Walk up to the parent if the entity itself has no material.
 			for (auto& inst : triMeshInstances)
 			{
 				if (inst.meshID != i) continue;
-				auto actor = scene->FindActorByID(inst.actorID);
-				if (!actor) break;
-				auto matList = actor->GetComponent<::Core::ECS::Components::CMaterialRenderer>();
-				if (!matList && actor->GetParent())
+				if (!scene->HasEntity(inst.entity)) break;
+				// The materials are a row of the scene's MaterialManager (stage S6); a topology
+				// leaf takes them from the anchor it hangs under.
+				auto* mat = Ecs::MaterialAtIndex(*scene, inst.entity, 0);
+				if (mat == nullptr)
 				{
-					matList = actor->GetParent()->GetComponent<::Core::ECS::Components::CMaterialRenderer>();
+					::Ecs::Entity const parent = Ecs::ParentOf(*scene, inst.entity);
+					if (!parent.isNull())
+					{
+						mat = Ecs::MaterialAtIndex(*scene, parent, 0);
+					}
 				}
-				if (!matList) break;
-				auto mat = matList->GetMaterialAtIndex(0);
 				if (!mat) break;
 				auto prop = mat->GetProperty("domainColorTex");
 				if (!prop.has_value()) break;
@@ -756,12 +756,14 @@ namespace Core::SceneSystem
 				if (it.second.size() > 0) {
 					auto instanceId = it.first;
 					auto mid = triMeshInstances[instanceId].meshID;
-					auto actorId = triMeshInstances[instanceId].actorID;
-					auto actor = scene->FindActorByID(actorId);
-					if (actor->HasComponent("CTopoShape")) {
-						auto matList = actor->GetChild("AllFaces")->GetComponent<Core::ECS::Components::CMaterialRenderer>();
-						if (matList) {
-							auto mat = matList->GetMaterialAtIndex(0);
+					// The face anchor is a child entity of the shape, found by name; its material is
+					// the row the triangle table is written into.
+					::Ecs::Entity const faces = Ecs::ChildEntityByName(
+						*scene, triMeshInstances[instanceId].entity, "AllFaces");
+					if (!faces.isNull()) {
+						// No material row, nothing to write the table into.
+						if (Ecs::MaterialsOf(*scene, faces) != nullptr) {
+							auto mat = Ecs::MaterialAtIndex(*scene, faces, 0);
 							if (mat) {
 								mat->AddFeature("TRIANGLE_INFO");
 								auto& tfo=it.second;
@@ -881,7 +883,7 @@ namespace Core::SceneSystem
 												outRes.hitPoint = Maths::FMatrix4::MulPoint(matrix, outRes.hitPoint);
 												outRes.hitNormal = Maths::FMatrix4::MulDir(matrix, hitNormal);
 												outRes.triangleId = triIndex;
-												outRes.actorId = triMeshInstances[index].actorID;
+												outRes.entity = triMeshInstances[index].entity;
 												outRes.hitUv = v0.texCoords * bary[0] + v1.texCoords * bary[1] + v2.texCoords * bary[2];
 												
 												hit = true;
@@ -978,7 +980,7 @@ namespace Core::SceneSystem
 												outRes.hitPoint = hitPoint;
 												outRes.hitNormal = Maths::FMatrix4::MulDir(matrix, hitNormal);
 												outRes.triangleId = triIndex;
-												outRes.actorId = triMeshInstances[index].actorID;
+												outRes.entity = triMeshInstances[index].entity;
 												outRes.hitUv = v0.texCoords * bary[0] + v1.texCoords * bary[1] + v2.texCoords * bary[2];
 
 												hit = true;
@@ -1041,7 +1043,7 @@ namespace Core::SceneSystem
 								outRes.hitPoint = Maths::FMatrix4::MulPoint(matrix, outRes.hitPoint);
 								outRes.hitNormal = Maths::FMatrix4::MulDir(matrix, hitNormal);
 								outRes.triangleId = triIndex;
-								outRes.actorId = triMeshInstances[i].actorID;
+								outRes.entity = triMeshInstances[i].entity;
 								outRes.hitUv = mesh->GetVertexBVH(triIndex * 3).texCoords;
 								mid = meshId;
 								tid = triIndex;
@@ -1061,15 +1063,17 @@ namespace Core::SceneSystem
 
 	bool BvhService::PointPick(const Maths::FMatrix4& viewPortMatrix, int x, int y, float tolerance, PointPickRes& out)
 	{
-		ZoneScoped;
-		bool isHit = false;
-		for (int i = 0;i < mSceneMeshInstances.size();i++) {
-			if (mSceneMeshInstances[i].actor->HasComponent("CBatchMeshLine")) {
-				auto cbatchMesh = mSceneMeshInstances[i].actor->GetComponent<Core::ECS::Components::CBatchMeshLine>();
-				isHit |= cbatchMesh->PointPick(viewPortMatrix, x, y, tolerance, out);
-			}
-		}
-		return isHit;
+		// Edge picking used to go through a CBatchMeshLine per line batch, and that call was
+		// already broken: its root BVH was never built (its BuildBvh only kept an offset
+		// table), so the walk started from a null node. Nothing calls this today; the entry
+		// point stays and answers "no hit" until edge picking is written against the new
+		// layer (the line ranges live in CTopoShape now).
+		(void)viewPortMatrix;
+		(void)x;
+		(void)y;
+		(void)tolerance;
+		(void)out;
+		return false;
 	}
 
 	std::vector<RectPickRes> BvhService::RectPick(const Maths::FMatrix4& viewProj, float su, float sv, float eu, float ev)
@@ -1094,16 +1098,14 @@ namespace Core::SceneSystem
 					for (int i = cur->startidx; i < cur->startidx + cur->numprims; i++) {
 						int index = m_sceneTriBvh->m_packed_indices[i];
 						auto matrix = triMeshInstances[index].transform;
-						if (triMeshInstances[index].actor->HasComponent("CBatchMeshTriangle")) {
-							auto cbatchMesh= triMeshInstances[index].actor->GetComponent<Core::ECS::Components::CBatchMeshTriangle>();
-							const auto& pickRes=cbatchMesh->RectPick(matrix,viewProj,su,sv,eu,ev);
-							res.insert(res.end(),pickRes.begin(),pickRes.end());
-						}
-						else
-						{	
+						// The topology anchors used to be special-cased here, through a
+						// CBatchMeshTriangle whose RectPick was a stub - a picked face of a
+						// body silently produced nothing. Every mesh goes through the same
+						// per-mesh BVH now.
+						{
 							int meshId = triMeshInstances[index].meshID;
 							auto& mesh = triMeshes[meshId];
-							int actorId= triMeshInstances[index].actorID;
+							Ecs::Entity const entity = triMeshInstances[index].entity;
 							EnsureMeshBvh(mesh);
 							auto meshBvh = mesh->GetBvh();
 							std::vector<::Rendering::Geometry::Bvh::Node*>meshBvhStack;
@@ -1129,7 +1131,7 @@ namespace Core::SceneSystem
 											Maths::FVector3 ndcV2 = viewProj.MulPoint(matrix.MulPoint(v2.position));
 											//test intersection
 											if (isTriangleAABBIntersect({ ndcV0.x,ndcV0.y }, { ndcV1.x,ndcV1.y },{ ndcV2.x,ndcV2.y }, su, sv, eu, ev)) {
-												res.push_back({ actorId,(int)v0.texCoords.x,triIndex });
+												res.push_back({ entity,(int)v0.texCoords.x,triIndex });
 												isHit = true;
 												break;
 											}
@@ -1147,6 +1149,136 @@ namespace Core::SceneSystem
 		}
 		return res;
 	}
+	void BvhService::BuildSceneBvh()
+	{
+		ZoneScoped;
+		if (scene == nullptr)
+		{
+			return;
+		}
+		Clear();
+		std::vector<::Rendering::Geometry::bbox> bounds;
+		std::vector<MeshInstance> meshInstances;
+		std::vector<::Rendering::Data::MaterialInstance*> matrialLists;
+		std::vector<::Rendering::Resources::Mesh*> sceneMeshes;
+
+		Ecs::ManagerSet const& managers = scene->GetManagers();
+		for (Ecs::Entity entity : scene->GetEntities())
+		{
+			auto const renderable = managers.GetRenderableManager().GetInstance(entity);
+			if (!renderable)
+			{
+				continue;
+			}
+
+			if (managers.GetEntityInfoManager().IsActive(entity))
+			{
+				if (managers.GetEntityInfoManager().GetName(entity) == "Skysphere") {
+					continue;
+				}
+
+				auto model = managers.GetRenderableManager().GetModel(renderable);
+				// the material list is a manager row, not a component handle
+				auto const materialInstance = managers.GetMaterialManager().GetInstance(entity);
+				if (model != nullptr && materialInstance != 0) {
+					auto const& materials = managers.GetMaterialManager().Get(materialInstance).materials;
+					auto const& transforms = managers.GetTransformManager();
+					auto matrix = transforms.GetWorldMatrix(transforms.GetInstance(entity));
+					for (auto& m : model->GetMeshes()) {
+						bool isTriMesh = m->GetPrimitiveMode() == ::Rendering::Settings::EPrimitiveMode::TRIANGLES;
+						auto meshInstaceBox = m->GetBoundingBox().transform(matrix);
+						if (isTriMesh && meshInstaceBox.isValid()) {
+							bounds.push_back(meshInstaceBox);
+
+							//figure out the matId
+							int materialId = -1;
+							if (isTriMesh) {
+								auto meshMat = materials.at(m->GetMaterialIndex()[0]);
+								for (int j = 0; j < matrialLists.size(); j++) {
+									if (matrialLists[j] == meshMat) {
+										materialId = j;
+										break;
+									}
+								}
+								if (materialId == -1) {
+									materialId = static_cast<int>(matrialLists.size());
+									matrialLists.push_back(meshMat);
+									AddMaterial(meshMat);
+								}
+							}
+
+							//figure out the meshId in the sceneMeshes if not find,push back the mesh to sceneMeshes
+							int meshId = -1;
+							for (int j = 0; j < sceneMeshes.size(); j++) {
+								if (sceneMeshes[j] == m) {
+									meshId = j;
+									break;
+								}
+							}
+							if (meshId == -1) {
+								meshId = static_cast<int>(sceneMeshes.size());
+								sceneMeshes.push_back(m);
+							}
+							//push back the mesh instance
+							MeshInstance meshInstance(entity, meshId, matrix, materialId);
+							meshInstances.push_back(meshInstance);
+						}
+					}
+				}
+			}
+		}
+		// Build BVH
+		//
+		// Only the scene's own BVHs are built here, from the instance boxes. The per-mesh
+		// BVHs - which the path tracer walks for its node array, and which are the expensive
+		// half of a load - are built by the ray tracing itself, the first time it runs after
+		// the scene changed (see BvhService::BuildTracingData): nothing else needs them.
+		if (meshInstances.size() > 0) {
+			Process(bounds, sceneMeshes, meshInstances, /*p_buildTracingData*/ false);
+		}
+	}
+
+	::Rendering::Geometry::bbox BvhService::GetSceneBoundingBox()
+	{
+		computeBoundingBox();
+		return m_sceneBoundingBox;
+	}
+
+	void BvhService::computeBoundingBox()
+	{
+		m_sceneBoundingBox = ::Rendering::Geometry::bbox();
+		// The BVH is the cheap answer, but only when it holds bounds: a BVH that was built
+		// while the scene had no triangle mesh in it keeps the default (empty) box, and
+		// handing that out as the scene box gives every caller infinities to work with.
+		if (m_sceneBvh && m_sceneBvh->m_bounds.isValid()) {
+			m_sceneBoundingBox = m_sceneBvh->Bounds();
+		}
+		else if (scene != nullptr)
+		{
+			Ecs::ManagerSet const& managers = scene->GetManagers();
+			for (Ecs::Entity entity : scene->GetEntities())
+			{
+				auto const renderable = managers.GetRenderableManager().GetInstance(entity);
+				if (!renderable)
+				{
+					continue;
+				}
+
+				if (managers.GetEntityInfoManager().IsActive(entity))
+				{
+					auto model = managers.GetRenderableManager().GetModel(renderable);
+					if (model) {
+						auto const& transforms = managers.GetTransformManager();
+						auto matrix = transforms.GetWorldMatrix(transforms.GetInstance(entity));
+						for (auto& m : model->GetMeshes()) {
+							m_sceneBoundingBox.grow(m->GetBoundingBox().transform(matrix));
+						}
+					}
+				}
+			}
+		}
+	}
+
 	BvhService::~BvhService() {
 		delete m_sceneBvh;
 		delete m_sceneTriBvh;

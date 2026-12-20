@@ -1,4 +1,4 @@
-#include "feature/HelixFeature.h"
+﻿#include "feature/HelixFeature.h"
 #include "feature/SketcherFeature.h"
 #include "feature/SubShapeRef.h"
 #include "core/log.h"

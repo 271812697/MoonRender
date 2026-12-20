@@ -12,8 +12,8 @@ namespace MOON {
 		int joinType = 0;
 		bool reverse = false;
 		bool intersection = false;
-		float dir[3];
-		float midPoint[3];
+		float dir[3] = { 0.0f, 0.0f, 1.0f };
+		float midPoint[3] = {};
 		float scale=1.0;
 	};
 }

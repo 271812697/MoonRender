@@ -17,7 +17,7 @@ Rendering::Backend::HandleAllocator& Rendering::Backend::GetHandleAllocator()
 {
 	// Never destroyed: resources are released from static destructors and from the module's
 	// closing path, where the allocator's own teardown order is not defined. Leaking one allocator
-	// at exit is the cheap side of that (the same call DeferredDeleter makes for its state).
+// at exit is the cheap side of that.
 	static HandleAllocator* const allocator = new HandleAllocator();
 	return *allocator;
 }

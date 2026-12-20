@@ -1,5 +1,5 @@
 ﻿#include <ranges>
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/MaterialOps.h>
 #include <Core/Rendering/EngineDrawableDescriptor.h>
 #include "GizmoRenderPass.h"
 #include "Core/Global/ServiceLocator.h"
@@ -182,7 +182,8 @@ void Editor::Rendering::GizmoRenderPass::Draw(::Rendering::Data::PipelineState p
 	auto& renderer = MOON::ImRenderer::instance();
 	//renderer.newFrame(&view);
 	if (gizmoRenderSetting.drawBvh) {
-		auto sceneBvh = view.GetScene()->GetBvh();
+		auto* bvhService = view.GetBvhService();
+		auto sceneBvh = bvhService != nullptr ? bvhService->m_sceneBvh : nullptr;
 		std::vector<::Rendering::Geometry::Bvh::Node*>stack;
 		if(sceneBvh!=nullptr)
 		stack.push_back(sceneBvh->m_root);

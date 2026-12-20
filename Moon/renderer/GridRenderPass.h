@@ -3,13 +3,12 @@
 #include <Rendering/Entities/Camera.h>
 #include <Rendering/Features/DebugShapeRenderFeature.h>
 
-#include <Core/ECS/Actor.h>
+#include <Ecs/Entity.h>
 #include <Core/SceneSystem/SceneManager.h>
-#include <Core/ECS/Components/CModelRenderer.h>
+#include <Ecs/RenderableOps.h>
 #include <Core/Resources/MaterialAsset.h>
-#include <Core/ECS/Components/CAmbientBoxLight.h>
-#include <Core/ECS/Components/CAmbientSphereLight.h>
 #include <Core/Rendering/SceneRenderer.h>
+#include <Core/Rendering/PingPongFramebuffer.h>
 
 #include "Context.h"
 

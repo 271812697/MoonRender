@@ -6,7 +6,6 @@
 namespace MOON
 {
 	class Feature;
-	class PipeFeature;
 
 	/** The panel a pipe (a swept profile) is made and edited in.
 	 *

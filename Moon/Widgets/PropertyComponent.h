@@ -2,11 +2,11 @@
 #include<vector>
 #include <QString>
 #include <QVariant>
+
+#include <Ecs/Entity.h>
+
 class QWidget;
-namespace Core::ECS::Components
-{
-	class AComponent;
-}
+
 namespace MOON {
 	class WidgetProperty;
 	class PropertyComponent
@@ -29,13 +29,18 @@ namespace MOON {
 	protected:
 		std::vector<WidgetProperty*>mProperties;
 	};
-	class ActorPropertyComponent :public PropertyComponent
+	/** One section of the inspector: a fact kept in a manager row, keyed by an entity
+	 * (stage C of docs/FeatureRebuild.md - there is no object to ask for a name, so the
+	 * section names itself). */
+	class EntityPropertyComponent :public PropertyComponent
 	{
 	public:
-		ActorPropertyComponent(Core::ECS::Components::AComponent* comp) ;
-		virtual ~ActorPropertyComponent() ;
+
+		EntityPropertyComponent(::Ecs::Entity p_entity, const QString& p_name);
+		virtual ~EntityPropertyComponent() ;
 		virtual QString getComponentName()override;
 	protected:
-		Core::ECS::Components::AComponent * component=nullptr;
+		::Ecs::Entity m_entity;
+		QString m_rowName;
 	};
 }

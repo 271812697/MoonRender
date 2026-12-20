@@ -1,4 +1,4 @@
-#include "TransformHelper.h"
+﻿#include "TransformHelper.h"
 
 #include "Feature.h"
 #include "TopoShape.h"

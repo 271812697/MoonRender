@@ -16,12 +16,12 @@ namespace Rendering::Data
 		bool PointInFrustum(float p_x, float p_y, float p_z) const;
 		bool SphereInFrustum(float p_x, float p_y, float p_z, float p_radius) const;
 		bool CubeInFrustum(float p_x, float p_y, float p_z, float p_size) const;
-		bool BoundingSphereInFrustum(const Rendering::Geometry::BoundingSphere& p_boundingSphere, const Maths::FTransform& p_transform) const;
-		bool IsMeshInFrustum(Rendering::Resources::Mesh& p_mesh, const Maths::FTransform& p_transform) const;
+		bool BoundingSphereInFrustum(const Rendering::Geometry::BoundingSphere& p_boundingSphere, const Maths::FMatrix4& p_worldTransform) const;
+		bool IsMeshInFrustum(Rendering::Resources::Mesh& p_mesh, const Maths::FMatrix4& p_worldTransform) const;
 		std::vector<Rendering::Resources::Mesh*> GetMeshesInFrustum(
 			 Rendering::Resources::Model& p_model,
 			const Rendering::Geometry::BoundingSphere& p_modelBoundingSphere,
-			const Maths::FTransform& p_modelTransform,
+			const Maths::FMatrix4& p_modelTransform,
 			Rendering::Settings::ECullingOptions p_cullingOptions
 		) const;
 

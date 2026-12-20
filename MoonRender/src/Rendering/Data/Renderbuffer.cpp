@@ -10,6 +10,23 @@ namespace Rendering::Data
 {
 	namespace
 	{
+		void ReleaseRenderbuffer(
+			Rendering::Backend::ResourceHandle<Rendering::Backend::HwRenderbuffer> p_handle)
+		{
+			if (!static_cast<bool>(p_handle))
+			{
+				return;
+			}
+			if (Rendering::Context::Driver* const driver = Rendering::Context::Driver::TryGet())
+			{
+				driver->DestroyRenderbufferObject(p_handle);
+			}
+			else
+			{
+				Rendering::Backend::GetHandleAllocator().Deallocate(p_handle);
+			}
+		}
+
 		Rendering::HAL::Renderbuffer* Resolve(
 			const Rendering::Backend::ResourceHandle<Rendering::Backend::HwRenderbuffer>& p_handle)
 		{
@@ -27,7 +44,7 @@ namespace Rendering::Data
 
 	Renderbuffer::~Renderbuffer()
 	{
-		Rendering::Backend::Records::DestroyRenderbuffer(m_handle);
+		ReleaseRenderbuffer(m_handle);
 	}
 
 	Renderbuffer::Renderbuffer(Renderbuffer&& p_other) noexcept
@@ -45,7 +62,7 @@ namespace Rendering::Data
 	{
 		if (this != &p_other)
 		{
-			Rendering::Backend::Records::DestroyRenderbuffer(m_handle);
+			ReleaseRenderbuffer(m_handle);
 
 			m_handle = p_other.m_handle;
 			m_width = p_other.m_width;

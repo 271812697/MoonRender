@@ -19,7 +19,7 @@ namespace MOON {
         int dirType = 0;       // 0=正向,1=反向,2=双向,3=对称
 		int extrudeType = 0;   //0 =length,1=through all,2=uptoface
 		int addSubType = 0;//0=Add,1=sub
-		gp_Vec finalDir;
+		gp_Vec finalDir = gp_Vec(0.0, 0.0, 1.0);
 		Part::TopoShape upToFace;
 		/** The face a "up to face" pad or pocket extrudes to, kept the way the
 		 * other references are: the feature it was picked on plus the name of the

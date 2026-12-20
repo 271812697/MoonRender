@@ -3,7 +3,7 @@
 #include <Rendering/Core/ARenderPass.h>
 #include <Rendering/Data/Framebuffer.h>
 #include <Core/Rendering/PostProcess/AEffect.h>
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
 
 namespace Core::Rendering
 {

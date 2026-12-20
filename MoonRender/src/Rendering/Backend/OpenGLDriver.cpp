@@ -49,7 +49,7 @@ namespace
 	{
 		return ::Rendering::Backend::GetHandleAllocator().HandleCast<::Rendering::HAL::GLBuffer>(
 			::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwBufferObject>{ p_handleId });
-	}
+	}
 	/** The same for a command that carries the typed handle: the command keeps it (a four byte
 	 * value), the executor resolves it here, where the object lives. */
 	::Rendering::HAL::GLBuffer* ResolveBuffer(
@@ -266,9 +266,6 @@ namespace Rendering::Backend
 		}
 	}
 
-/** Binds the mesh's array, draws it, unbinds. The array name is asked for here, at replay
-	 * time: a mesh whose upload was deferred to this side (see Backend::DeferredDeleter) has one
-	 * by now, and no GL name is ever cached on the recording side. */
 	void OpenGLDriver::UpdateTextureObject(
 	::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwTexture> p_texture,
 	uint32_t p_x, uint32_t p_y, uint32_t p_width, uint32_t p_height,
@@ -857,6 +854,143 @@ void OpenGLDriver::ClearBufferFence(
 	buffer->ClearFence();
 }
 
+void OpenGLDriver::DestroyBufferObject(
+	::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwBufferObject> p_buffer)
+{
+	::Rendering::Backend::HandleAllocator& allocator =
+		::Rendering::Backend::GetHandleAllocator();
+	::Rendering::HAL::GLBuffer* const buffer =
+		allocator.HandleCast<::Rendering::HAL::GLBuffer>(p_buffer);
+	if (buffer == nullptr)
+	{
+		allocator.Deallocate(p_buffer);
+		return;
+	}
+
+	const uint32_t name = buffer->GetID();
+	void* const fence = buffer->GetFence();
+	// The record holds no GL work of its own: freeing it here is enough, then the names go.
+	allocator.Deallocate(p_buffer);
+	if (fence != nullptr)
+	{
+		glDeleteSync(static_cast<GLsync>(fence));
+	}
+	if (name != 0u)
+	{
+		glDeleteBuffers(1, &name);
+	}
+}
+
+void OpenGLDriver::DestroyVertexArrayObject(
+	::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwVertexArray> p_array)
+{
+	::Rendering::Backend::HandleAllocator& allocator =
+		::Rendering::Backend::GetHandleAllocator();
+	::Rendering::HAL::VertexArray* const array =
+		allocator.HandleCast<::Rendering::HAL::VertexArray>(p_array);
+	if (array == nullptr)
+	{
+		allocator.Deallocate(p_array);
+		return;
+	}
+
+	const uint32_t name = array->GetID();
+	allocator.Deallocate(p_array);
+	if (name != 0u)
+	{
+		glDeleteVertexArrays(1, &name);
+	}
+}
+
+void OpenGLDriver::DestroyTextureObject(
+	::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwTexture> p_texture)
+{
+	::Rendering::Backend::HandleAllocator& allocator =
+		::Rendering::Backend::GetHandleAllocator();
+	::Rendering::HAL::Texture* const texture =
+		allocator.HandleCast<::Rendering::HAL::Texture>(p_texture);
+	if (texture == nullptr)
+	{
+		allocator.Deallocate(p_texture);
+		return;
+	}
+	const uint32_t name = texture->GetID();
+	const bool isTexBuffer = texture->desc.isTextureBuffer;
+	const uint32_t texBufferId = texture->desc.texBufferId;
+	allocator.Deallocate(p_texture);
+	if (isTexBuffer && texBufferId != 0u)
+	{
+		glDeleteBuffers(1, &texBufferId);
+	}
+	if (name != 0u)
+	{
+		glDeleteTextures(1, &name);
+	}
+}
+
+void OpenGLDriver::DestroyFramebufferObject(
+	::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwFramebuffer> p_framebuffer)
+{
+	::Rendering::Backend::HandleAllocator& allocator =
+		::Rendering::Backend::GetHandleAllocator();
+	::Rendering::HAL::Framebuffer* const framebuffer =
+		allocator.HandleCast<::Rendering::HAL::Framebuffer>(p_framebuffer);
+	if (framebuffer == nullptr)
+	{
+		allocator.Deallocate(p_framebuffer);
+		return;
+	}
+
+	const uint32_t name = framebuffer->GetID();
+	allocator.Deallocate(p_framebuffer);
+	if (name != 0u)
+	{
+		glDeleteFramebuffers(1, &name);
+	}
+}
+
+void OpenGLDriver::DestroyRenderbufferObject(
+	::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwRenderbuffer> p_renderbuffer)
+{
+	::Rendering::Backend::HandleAllocator& allocator =
+		::Rendering::Backend::GetHandleAllocator();
+	::Rendering::HAL::Renderbuffer* const renderbuffer =
+		allocator.HandleCast<::Rendering::HAL::Renderbuffer>(p_renderbuffer);
+	if (renderbuffer == nullptr)
+	{
+		allocator.Deallocate(p_renderbuffer);
+		return;
+	}
+
+	const uint32_t name = renderbuffer->GetID();
+	allocator.Deallocate(p_renderbuffer);
+	if (name != 0u)
+	{
+		glDeleteRenderbuffers(1, &name);
+	}
+}
+
+void OpenGLDriver::DestroyProgramObject(
+	::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwProgram> p_program)
+{
+	::Rendering::Backend::HandleAllocator& allocator =
+		::Rendering::Backend::GetHandleAllocator();
+	::Rendering::HAL::ShaderProgram* const program =
+		allocator.HandleCast<::Rendering::HAL::ShaderProgram>(p_program);
+	if (program == nullptr)
+	{
+		allocator.Deallocate(p_program);
+		return;
+	}
+
+	const uint32_t name = program->GetID();
+	allocator.Deallocate(p_program);
+	if (name != 0u)
+	{
+		glDeleteProgram(name);
+	}
+}
+
 
 	void OpenGLDriver::CreateTextureObject(
 	::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwTexture> p_texture,
@@ -1128,19 +1262,26 @@ void OpenGLDriver::DrawVertexArray(const ::Rendering::Backend::DrawVertexArrayRe
 	}
 	void OpenGLDriver::DrawMesh(const ::Rendering::Backend::DrawMeshRequest& p_request)
 	{
-		if (p_request.mesh == nullptr || p_request.instances == 0)
+		if (p_request.instances == 0 || p_request.indexCount == 0)
 		{
 			return;
 		}
 
-		const auto& mesh = *p_request.mesh;
-		m_backend.BindVertexArray(mesh.GetVertexArrayId(p_request.subIndex));
+		// The draw command names the backend array, not the front-end mesh: the mesh may already
+		// be gone, and the destroy command recorded after this one has not run yet.
+		const uint32_t vertexArray = ::Rendering::Backend::Records::VertexArrayName(
+			p_request.vertexArray);
+		if (vertexArray == 0)
+		{
+			return;
+		}
+		m_backend.BindVertexArray(vertexArray);
 
 		// MOON_FRAME_TRACE: a draw that produces nothing says nothing. For the geometry sized
 		// draws print the state that decides it - the target actually bound, the program, depth
 		// test, and the GL error the call itself raised.
 		const bool traceDrawState = std::getenv("MOON_DRAW_TRACE") != nullptr
-			&& mesh.GetIndexCount(p_request.subIndex) > 1000;
+			&& p_request.indexCount > 1000;
 		if (traceDrawState)
 		{
 			GLint target = 0;
@@ -1311,17 +1452,11 @@ void OpenGLDriver::DrawVertexArray(const ::Rendering::Backend::DrawVertexArrayRe
 			std::fflush(stderr);
 		}
 
-		const uint32_t indexCount = mesh.GetIndexCount(p_request.subIndex);
-		if (indexCount == 0)
-		{
-			return;
-		}
-
 		// The draw call itself. The array and the program are already bound and the state already
 		// applied (the material's bind commands and the PipelineState command ran before this one),
 		// so nothing is left here but instancing the indices.
 		glDrawElementsInstanced(static_cast<GLenum>(p_request.primitiveMode),
-			static_cast<GLsizei>(indexCount), GL_UNSIGNED_INT, nullptr,
+			static_cast<GLsizei>(p_request.indexCount), GL_UNSIGNED_INT, nullptr,
 			static_cast<GLsizei>(p_request.instances));
 	}
 

@@ -226,9 +226,9 @@ Core::Rendering::SceneRenderer::SceneDescriptor Editor::Panels::AView::CreateSce
 {
 	auto scene = GetScene();
 	assert(scene&&"No scene assigned to this view!");
-	return {
-		*scene
-	};
+	Core::Rendering::SceneRenderer::SceneDescriptor descriptor{ *scene };
+	descriptor.bvh = GetBvhService();
+	return descriptor;
 }
 void Editor::Panels::AView::Resize(int width, int height)
 {
@@ -262,17 +262,18 @@ namespace Editor::Panels {
 	{
 		m_roaterCenter = center;
 	}
-	::Core::ECS::Actor* AView::GetSelectedActor()
+	::Ecs::Entity AView::GetSelectedEntity()
 	{
-		return nullptr;
+		return ::Ecs::Entity{};
 	}
-	void AView::SelectActor(::Core::ECS::Actor& actor)
+	void AView::SelectEntity(::Ecs::Entity p_entity)
+	{
+		(void)p_entity;
+	}
+	void AView::UnselectEntity()
 	{
 	}
-	void AView::UnselectActor()
-	{
-	}
-	bool AView::IsSelectActor()
+	bool AView::HasSelectedEntity()
 	{
 		return false;
 	}

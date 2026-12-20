@@ -1,4 +1,5 @@
-#include "Interactive/Widgets/ClipPlane.h"
+﻿#include "Interactive/Widgets/ClipPlane.h"
+#include <Core/SceneSystem/BvhService.h>
 #include "Interactive/Im3DRenderer.h"
 #include "Interactive/MathUtil/MathUtil.h"
 #include "renderer/SceneView.h"
@@ -10,12 +11,11 @@
 #include "Interactive/Interactive/RenderWindowInteractor.h"
 #include "core/component/CTopoShape.h"
 #include "TopoShape.h"
-#include "core/component/TopoShapeActor.h"
 #include "Interactive/GizmoBehaviour.h"
 #include <ThirdParty/imgui/imgui/imgui.h>
 #include "core/ViewTool.h"
 
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/MaterialOps.h>
 #include "Core/Global/ServiceLocator.h"
 #include <tracy/Tracy.hpp>
 namespace MOON {
@@ -189,8 +189,11 @@ class ClipPlane::ClipPlaneInternal {
 	void ClipPlane::onSetActive(bool flag)
 	{
 		if (flag) {
-			 auto center=m_sceneView->GetScene()->GetSceneBoundingBox().center();
-			 m_internal->center = Eigen::Vector3f(center.x,center.y,center.z);
+			auto* bvhService = m_sceneView != nullptr ? m_sceneView->GetBvhService() : nullptr;
+			if (bvhService != nullptr) {
+				auto center = bvhService->GetSceneBoundingBox().center();
+				m_internal->center = Eigen::Vector3f(center.x, center.y, center.z);
+			}
 		}
 	}
 

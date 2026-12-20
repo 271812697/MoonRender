@@ -1,18 +1,17 @@
-#include "parsescene.h"
+﻿#include "parsescene.h"
 #include "renderer/Context.h"
 #include "editor/UI/TreeViewPanel/treesync.h"
 #include "renderer/SceneView.h"
 #include "Core/Global/ServiceLocator.h"
-#include "Core/ECS/Components/CMaterialRenderer.h"
-#include "Core/ECS/Components/CPointLight.h"
-#include "Core/ECS/Components/CDirectionalLight.h"
-#include "Core/ECS/Components/CAmbientSphereLight.h"
-#include "Core/ECS/Components/CPostProcessStack.h"
+#include <Ecs/MaterialOps.h>
+#include <Ecs/LightManager.h>
+#include <Ecs/EntityInfoOps.h>
+#include <Ecs/RenderableOps.h>
 #include "Settings/DebugSetting.h"
 #include "io/io_occ_step.h"
 #include "core/log.h"
 #include "Core/Global/ServiceLocator.h"
-#include "Core/ECS/Components/CMaterialRenderer.h"
+#include <Ecs/MaterialOps.h>
 #include <Core/ResourceManagement/MaterialManager.h>
 #include <Core/ResourceManagement/ModelManager.h>
 #include <Core/ResourceManagement/ShaderManager.h>
@@ -31,26 +30,47 @@ namespace MOON {
 		float azimuth = b / 180.0 * 3.14159265;
 		return Maths::FVector3(cos(elevation) * sin(azimuth), sin(elevation), cos(elevation) * cos(azimuth)) * radius;
 	}
-	void EnsureViewportLights(Core::SceneSystem::Scene* scene) {
+	void EnsureViewportLights(Core::Engine& engine, Ecs::Scene* scene) {
 		if (scene == nullptr) {
 			return;
 		}
+		const auto createEntity = [&engine, scene](const std::string& p_name)
+		{
+			::Ecs::Entity const entity = engine.CreateEntity(p_name);
+			scene->AddEntity(entity);
+			return entity;
+		};
 		// Already there: every caller (the scene parser, the viewport's own update) asks for the
 		// same rig, and a second set would double the lighting.
-		if (scene->FindActorByName("HeadLight") != nullptr) {
+		if (!scene->FindEntityByName("HeadLight").isNull()) {
 			return;
 		}
+		/** A light on an entity, as a row of the scene's LightManager (stage S6 of
+		 * docs/FeatureRebuild.md): the kind of light and its falloff are fields of that row, so
+		 * there is no component class to make and nothing to remember about which class it was. */
+		const auto makeLight = [scene](::Ecs::Entity p_entity,
+			Rendering::Settings::ELightType p_type, float p_intensity) -> Rendering::Entities::Light&
+		{
+			Ecs::LightManager& lights = scene->GetManagers().GetLightManager();
+			lights.Create(p_entity, scene->GetManagers().GetTransformManager());
+			Rendering::Entities::Light& light =
+				lights.GetLight(lights.GetInstance(p_entity));
+			light.type = p_type;
+			light.intensity = p_intensity;
+			light.constant = 1.0f;
+			light.quadratic = 0.0f;
+			return light;
+		};
 		DebugSettings::instance().addCallBack("showLight", "default", [scene](NodeBase* self) {
 			bool value = self->getData<bool>();
-			scene->FindActorByName("PointLight1")->SetActive(value);
-			scene->FindActorByName("PointLight2")->SetActive(value);
-			scene->FindActorByName("PointLight3")->SetActive(value);
-			scene->FindActorByName("PointLight4")->SetActive(value);
+			Ecs::SetActiveRecursive(*scene, scene->FindEntityByName("PointLight1"), value);
+			Ecs::SetActiveRecursive(*scene, scene->FindEntityByName("PointLight2"), value);
+			Ecs::SetActiveRecursive(*scene, scene->FindEntityByName("PointLight3"), value);
+			Ecs::SetActiveRecursive(*scene, scene->FindEntityByName("PointLight4"), value);
 			});
 		
-		auto& ac1 = scene->CreateActor("PointLight1");
-		ac1.SetTag("PointLight");
-		auto& pointLight1 = ac1.AddComponent<Core::ECS::Components::CPointLight>();
+		::Ecs::Entity const ac1 = createEntity("PointLight1");
+		scene->GetManagers().GetEntityInfoManager().SetTag(ac1, "PointLight");
 		// The camera carries these lights with it (see SceneView::Update), so they are
 		// what keeps what is on screen lit from whatever direction it is looked at. They
 		// have to out-weigh the sky the material reflects, or the shading stays pinned to
@@ -59,74 +79,50 @@ namespace MOON {
 		float kB = kI / 1.5;
 		float kC = kI / 3.5;
 
-		pointLight1.SetIntensity(kI);
-		pointLight1.SetConstant(1.0);
-		//pointLight.SetLinear(0.0);
-
-		pointLight1.SetQuadratic(0.0);
+		makeLight(ac1, Rendering::Settings::ELightType::POINT, kI);
 
 		//ac1.SetParent(*ambient);
 		//ac1.transform.SetLocalPosition(GetSpherePosition(50, 10, 999));
 
-		auto& ac2 = scene->CreateActor("PointLight2");
-		ac2.SetTag("PointLight");
-		auto& pointLight2 = ac2.AddComponent<Core::ECS::Components::CPointLight>();
-		pointLight2.SetIntensity(kB);
-		pointLight2.SetConstant(1.0);
-		//pointLight.SetLinear(0.0);
-
-		pointLight2.SetQuadratic(0.0);
+		::Ecs::Entity const ac2 = createEntity("PointLight2");
+		scene->GetManagers().GetEntityInfoManager().SetTag(ac2, "PointLight");
+		makeLight(ac2, Rendering::Settings::ELightType::POINT, kB);
 
 		//ac2.SetParent(*ambient);
 		//ac2.transform.SetLocalPosition(GetSpherePosition(-75, 10, 999));
 
-		auto& ac3 = scene->CreateActor("PointLight3");
-		ac3.SetTag("PointLight");
-		auto& pointLight3 = ac3.AddComponent<Core::ECS::Components::CPointLight>();
-		pointLight3.SetIntensity(kC);
-		pointLight3.SetConstant(1.0);
-		//pointLight.SetLinear(0.0);
-
-		pointLight3.SetQuadratic(0.0);
+		::Ecs::Entity const ac3 = createEntity("PointLight3");
+		scene->GetManagers().GetEntityInfoManager().SetTag(ac3, "PointLight");
+		makeLight(ac3, Rendering::Settings::ELightType::POINT, kC);
 
 		//ac3.SetParent(*ambient);
 		//ac3.transform.SetLocalPosition(GetSpherePosition(0, 110, 999));
 
-		auto& ac4 = scene->CreateActor("PointLight4");
-		ac4.SetTag("PointLight");
-		auto& pointLight4 = ac4.AddComponent<Core::ECS::Components::CPointLight>();
-
-		pointLight4.SetIntensity(kC);
-		pointLight4.SetConstant(1.0);
-		//pointLight.SetLinear(0.0);
-
-		pointLight4.SetQuadratic(0.0);
+		::Ecs::Entity const ac4 = createEntity("PointLight4");
+		scene->GetManagers().GetEntityInfoManager().SetTag(ac4, "PointLight");
+		makeLight(ac4, Rendering::Settings::ELightType::POINT, kC);
 
 		//ac4.SetParent(*ambient);
 		//ac4.transform.SetLocalPosition(GetSpherePosition(0, -110, 999));
 
-		auto& ac5 = scene->CreateActor("HeadLight");
-		ac5.SetTag("PointLight");
-		auto& pointLight5 = ac5.AddComponent<Core::ECS::Components::CPointLight>();
-		pointLight5.SetIntensity(kB*5);
-		pointLight5.SetConstant(1.0);
-		//pointLight.SetLinear(0.0);
-
-		pointLight5.SetQuadratic(0.0);
-		GetTreeViewSync.Add(&ac1);
-		GetTreeViewSync.Add(&ac2);
-		GetTreeViewSync.Add(&ac3);
-		GetTreeViewSync.Add(&ac4);
-		GetTreeViewSync.Add(&ac5);
+		::Ecs::Entity const ac5 = createEntity("HeadLight");
+		scene->GetManagers().GetEntityInfoManager().SetTag(ac5, "PointLight");
+		makeLight(ac5, Rendering::Settings::ELightType::POINT, kB * 5);
+		GetTreeViewSync.Add(ac1);
+		GetTreeViewSync.Add(ac2);
+		GetTreeViewSync.Add(ac3);
+		GetTreeViewSync.Add(ac4);
+		GetTreeViewSync.Add(ac5);
 	}
 
 
 	
 
-	bool LoadSceneFromFile(const std::string& filename, Core::SceneSystem::Scene* scene);
-	bool LoadGLTF(const std::string& filename, Core::SceneSystem::Scene* scene, bool binary);
+	bool LoadSceneFromFile(const std::string& filename, Ecs::Scene* scene);
+	bool LoadGLTF(const std::string& filename, Core::Engine& engine, Ecs::Scene* scene, bool binary);
 	void OpenSceneFile(const std::string& path) {
-		Core::SceneSystem::Scene* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
+		Core::Engine& engine = GetService(Editor::Core::Context).engine;
+		Ecs::Scene* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
 		if (scene == nullptr) {
 			return;
 		}
@@ -140,10 +136,22 @@ namespace MOON {
 			// pointer that no longer points at an actor.
 			GetTreeViewSync.Refresh();
 			scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
-			scene->FindActorByName("Directional Light")->GetComponent<Core::ECS::Components::CDirectionalLight>()->SetIntensity(1.0f);
-		    scene->FindActorByName("Directional Light")->GetComponent<Core::ECS::Components::CDirectionalLight>()->GetData().castShadows = true;
-			EnsureViewportLights(scene);
-			GetTreeViewSync.Add(scene->FindActorByName("Post Process Stack"));
+			// The sun is a row of the scene's LightManager (stage S6): no component to ask.
+			::Ecs::Entity const sun = scene->FindEntityByName("Directional Light");
+			if (!sun.isNull()) {
+				Ecs::LightManager& lights = scene->GetManagers().GetLightManager();
+				if (lights.HasComponent(sun)) {
+					Rendering::Entities::Light& sunLight =
+						lights.GetLight(lights.GetInstance(sun));
+					sunLight.intensity = 1.0f;
+					sunLight.castShadows = true;
+				}
+			}
+			EnsureViewportLights(engine, scene);
+			::Ecs::Entity const postProcessStack = scene->FindEntityByName("Post Process Stack");
+			if (!postProcessStack.isNull()) {
+				GetTreeViewSync.Add(postProcessStack);
+			}
 		}
 
 		std::string sceneName = path;
@@ -152,14 +160,14 @@ namespace MOON {
 /*		if (ext == "scene")
 			LoadSceneFromFile(sceneName, scene);
 		else */if (ext == "gltf")
-			LoadGLTF(sceneName, scene, false);
+			LoadGLTF(sceneName, engine, scene, false);
 		else if (ext == "glb")
-			LoadGLTF(sceneName, scene, true);
+			LoadGLTF(sceneName, engine, scene, true);
 		else if (ext == "STEP"|| ext== "stp" || ext == "step") {
-			IO::ReadSTEP(sceneName.c_str(), scene);
+			IO::ReadSTEP(sceneName.c_str(), engine, scene);
 		}
 		else if (ext == "bin") {
-			IO::ReadSTEPBin(sceneName.c_str(), scene);
+			IO::ReadSTEPBin(sceneName.c_str(), engine, scene);
 		}
 		else
 		{
@@ -194,20 +202,20 @@ namespace MOON {
 				}
 			
 		
-				auto& actor = scene->CreateActor(sceneName);
-				GetTreeViewSync.Add(&actor);
-				actor.AddComponent<Core::ECS::Components::CModelRenderer>().SetModel(model);
+				::Ecs::Entity const entity = engine.CreateEntity(sceneName);
+				scene->AddEntity(entity);
+				GetTreeViewSync.Add(entity);
+				// The model is a row of the scene's RenderableManager (stage S6) - no component.
+				Ecs::SetModel(*scene, entity, model);
 				//actor.GetComponent<Core::ECS::Components::CTransform>()->SetMatrix(xform.data);
-				auto& materilaRener = actor.AddComponent<Core::ECS::Components::CMaterialRenderer>();
-				materilaRener.SetMaterialAtIndex(0, tempMat->DefaultInstance());
-				materilaRener.UpdateMaterialList();
+				Ecs::SetMaterialAtIndex(*scene, entity, 0, tempMat->DefaultInstance());
 			}
 
 		}
 		//scene->BuildSceneBvh();
 	}
 
-	//bool LoadSceneFromFile(const std::string& filename, Core::SceneSystem::Scene* scene)
+	//bool LoadSceneFromFile(const std::string& filename, Ecs::Scene* scene)
 	//{
 	//	FILE* file;
 	//	file = fopen(filename.c_str(), "r");
@@ -546,7 +554,7 @@ namespace MOON {
 	//}
 
 
-	bool LoadGLTF(const std::string& filename, Core::SceneSystem::Scene* scene, bool binary)
+	bool LoadGLTF(const std::string& filename, Core::Engine& engine, Ecs::Scene* scene, bool binary)
 	{
 		tinygltf::Model gltfModel;
 		tinygltf::TinyGLTF loader;
@@ -814,23 +822,25 @@ namespace MOON {
 		//Load Actor
 		{
 			const tinygltf::Scene gltfScene = gltfModel.scenes[gltfModel.defaultScene];
+			Ecs::TransformManager& transforms = scene->GetManagers().GetTransformManager();
 
 			for (int rootIdx = 0; rootIdx < gltfScene.nodes.size(); rootIdx++)
 			{
-				auto& rootActor = scene->CreateActor();
-				GetTreeViewSync.Add(&rootActor);
-				rootActor.SetName("Root " + std::to_string(rootIdx));
+				::Ecs::Entity const rootEntity =
+					engine.CreateEntity("Root " + std::to_string(rootIdx));
+				scene->AddEntity(rootEntity);
+				GetTreeViewSync.Add(rootEntity);
 				std::vector<int>indexStack;
 				//std::vector<Mat4>transformStack;
-				std::vector<int64_t>parentStack;
+				std::vector<::Ecs::Entity>parentStack;
 				indexStack.push_back(gltfScene.nodes[rootIdx]);
 				//transformStack.push_back(formaa);
-				parentStack.push_back(rootActor.GetID());
+				parentStack.push_back(rootEntity);
 				while (!indexStack.empty())
 				{
 					int nodeIdx = indexStack.back(); indexStack.pop_back();
 					//Mat4 parentMat = transformStack.back(); transformStack.pop_back();
-					int parentActorIdx = parentStack.back(); parentStack.pop_back();
+					::Ecs::Entity const parentEntity = parentStack.back(); parentStack.pop_back();
 
 
 					tinygltf::Node gltfNode = gltfModel.nodes[nodeIdx];
@@ -899,23 +909,21 @@ namespace MOON {
 							// TODO: Better naming
 							if (strcmp(name.c_str(), "") == 0)
 								name = "Mesh " + std::to_string(gltfNode.mesh) + " Prim" + prims[i].path;
-							auto& actor = scene->CreateActor();
-							GetTreeViewSync.Add(&actor);
-							actor.SetParent(*scene->FindActorByID(parentActorIdx));
-							actor.SetName(name);
+							::Ecs::Entity const entity = engine.CreateEntity(name);
+							scene->AddEntity(entity);
+							GetTreeViewSync.Add(entity);
+							Ecs::SetParent(*scene, entity, parentEntity);
 
 							auto mesh = Core::Global::ServiceLocator::Get<Core::ResourceManagement::ModelManager>().GetResource(prims[i].path);
-							actor.AddComponent<Core::ECS::Components::CModelRenderer>().SetModel(mesh);
+							Ecs::SetModel(*scene, entity, mesh);
 
-							actor.GetComponent<Core::ECS::Components::CTransform>()->SetMatrix(localMat.data);
-							auto& materilaRener = actor.AddComponent<Core::ECS::Components::CMaterialRenderer>();
+							transforms.SetLocalTransform(transforms.GetInstance(entity), localMat);
 							if (prims[i].materialIndex < 0) {
 								assert(false);
 							}
 
 							auto mat = Core::Global::ServiceLocator::Get<Core::ResourceManagement::MaterialManager>().GetResource(materilaMap[prims[i].materialIndex < 0 ? 0 : prims[i].materialIndex]);
-							materilaRener.SetMaterialAtIndex(0, mat->DefaultInstance());
-							materilaRener.UpdateMaterialList();
+							Ecs::SetMaterialAtIndex(*scene, entity, 0, mat->DefaultInstance());
 
 						}
 					}
@@ -924,16 +932,16 @@ namespace MOON {
 						// TODO: Better naming
 						if (strcmp(name.c_str(), "") == 0)
 							name = "Mesh #";
-						auto& actor = scene->CreateActor();
-						GetTreeViewSync.Add(&actor);
-						actor.SetParent(*scene->FindActorByID(parentActorIdx));
-						actor.SetName(name);
-						actor.GetComponent<Core::ECS::Components::CTransform>()->SetMatrix(localMat.data);
+						::Ecs::Entity const entity = engine.CreateEntity(name);
+						scene->AddEntity(entity);
+						GetTreeViewSync.Add(entity);
+						Ecs::SetParent(*scene, entity, parentEntity);
+						transforms.SetLocalTransform(transforms.GetInstance(entity), localMat);
 						for (size_t i = 0; i < gltfNode.children.size(); i++)
 						{
 							indexStack.push_back(gltfNode.children[i]);
 							//transformStack.push_back(xform);
-							parentStack.push_back(actor.GetID());
+							parentStack.push_back(entity);
 						}
 					}
 				}

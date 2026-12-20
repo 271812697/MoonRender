@@ -6,7 +6,6 @@
 #include "Sketcher/SketcherObjManager.h"
 #include "Sketcher/SketchePlane2D.h"
 #include "feature/Feature.h"
-#include "feature/SketcherFeature.h"
 #include "feature/SubShapeRef.h"
 #include "core/ViewTool.h"
 #include "core/log.h"
@@ -14,6 +13,7 @@
 #include "renderer/SceneView.h"
 #include "Interactive/Im3DRenderer.h"
 #include "Core/Global/ServiceLocator.h"
+#include <Ecs/EntityInfoOps.h>
 
 #include <TopoDS.hxx>
 #include <TopoDS_Edge.hxx>
@@ -894,19 +894,21 @@ namespace MOON {
             return false;
         }
         const auto picked
-            = std::get_if<Tools::Utils::OptRef<::Core::ECS::Actor>>(&pickingResult.value());
-        if (picked == nullptr || !picked->has_value()) {
+            = std::get_if<::Ecs::Entity>(&pickingResult.value());
+        if (picked == nullptr || picked->isNull()) {
             return false;
         }
-        ::Core::ECS::Actor* actor = &picked->value();
+        ::Ecs::Scene* scene = m_sceneView->GetScene();
+        if (scene == nullptr || !scene->HasEntity(*picked)) { return false; }
+        ::Ecs::Entity const pickedEntity = *picked;
 
         Feature* source = nullptr;
         std::string reference;
-        if (!ViewTool::getActorBasedFeature(actor, source, reference)) {
+        if (!ViewTool::GetEntityBasedFeature(pickedEntity, source, reference)) {
             CORE_WARN(
                 "[ExternalGeo] '{0}' does not belong to a feature, so it cannot be "
                 "referenced",
-                actor->GetName());
+                Ecs::NameOf(*scene, pickedEntity));
             return false;
         }
         if (!isSubShapeReference(reference)) {

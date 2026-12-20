@@ -1,8 +1,10 @@
-
-#include <Core/ECS/Components/CAmbientBoxLight.h>
-#include <Core/ECS/Components/CAmbientSphereLight.h>
-
+﻿
 #include <Rendering/View/CameraController.h>
+#include <Core/SceneSystem/BvhService.h>
+#include <Ecs/Scene.h>
+#include <Ecs/EntityInfoManager.h>
+#include <Ecs/RenderableManager.h>
+#include <Ecs/TransformManager.h>
 #include <iostream>
 #include <algorithm>
 #include <cmath>
@@ -19,12 +21,12 @@ namespace
 	 * multiplying it by a zero scroll ("0 * inf") is a NaN, which is how a camera
 	 * that was never touched ends up with a NaN position.
 	 */
-	float SceneExtentLength(::Core::SceneSystem::Scene* p_scene)
+	float SceneExtentLength(::Core::SceneSystem::BvhService* p_bvhService)
 	{
-		if (p_scene == nullptr) {
+		if (p_bvhService == nullptr) {
 			return 0.0f;
 		}
-		auto* bvh = p_scene->GetBvh();
+		auto* bvh = p_bvhService->m_sceneBvh;
 		if (bvh == nullptr || !bvh->m_bounds.isValid()) {
 			return 0.0f;
 		}
@@ -126,26 +128,46 @@ void Editor::Core::CameraController::SetInputCaptureQuery(InputCaptureQuery p_qu
 	m_isInputCaptured = std::move(p_query);
 }
 
-float GetActorFocusDist(Core::ECS::Actor& p_actor)
+/** How far back the camera has to stand to have an entity and everything under it in view.
+ *
+ * Read off the scene's rows: the model and its bounds come from the renderable column, the
+ * scale and the hierarchy from the transform column, "is it switched off" from the info
+ * manager. It used to walk the editor object.
+ */
+float GetEntityFocusDist(::Ecs::Scene& p_scene, ::Ecs::Entity p_entity)
 {
 	float distance = 4.0f;
 
-	if (p_actor.IsActive())
+	::Ecs::TransformManager& transforms = p_scene.GetManagers().GetTransformManager();
+	const ::Ecs::TransformManager::Instance instance = transforms.GetInstance(p_entity);
+	if (instance == 0 || !p_scene.GetManagers().GetEntityInfoManager().IsActive(p_entity))
 	{
-		if (auto modelRenderer = p_actor.GetComponent<Core::ECS::Components::CModelRenderer>())
-		{
-			const bool hasCustomBoundingSphere = modelRenderer->GetFrustumBehaviour() == Core::ECS::Components::CModelRenderer::EFrustumBehaviour::CUSTOM_BOUNDS;
-			const bool hasModel = modelRenderer->GetModel();
-			const auto boundingSphere = hasCustomBoundingSphere ? &modelRenderer->GetCustomBoundingSphere() : hasModel ? &modelRenderer->GetModel()->GetBoundingSphere() : nullptr;
-			const auto& actorPosition = p_actor.transform.GetWorldPosition();
-			const auto& actorScale = p_actor.transform.GetWorldScale();
-			const auto scaleFactor = std::max(std::max(actorScale.x, actorScale.y), actorScale.z);
+		return distance;
+	}
 
-			distance = std::max(distance, boundingSphere ? (boundingSphere->radius + Maths::FVector3::Length(boundingSphere->position)) * scaleFactor * 2.0f : 10.0f);
-		}
+	::Ecs::RenderableManager& renderables = p_scene.GetManagers().GetRenderableManager();
+	const ::Ecs::RenderableManager::Instance renderable = renderables.GetInstance(p_entity);
+	if (renderable != 0)
+	{
+		const bool hasCustomBoundingSphere =
+			renderables.GetFrustumBehaviour(renderable) == ::Ecs::RenderableManager::EFrustumBehaviour::CUSTOM_BOUNDS;
+		::Rendering::Resources::Model* model = renderables.GetModel(renderable);
+		const auto* boundingSphere = hasCustomBoundingSphere
+			? &renderables.GetCustomBoundingSphere(renderable)
+			: model != nullptr ? &model->GetBoundingSphere() : nullptr;
+		const auto& entityScale = transforms.GetWorldScale(instance);
+		const auto scaleFactor = std::max(std::max(entityScale.x, entityScale.y), entityScale.z);
 
-		for (auto child : p_actor.GetChildren())
-			distance = std::max(distance, GetActorFocusDist(*child));
+		distance = std::max(distance, boundingSphere
+			? (boundingSphere->radius + Maths::FVector3::Length(boundingSphere->position)) * scaleFactor * 2.0f
+			: 10.0f);
+	}
+
+	for (auto child = transforms.GetFirstChild(instance);
+		child != 0;
+		child = transforms.GetNextSibling(child))
+	{
+		distance = std::max(distance, GetEntityFocusDist(p_scene, transforms.GetEntity(child)));
 	}
 
 	return distance;
@@ -157,20 +179,30 @@ void ::Editor::Core::CameraController::HandleInputs(float p_deltaTime)
 	HandleMousePressed();
 	UpdateDepthRange();
 	auto& input = m_view.getInutState();
-	if (m_view.IsSelectActor()) {
+	if (m_view.HasSelectedEntity()) {
 
+		const ::Ecs::Entity selected = m_view.GetSelectedEntity();
+		::Ecs::Scene* scene = m_view.GetScene();
 
 		if (input.IsKeyPressed(Editor::Panels::KEYF))
 		{
-			auto& target = *m_view.GetSelectedActor();
-			MoveToTarget(target);
+			MoveToTarget(selected);
 		}
 
-		auto focusObjectFromAngle = [this](const Maths::FVector3& offset)
+		auto focusObjectFromAngle = [this, selected, scene](const Maths::FVector3& offset)
 			{
-				auto& target = *m_view.GetSelectedActor();
-				auto targetPos = target.transform.GetWorldPosition();
-				float dist = GetActorFocusDist(target);
+				if (scene == nullptr)
+				{
+					return;
+				}
+				::Ecs::TransformManager& transforms = scene->GetManagers().GetTransformManager();
+				const ::Ecs::TransformManager::Instance instance = transforms.GetInstance(selected);
+				if (instance == 0)
+				{
+					return;
+				}
+				auto targetPos = transforms.GetWorldPosition(instance);
+				float dist = GetEntityFocusDist(*scene, selected);
 				auto camPos = targetPos + offset * dist;
 				auto direction = Maths::FVector3::Normalize(targetPos - camPos);
 				m_camera.SetRotation(Maths::FQuaternion::LookAt(direction, abs(direction.y) == 1.0f ? Maths::FVector3::Right : Maths::FVector3::Up));
@@ -343,16 +375,23 @@ void ::Editor::Core::CameraController::UpdateDepthRange()
 	// decide, and it decides to have none - see below.
 	Maths::FVector3 sceneCenter = m_view.GetRoaterCenter();
 	float sceneRadius = 0.0f;
-	if (auto* bvh = m_view.GetScene()->GetBvh()) {
-		const auto& b = bvh->m_bounds;
-		// Only a box that is a box: an empty scene BVH keeps the default box, whose
-		// half diagonal overflows to inf, and a far plane taken from it would be inf as
-		// well - which is not a far plane an orthographic view can use (see below).
-		// Without usable bounds the roater center is used, exactly as when the scene has
-		// no BVH yet.
-		if (b.isValid() && std::isfinite(b.pmin.x) && std::isfinite(b.pmax.z)) {
-			sceneCenter = (b.pmin + b.pmax) * 0.5f;
-			sceneRadius = Maths::FVector3::Length(b.pmax - b.pmin) * 0.5f;
+	// A view can be asked to update while no scene is current (the start page, or right after a
+	// project is closed): there is no bounding box to size the planes from then, and the rest of
+	// this function works on the roater center alone.
+	if (auto* bvhService = m_view.GetBvhService())
+	{
+		if (auto* bvh = bvhService->m_sceneBvh)
+		{
+			const auto& b = bvh->m_bounds;
+			// Only a box that is a box: an empty scene BVH keeps the default box, whose
+			// half diagonal overflows to inf, and a far plane taken from it would be inf as
+			// well - which is not a far plane an orthographic view can use (see below).
+			// Without usable bounds the roater center is used, exactly as when the scene has
+			// no BVH yet.
+			if (b.isValid() && std::isfinite(b.pmin.x) && std::isfinite(b.pmax.z)) {
+				sceneCenter = (b.pmin + b.pmax) * 0.5f;
+				sceneRadius = Maths::FVector3::Length(b.pmax - b.pmin) * 0.5f;
+			}
 		}
 	}
 	// The distance the range is sized from is the one the camera would be at without the
@@ -406,13 +445,24 @@ void Editor::Core::CameraController::HandleFirstMouse()
 	m_orbitRotation = Maths::FQuaternion::Identity;
 }
 
-void Editor::Core::CameraController::MoveToTarget(::Core::ECS::Actor& p_target)
+void Editor::Core::CameraController::MoveToTarget(::Ecs::Entity p_target)
 {
+	::Ecs::Scene* scene = m_view.GetScene();
+	if (scene == nullptr)
+	{
+		return;
+	}
+	::Ecs::TransformManager& transforms = scene->GetManagers().GetTransformManager();
+	const ::Ecs::TransformManager::Instance instance = transforms.GetInstance(p_target);
+	if (instance == 0)
+	{
+		return;
+	}
 	m_cameraDestinations.push({
-		p_target.transform.GetWorldPosition() -
+		transforms.GetWorldPosition(instance) -
 		m_camera.GetRotation() *
 		Maths::FVector3::Forward *
-		GetActorFocusDist(p_target),
+		GetEntityFocusDist(*scene, p_target),
 		m_camera.GetRotation()
 		});
 }
@@ -483,16 +533,6 @@ bool Editor::Core::CameraController::IsOperating() const
 	return m_rightMousePressed || m_middleMousePressed;
 }
 
-void Editor::Core::CameraController::LockTargetActor(::Core::ECS::Actor& p_actor)
-{
-	m_lockedActor = p_actor;
-}
-
-void Editor::Core::CameraController::UnlockTargetActor()
-{
-	m_lockedActor = std::nullopt;
-}
-
 void Editor::Core::CameraController::EnableRotate(bool flag)
 {
 	m_enableRotate = flag;
@@ -514,21 +554,11 @@ bool Editor::Core::CameraController::TryGetPendingPose(
 	return true;
 }
 
-std::optional<std::reference_wrapper<Core::ECS::Actor>> Editor::Core::CameraController::GetTargetActor() const
-{
-	if (m_lockedActor.has_value())
-	{
-		return m_lockedActor;
-	}
-
-	return std::nullopt;
-}
-
 void Editor::Core::CameraController::HandleCameraPanning(const Maths::FVector2& p_mouseOffset, bool p_firstMouset)
 {
 	// Pass the scene size so the perspective pan scales with the model
 	// (mirrors the zoom behavior which also uses the scene bounds).
-	const float sceneSize = SceneExtentLength(m_view.GetScene());
+	const float sceneSize = SceneExtentLength(m_view.GetBvhService());
 	m_camera.HandleCameraPanning(p_mouseOffset, m_cameraDragSpeed, sceneSize);
 }
 
@@ -583,7 +613,7 @@ void Editor::Core::CameraController::HandleCameraZoom()
 		// instead of to a fixed number of units. Only a real size is used: this runs
 		// every frame, scrolling or not, so an inf size here is inf * 0 = NaN written
 		// straight into the camera position, which blanks the viewport for good.
-		const float sceneSize = SceneExtentLength(m_view.GetScene());
+		const float sceneSize = SceneExtentLength(m_view.GetBvhService());
 		if (sceneSize > 0.0f) {
 			m_camera.PersertiveZoom(verticalScroll * 0.1f * sceneSize * m_zoomSpeed);
 		}
@@ -682,7 +712,13 @@ void Editor::Core::CameraController::HandleMouseReleased()
 	{
 		m_rightMousePressed = false;
 		m_firstMouse = true;
-		auto box = m_view.GetScene()->GetSceneBoundingBox();
+		// No current scene (the start page, or a project that was just closed) means no box to put
+		// the mirror plane on: the plane keeps the value it has.
+		auto* bvhService = m_view.GetBvhService();
+		if (bvhService == nullptr) {
+			return;
+		}
+		auto box = bvhService->GetSceneBoundingBox();
 		if (box.isValid() ) {
 			// The margin that keeps the plane off the model is the mirror plane's own business:
 			// it scales with the scene (see ComputeMirrorPlane).

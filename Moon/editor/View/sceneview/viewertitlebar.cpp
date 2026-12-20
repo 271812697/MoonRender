@@ -1,10 +1,11 @@
-#include "viewertitlebar.h"
+﻿#include "viewertitlebar.h"
 #include "Core/Global/ServiceLocator.h"
 #include <Core/Rendering/EngineBufferRenderFeature.h>
 #include "renderer/SceneView.h"
+#include "Ecs/Scene.h"
 #include "Sketcher/SketcherObjManager.h"
 #include "Sketcher/SketcherObj.h"
-#include "Core/ECS/Components/CMaterialRenderer.h"
+#include <Ecs/MaterialOps.h>
 #include "editor/Command/viewer/CameraFitCommand.h"
 #include "renderer/PointRenderPass.h"
 #include "renderer/GizmoRenderPass.h"
@@ -148,10 +149,11 @@ namespace MOON {
 		virtual void execute()override {
 			bool value=action()->isChecked();
 			auto& view = GetService(Editor::Panels::SceneView);
-			if (view.IsSelectActor()) {
-				auto matList=view.GetSelectedActor()->GetComponent<Core::ECS::Components::CMaterialRenderer>();
-				if (matList) {
-					auto mat = matList->GetMaterialAtIndex(0);
+			if (view.HasSelectedEntity()) {
+				// The materials of the selection are a row of the scene's MaterialManager (stage S6).
+				auto* scene = view.GetScene();
+				if (scene != nullptr) {
+					auto mat = Ecs::MaterialAtIndex(*scene, view.GetSelectedEntity(), 0);
 					if (mat&&mat->SupportsFeature("WITH_EDGE")) {
 						mat->EnableFeature("WITH_EDGE",value);
 					}

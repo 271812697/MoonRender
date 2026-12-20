@@ -11,6 +11,9 @@
 namespace Rendering::Context {
 	class Driver;
 }
+namespace Core::SceneSystem {
+	class BvhService;
+}
 namespace Editor {
 	namespace Panels
 	{
@@ -25,6 +28,7 @@ namespace Editor {
 				const std::string& p_title,
 				::Rendering::Context::Driver& p_driver
 			);
+			virtual ~AView() = default;
 
 			virtual void Update(float p_deltaTime);
 			virtual void InitFrame();
@@ -79,7 +83,10 @@ namespace Editor {
 		 * is engine-side: framing is a view operation, so the hook lives on the view base. The
 		 * editor's view overrides it with the picking-aware version; a plain view does nothing. */
 		virtual void FitToFocus(const Maths::FVector3& p_direction) { (void)p_direction; }
-			virtual ::Core::SceneSystem::Scene* GetScene() = 0;
+			virtual ::Ecs::Scene* GetScene() = 0;
+			/** The scene query service of this view's scene, when it has one (the scene view does,
+			 * the material preview does not). The scene itself is only the entity set. */
+			virtual ::Core::SceneSystem::BvhService* GetBvhService() { return nullptr; }
 			std::pair<uint16_t, uint16_t> GetSafeSize() const;
 		    ::Core::Rendering::SceneRenderer& GetRenderer() ;
 			void Resize(int width, int height);
@@ -87,10 +94,15 @@ namespace Editor {
 			void ClearEvents();
 			Maths::FVector3 GetRoaterCenter();
 			void SetRotaterCenter(const Maths::FVector3&center);
-			virtual ::Core::ECS::Actor* GetSelectedActor();
-			virtual void SelectActor(::Core::ECS::Actor& actor);
-			virtual void UnselectActor();
-			virtual bool IsSelectActor();
+			/** What this view has selected. The identity is an entity, like everything else
+			 * the ECS side deals in - a camera move or a framing only needs the rows behind
+			 * it. A plain view has no selection and says so; the editor's scene view is the
+			 * one that overrides these. They used to hand out the editor object, which put
+			 * an `Actor` in the engine's view interface for no reason but history. */
+			virtual ::Ecs::Entity GetSelectedEntity();
+			virtual void SelectEntity(::Ecs::Entity p_entity);
+			virtual void UnselectEntity();
+			virtual bool HasSelectedEntity();
 		protected:
 			virtual ::Core::Rendering::SceneRenderer::SceneDescriptor CreateSceneDescriptor();
 

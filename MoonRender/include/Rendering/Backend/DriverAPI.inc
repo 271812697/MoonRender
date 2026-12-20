@@ -281,6 +281,32 @@ DECL_DRIVER_API(DownloadBufferObject,
 		std::shared_ptr<std::vector<uint8_t>> p_data,
 		std::function<void(bool)> p_onDone),
 	(p_buffer, p_offset, p_size, std::move(p_data), std::move(p_onDone)))
+
+// ---- Destruction: one command per resource, carrying the handle the owner was given -----------
+//
+// A resource's front-end owner records this when it is destroyed. The executor frees the backend
+// object and its GL name at that point in the stream: draws recorded earlier still resolve the
+// handle and run first, and anything recorded after the destroy cannot resolve it. The owner does
+// not keep the record alive, which is why deleting a Mesh on the main or a job thread is safe
+// without waiting for the render thread.
+DECL_DRIVER_API(DestroyBufferObject,
+	(::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwBufferObject> p_buffer),
+	(p_buffer))
+DECL_DRIVER_API(DestroyVertexArrayObject,
+	(::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwVertexArray> p_array),
+	(p_array))
+DECL_DRIVER_API(DestroyTextureObject,
+	(::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwTexture> p_texture),
+	(p_texture))
+DECL_DRIVER_API(DestroyFramebufferObject,
+	(::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwFramebuffer> p_framebuffer),
+	(p_framebuffer))
+DECL_DRIVER_API(DestroyRenderbufferObject,
+	(::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwRenderbuffer> p_renderbuffer),
+	(p_renderbuffer))
+DECL_DRIVER_API(DestroyProgramObject,
+	(::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwProgram> p_program),
+	(p_program))
 // Attaching a texture its owner already has, and choosing which colour attachments are written:
 // both are GL on the target object, so both belong to the side that owns the context.
 DECL_DRIVER_COMMAND(BindDescriptor, (const ::Rendering::Backend::BindDescriptorRequest& p_request), (p_request))

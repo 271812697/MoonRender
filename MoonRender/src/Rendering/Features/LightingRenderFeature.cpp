@@ -51,11 +51,11 @@ void Rendering::Features::LightingRenderFeature::OnBeginFrame(const Data::FrameD
 		lightDescriptor.frustumOverride :
 		frameDescriptor.camera->GetLightFrustum();
 
-	for (auto light : lightDescriptor.lights)
+	for (auto const& light : lightDescriptor.lights)
 	{
-		if (!frustum || IsLightInFrustum(light.get(), frustum.value()))
+		if (!frustum || IsLightInFrustum(light, frustum.value()))
 		{
-			lightMatrices.push_back(light.get().GenerateMatrix());
+			lightMatrices.push_back(light.GenerateMatrix());
 		}
 	}
 

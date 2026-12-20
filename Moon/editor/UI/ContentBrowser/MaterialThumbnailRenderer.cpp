@@ -1,4 +1,4 @@
-#include "MaterialThumbnailRenderer.h"
+﻿#include "MaterialThumbnailRenderer.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -90,7 +90,7 @@ namespace MOON
 
 		if (m_view == nullptr)
 		{
-			m_view = std::make_unique<Editor::Panels::PreviewView>(*editorContext.driver);
+			m_view = std::make_unique<Editor::Panels::PreviewView>(*editorContext.driver, editorContext.engine);
 			m_view->SetPreviewMesh(Editor::Panels::EPreviewMesh::SPHERE);
 		}
 

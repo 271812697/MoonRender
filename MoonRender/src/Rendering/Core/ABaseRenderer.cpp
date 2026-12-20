@@ -17,7 +17,7 @@ std::atomic_bool Rendering::Core::ABaseRenderer::s_isDrawing{ false };
 
 namespace
 {
-	const Rendering::Entities::Camera kDefaultCamera(Maths::FTransform());
+	const Rendering::Entities::Camera kDefaultCamera;
 
 	std::vector<Rendering::Geometry::Vertex> kUnitQuadVertices = {
 		{ {-1.0f, -1.0f, 0.0f}, {0.0f, 0.0f} }, // Bottom-left

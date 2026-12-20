@@ -51,7 +51,7 @@ namespace MOON {
 		case ROTATE_CAMERA_CCW:
 			break;
 		}
-		view.FitToSelectedActor(dir);
+		view.FitToSelectedEntity(dir);
 	}
 }
 

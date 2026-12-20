@@ -1,39 +1,97 @@
-#include "editor/UI/TaskPanel/DatumLineTask.h"
+﻿#include "editor/UI/TaskPanel/DatumLineTask.h"
 #include "Widgets/SliderFloatProperty.h"
 #include "Widgets/FVec3Property.h"
-#include "feature/DatumLineFeature.h"
 #include "feature/Feature.h"
-#include "core/component/TopoShapeActor.h"
+#include "feature/DatumLineFeature.h"
+#include "feature/FeatureOps.h"
+#include "feature/FeatureType.h"
+#include "core/FeatureEntity.h"
 #include "core/component/CTopoShape.h"
+#include "core/component/TopoShapePresentation.h"
 #include "TopoShape.h"
 #include "core/ViewTool.h"
 #include "core/log.h"
 #include "renderer/SceneView.h"
 #include "editor/UI/TreeViewPanel/treesync.h"
+#include <Core/Engine.h>
 #include <Core/Global/ServiceLocator.h>
+#include <Core/SceneSystem/SceneUtils.h>
+#include "renderer/Context.h"
 #include <Maths/FVector3.h>
 
 namespace MOON
 {
+	namespace
+	{
+		/** The parameters of a datum line, read from and written to the DatumLineFeature. */
+		struct DatumLineParams
+		{
+			static DatumLineFeature* As(Feature* p_feature)
+			{
+				return dynamic_cast<DatumLineFeature*>(p_feature);
+			}
+			static Maths::FVector3 Origin(Feature* f)
+			{
+				DatumLineFeature* p = As(f);
+				return p != nullptr ? p->origin : Maths::FVector3(0.0f, 0.0f, 0.0f);
+			}
+			static void SetOrigin(Feature* f, const Maths::FVector3& v)
+			{
+				if (DatumLineFeature* p = As(f)) {
+					p->origin = v;
+				}
+			}
+			static Maths::FVector3 Direction(Feature* f)
+			{
+				DatumLineFeature* p = As(f);
+				return p != nullptr ? p->direction : Maths::FVector3(0.0f, 0.0f, 1.0f);
+			}
+			static void SetDirection(Feature* f, const Maths::FVector3& v)
+			{
+				if (DatumLineFeature* p = As(f)) {
+					p->direction = v;
+				}
+			}
+			static float Length(Feature* f)
+			{
+				DatumLineFeature* p = As(f);
+				return p != nullptr ? p->length : 10.0f;
+			}
+			static void SetLength(Feature* f, float v)
+			{
+				if (DatumLineFeature* p = As(f)) {
+					p->length = v;
+				}
+			}
+		};
+
+		/// True when a feature is a datum line.
+		bool IsDatumLine(Feature* p_feature)
+		{
+			return dynamic_cast<DatumLineFeature*>(p_feature) != nullptr;
+		}
+	}
+
 	class DatumLineTask::Internal
 	{
 	public:
 		Internal(DatumLineTask* s, Feature* feature) : self(s)
 		{
 			if (feature) {
-				line = dynamic_cast<DatumLineFeature*>(feature);
+				line = IsDatumLine(feature) ? feature : nullptr;
 			}
 			else {
-				line = new DatumLineFeature("DatumLine");
+				line = FeatureOps::Create(
+					"DatumLineFeature", "DatumLine", "DatumLine", 0);
 				isCreatedFeature = true;
 			}
 
 			if (line) {
 				// Remember the committed values so Cancel can restore an
 				// already-existing datum line that was edited in this task.
-				backupOrigin = line->origin;
-				backupDirection = line->direction;
-				backupLength = line->length;
+				backupOrigin = DatumLineParams::Origin(line);
+				backupDirection = DatumLineParams::Direction(line);
+				backupLength = DatumLineParams::Length(line);
 			}
 		}
 		~Internal()
@@ -43,7 +101,7 @@ namespace MOON
 	private:
 		friend DatumLineTask;
 		DatumLineTask* self = nullptr;
-		DatumLineFeature* line = nullptr;
+		Feature* line = nullptr;
 		Maths::FVector3 backupOrigin;
 		Maths::FVector3 backupDirection;
 		float backupLength = 0.0f;
@@ -79,13 +137,13 @@ namespace MOON
 			return QVariant();
 		}
 		if (propertyName == "Datum Line:Origin") {
-			return QVariant::fromValue(mInternal->line->origin);
+			return QVariant::fromValue(DatumLineParams::Origin(mInternal->line));
 		}
 		if (propertyName == "Datum Line:Direction") {
-			return QVariant::fromValue(mInternal->line->direction);
+			return QVariant::fromValue(DatumLineParams::Direction(mInternal->line));
 		}
 		if (propertyName == "Datum Line:Length") {
-			return QVariant::fromValue(mInternal->line->length);
+			return QVariant::fromValue(DatumLineParams::Length(mInternal->line));
 		}
 		return QVariant();
 	}
@@ -97,15 +155,15 @@ namespace MOON
 		}
 		bool needsPreview = false;
 		if (propertyName == "Datum Line:Origin") {
-			mInternal->line->origin = value.value<Maths::FVector3>();
+			DatumLineParams::SetOrigin(mInternal->line, value.value<Maths::FVector3>());
 			needsPreview = true;
 		}
 		else if (propertyName == "Datum Line:Direction") {
-			mInternal->line->direction = value.value<Maths::FVector3>();
+			DatumLineParams::SetDirection(mInternal->line, value.value<Maths::FVector3>());
 			needsPreview = true;
 		}
 		else if (propertyName == "Datum Line:Length") {
-			mInternal->line->length = value.toFloat();
+			DatumLineParams::SetLength(mInternal->line, value.toFloat());
 			needsPreview = true;
 		}
 
@@ -119,20 +177,31 @@ namespace MOON
 		if (!mInternal->line) {
 			return;
 		}
-		if (!mInternal->line->execute()) {
+		// Through the operation table (feature/FeatureOps.h): the class that used to build the
+		// segment is gone, so a bare execute() would be the Feature3D default and build nothing.
+		if (!FeatureOps::Execute(*mInternal->line)) {
 			CORE_ERROR("Datum line preview failed");
 			return;
 		}
 
 		auto& view = GetService(Editor::Panels::SceneView);
 		auto scene = view.GetScene();
-		auto preActor = scene->FindActorByName("DatumLinePreview");
-		if (!preActor) {
-			preActor = new TopoActor("DatumLinePreview", "TopoShape", true);
+		Core::Engine& engine = GetService(Editor::Core::Context).engine;
+		// The preview is an entity drawn through a topology shape: the shape is the context's,
+		// keyed by entity (stage C of docs/FeatureRebuild.md).
+		::Ecs::Entity preview = scene->FindEntityByName("DatumLinePreview");
+		if (preview.isNull()) {
+			preview = engine.CreateEntity("DatumLinePreview", "TopoShape");
+			scene->AddEntity(preview);
 		}
-		auto topoComp = preActor->GetComponent<Core::ECS::Components::CTopoShape>();
+		auto* topoComp = MOON::TopoShapePresentation::Instance().Ensure(
+			engine, *scene, preview, "DatumLinePreview");
+		if (topoComp == nullptr) {
+			CORE_ERROR("[DatumLine] the preview shape could not be made");
+			return;
+		}
 		Part::TopoShape& topo = topoComp->GetTopoShape();
-		topo.setShape(mInternal->line->GetTopoShape().getShape());
+		topo.setShape(FeatureOps::FeatureShape(*mInternal->line).getShape());
 		topoComp->discretizationShape();
 	}
 
@@ -140,11 +209,13 @@ namespace MOON
 	{
 		auto& view = GetService(Editor::Panels::SceneView);
 		auto scene = view.GetScene();
-		auto preActor = scene->FindActorByName("DatumLinePreview");
-		if (preActor) {
-			GetTreeViewSync.Remove(preActor);
-			scene->RemoveActor(preActor);
-			delete preActor;
+		// By entity: the preview is an entity, and RemoveEntity takes its rows (and the shape,
+		// through the scene's removed hook) with it.
+		::Ecs::Entity const preview = scene->FindEntityByName("DatumLinePreview");
+		if (!preview.isNull()) {
+			GetTreeViewSync.Remove(preview);
+			Core::SceneSystem::DestroyEntityTree(
+				GetService(Editor::Core::Context).engine, *scene, preview);
 		}
 	}
 
@@ -153,8 +224,9 @@ namespace MOON
 		if (!mInternal->line) {
 			return;
 		}
-		mInternal->line->execute();
+		FeatureOps::Execute(*mInternal->line);
 		mInternal->line->makeDone();
+		FeatureOps::RefreshShapeDisplay(*mInternal->line);
 		clearPreview();
 	}
 
@@ -167,16 +239,16 @@ namespace MOON
 	{
 		clearPreview();
 		if (mInternal->isCreatedFeature) {
-			mInternal->line->RemoveFromScene();
-			delete mInternal->line;
+			FeatureEntity::Destroy(mInternal->line);
+			mInternal->line = nullptr;
 		}
 		else if (mInternal->line) {
 			// Restore the values the feature had when the task was opened.
-			mInternal->line->origin = mInternal->backupOrigin;
-			mInternal->line->direction = mInternal->backupDirection;
-			mInternal->line->length = mInternal->backupLength;
-			mInternal->line->execute();
-			mInternal->line->GetComponent<Core::ECS::Components::CTopoShape>()->discretizationShape();
+			DatumLineParams::SetOrigin(mInternal->line, mInternal->backupOrigin);
+			DatumLineParams::SetDirection(mInternal->line, mInternal->backupDirection);
+			DatumLineParams::SetLength(mInternal->line, mInternal->backupLength);
+			FeatureOps::Execute(*mInternal->line);
+			FeatureOps::RefreshShapeDisplay(*mInternal->line);
 		}
 	}
 }

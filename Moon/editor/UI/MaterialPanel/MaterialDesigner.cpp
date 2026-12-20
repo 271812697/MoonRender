@@ -57,7 +57,6 @@
 #include "Widgets/SliderFloatProperty.h"
 #include "Widgets/SliderIntProperty.h"
 #include "Widgets/Vec2Property.h"
-#include "core/ECS/Actor.h"
 #include "editor/UI/PropertyPanel/Collapsiblegroupboxwidget.h"
 #include "renderer/Context.h"
 

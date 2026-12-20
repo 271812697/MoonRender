@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include <Rendering/Data/PipelineState.h>
 #include <map>
 #include <cstdint>
@@ -8,11 +8,13 @@
 #include <Rendering/Entities/Drawable.h>
 #include <Rendering/Resources/Mesh.h>
 
-#include <Core/ECS/Actor.h>
-#include <Core/ECS/Components/CCamera.h>
+#include <Ecs/Entity.h>
+#include <Rendering/Entities/Camera.h>
 #include <Core/Rendering/EVisibilityFlags.h>
 #include <Core/Resources/MaterialAsset.h>
-#include <Core/SceneSystem/Scene.h>
+#include <Ecs/Scene.h>
+
+namespace Core::SceneSystem { class BvhService; }
 
 namespace Core::Rendering
 {
@@ -66,15 +68,18 @@ namespace Core::Rendering
 
 		struct SceneDescriptor
 		{
-			Core::SceneSystem::Scene& scene;
+			Ecs::Scene& scene;
 			Tools::Utils::OptRef<const ::Rendering::Data::Frustum> frustumOverride;
 			Tools::Utils::OptRef<::Rendering::Data::MaterialInstance> overrideMaterial;
 			Tools::Utils::OptRef<::Rendering::Data::MaterialInstance> fallbackMaterial;
+			/// The scene's query service (the grid pass sizes the mirror plane from it). Null for
+			/// a view whose scene has none.
+			::Core::SceneSystem::BvhService* bvh = nullptr;
 		};
 
 		struct SceneParsingInput
 		{
-			Core::SceneSystem::Scene& scene;
+			Ecs::Scene& scene;
 		};
 
 		struct SceneDrawablesDescriptor
@@ -99,7 +104,11 @@ namespace Core::Rendering
 
 		struct SceneDrawableDescriptor
 		{
-			Core::ECS::Actor& actor;
+			/// The entity the drawable belongs to: the identity every render pass uses, and the
+			/// only one there is (stage C of docs/FeatureRebuild.md: the editor object is gone).
+			Ecs::Entity entity;
+			/// This drawable is the sky sphere: the section passes skip it.
+			bool isSkybox = false;
 			EVisibilityFlags visibilityFlags = EVisibilityFlags::NONE;
 			std::optional<::Rendering::Geometry::BoundingSphere> bounds;
 			/** Source mesh of this drawable (used to match HZB occlusion results). */
@@ -160,7 +169,7 @@ namespace Core::Rendering
 		/** Rebuilds the parsed drawables the passes draw from. Runs every frame: the content
 		 * signature that used to guard a cache is gone (it hashed the whole scene each frame, and
 		 * a stale entry was a silent wrong frame). */
-		void UpdateParsedDrawables(Core::SceneSystem::Scene& p_scene);
+		void UpdateParsedDrawables(Ecs::Scene& p_scene);
 
 
 		SceneFilteredDrawablesDescriptor FilterDrawables(

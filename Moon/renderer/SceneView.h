@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "GizmoBehaviour.h"
 #include <Rendering/View/AViewControllable.h>
 #include "PickingRenderPass.h"
@@ -12,6 +12,7 @@
 namespace Core::SceneSystem
 {
 	class SceneManager;
+	class BvhService;
 }
 namespace Editor::Panels
 {
@@ -22,12 +23,15 @@ namespace Editor::Panels
 		SceneView(
 			const std::string& p_title
 		);
-		~SceneView();
+		~SceneView() = default;
 
 		virtual void Update(float p_deltaTime) override;
 		virtual void InitFrame() override;
-		virtual ::Core::SceneSystem::Scene* GetScene();
-		void FitToSelectedActor(const Maths::FVector3& dir);
+		virtual ::Ecs::Scene* GetScene();
+		::Core::SceneSystem::BvhService* GetBvhService() override;
+		/** Fits the selection (an entity's shape, not an object: stage C of
+		 * docs/FeatureRebuild.md), looking from p_dir. */
+		void FitToSelectedEntity(const Maths::FVector3& dir);
 		/** Fits whatever the view is about to work on - the selection, or the whole
 		 * scene when there is no selection or it cannot be framed - and looks from
 		 * p_dir. Used by the view cube faces, which must do something on every click. */
@@ -97,10 +101,15 @@ namespace Editor::Panels
 		 * @return false when nothing with a position is under the cursor. */
 		bool GetPickWorldPosition(Maths::FVector3& p_out) const;
 		::Rendering::Geometry::Ray GetMouseRay();
-		virtual ::Core::ECS::Actor* GetSelectedActor()override;
-		virtual void SelectActor(::Core::ECS::Actor& actor)override;
-		virtual void UnselectActor()override;
-		virtual bool IsSelectActor()override;
+		/** What the view has selected, in the shape the ECS uses: the view, the picking
+		 * target, the scene tree and the camera controller all deal in entities, and the
+		 * editor object behind one is a lookup away. The base view has no selection; these
+		 * are what the camera controller and the commands call through it. */
+		virtual void SelectEntity(::Ecs::Entity p_entity) override;
+		virtual ::Ecs::Entity GetSelectedEntity() override;
+		virtual void UnselectEntity() override;
+		/** True while the selected entity is still in the scene. */
+		virtual bool HasSelectedEntity() override;
 	protected:
 		virtual ::Core::Rendering::SceneRenderer::SceneDescriptor CreateSceneDescriptor() override;
 	private:
@@ -112,7 +121,7 @@ namespace Editor::Panels
 		/** True when some model in the scene holds a triangle mesh with bounds, i.e. when a
 		 * scene query build would have something to index. */
 		bool HasTrianglesToQuery();
-		void HandleActorPicking();
+		void HandleEntityPicking();
 		/** Applies a pick result to the hover / selection state. */
 		void ApplyPickResult(const Rendering::PickingRenderPass::PickingResult& p_result);
 		/** Synchronous click pick against the picking target drawn this frame. */
@@ -129,12 +138,14 @@ namespace Editor::Panels
 			const Maths::FVector3& p_forward,
 			const Maths::FQuaternion& p_rotation);
 	private:
-		int64_t mTargetActorId = -1;
+		/// What the view has selected: the entity (the editor object is a lookup away).
+		Ecs::Entity mTargetEntity;
 		::Core::SceneSystem::SceneManager& m_sceneManager;
 		Editor::Core::GizmoBehaviour m_gizmoOperations;
 		Editor::Core::EGizmoOperation m_currentOperation = Editor::Core::EGizmoOperation::TRANSLATE;
 		::Core::Resources::MaterialAsset m_fallbackMaterial;
-		Tools::Utils::OptRef<::Core::ECS::Actor> m_highlightedActor;
+		/// What the cursor is over: an entity, like everything else the pick path deals in.
+		::Ecs::Entity m_highlightedEntity;
 		std::optional<Editor::Core::GizmoBehaviour::EDirection> m_highlightedGizmoDirection;
 		/** What the picking target last said about the cursor: the actor (or gizmo
 		 * direction) that is drawn there, and the world position of that very pixel -
@@ -163,10 +174,5 @@ namespace Editor::Panels
 		int m_fitFramesLeft = 0;
 		/** Run in the frame the pending fit happened; may be empty. */
 		std::function<void()> m_onFitted;
-
-		/** The view's subscription to Actor::DestroyedEvent, which is static: it has to be
-		 * removed when the view goes, or the event keeps calling into a view that is not
-		 * there any more (see the destructor). */
-		std::optional<Tools::Eventing::ListenerID> m_actorDestroyedListener;
 	};
 }

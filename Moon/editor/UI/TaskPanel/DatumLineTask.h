@@ -3,7 +3,6 @@
 namespace MOON
 {
 	class Feature;
-	class DatumLineFeature;
 	class DatumLineTask : public ParamTaskDialog
 	{
 		Q_OBJECT

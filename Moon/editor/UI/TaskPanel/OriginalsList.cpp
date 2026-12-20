@@ -54,31 +54,38 @@ namespace MOON
 		Internal(
 			OriginalsList* p_self,
 			Feature& p_owner,
-			std::vector<Feature*>& p_originals,
+			std::function<std::vector<Feature*>()> p_get,
+			std::function<void(const std::vector<Feature*>&)> p_set,
 			std::function<void()> p_onChanged
 		)
 			: self(p_self)
 			, owner(p_owner)
-			, originals(p_originals)
+			, get(std::move(p_get))
+			, set(std::move(p_set))
 			, onChanged(std::move(p_onChanged))
 		{
 		}
 
 		OriginalsList* self = nullptr;
 		Feature& owner;
-		std::vector<Feature*>& originals;
+		/** The list is a link in a row (RepeatData): it is read and written through the
+		 * feature, never held here. */
+		std::function<std::vector<Feature*>()> get;
+		std::function<void(const std::vector<Feature*>&)> set;
 		std::function<void()> onChanged;
 		QListWidget* list = nullptr;
 	};
 
 	OriginalsList::OriginalsList(
 		Feature& p_owner,
-		std::vector<Feature*>& p_originals,
+		std::function<std::vector<Feature*>()> p_get,
+		std::function<void(const std::vector<Feature*>&)> p_set,
 		std::function<void()> p_onChanged,
 		QWidget* parent
 	)
 		: QWidget(parent)
-		, mInternal(new Internal(this, p_owner, p_originals, std::move(p_onChanged)))
+		, mInternal(new Internal(
+			this, p_owner, std::move(p_get), std::move(p_set), std::move(p_onChanged)))
 	{
 		auto* layout = new QVBoxLayout(this);
 		layout->setContentsMargins(0, 0, 0, 0);
@@ -123,7 +130,7 @@ namespace MOON
 			return;
 		}
 		mInternal->list->clear();
-		for (Feature* original : mInternal->originals) {
+		for (Feature* original : mInternal->get()) {
 			if (original == nullptr) {
 				continue;
 			}
@@ -159,13 +166,13 @@ namespace MOON
 				mInternal->owner.GetName(), selected->GetName());
 			return;
 		}
-		if (std::find(
-				mInternal->originals.begin(), mInternal->originals.end(), selected)
-			!= mInternal->originals.end()) {
+		std::vector<Feature*> originals = mInternal->get();
+		if (std::find(originals.begin(), originals.end(), selected) != originals.end()) {
 			return;
 		}
 
-		mInternal->originals.push_back(selected);
+		originals.push_back(selected);
+		mInternal->set(originals);
 		refresh();
 		if (mInternal->onChanged) {
 			mInternal->onChanged();
@@ -175,11 +182,12 @@ namespace MOON
 	void OriginalsList::removeCurrent()
 	{
 		const int row = mInternal->list->currentRow();
-		if (row < 0 || row >= static_cast<int>(mInternal->originals.size())) {
+		std::vector<Feature*> originals = mInternal->get();
+		if (row < 0 || row >= static_cast<int>(originals.size())) {
 			return;
 		}
-		mInternal->originals.erase(
-			mInternal->originals.begin() + static_cast<std::ptrdiff_t>(row));
+		originals.erase(originals.begin() + static_cast<std::ptrdiff_t>(row));
+		mInternal->set(originals);
 		refresh();
 		if (mInternal->onChanged) {
 			mInternal->onChanged();

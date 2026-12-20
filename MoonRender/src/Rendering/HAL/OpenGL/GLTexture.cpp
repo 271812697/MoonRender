@@ -35,15 +35,9 @@ Rendering::HAL::GLTexture::TTexture(Settings::ETextureType p_type, std::string_v
 template<>
 Rendering::HAL::GLTexture::~TTexture()
 {
-	if (m_textureContext.glId != 0)
-	{
-		if (this->desc.isTextureBuffer && this->desc.texBufferId != 0)
-		{
-			glDeleteBuffers(1, &this->desc.texBufferId);
-		}
-		glDeleteTextures(1, &m_textureContext.glId);
-		m_textureContext.glId = 0;
-	}
+	// The GL name and a texture buffer's data buffer are freed by
+	// OpenGLDriver::DestroyTextureObject on the side that owns the context; the record itself can
+	// run wherever the slot is released.
 }
 
 template<>

@@ -25,7 +25,8 @@ namespace Rendering::Data
 		/** Reserves the handle and records the creation of its backend object. */
 		explicit Renderbuffer(bool p_multiSample);
 
-		/** Frees the record now and queues the GL deletion to the side that owns the context. */
+		/** Records a destroy command while the driver is running; once the module is gone,
+		 * releases the handle record directly. */
 		~Renderbuffer();
 
 		Renderbuffer(const Renderbuffer&) = delete;

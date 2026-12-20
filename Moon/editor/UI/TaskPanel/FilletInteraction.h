@@ -8,7 +8,7 @@
 
 namespace MOON
 {
-	class FilletFeature;
+	class Feature;
 	class AxisTranslationWidget;
 	class ExecuteCommand;
 
@@ -28,7 +28,7 @@ namespace MOON
 	{
 	public:
 		FilletInteraction();
-		explicit FilletInteraction(FilletFeature* p_feature);
+		explicit FilletInteraction(Feature* p_feature);
 		~FilletInteraction() override;
 
 		FilletInteraction(const FilletInteraction&) = delete;
@@ -43,7 +43,7 @@ namespace MOON
 		void SetVisible(bool p_visible) override;
 		void SetBeginCallback(std::function<void()> p_callback) override;
 
-		FilletFeature* GetFillet() const { return m_feature; }
+		Feature* GetFillet() const { return m_feature; }
 
 		/** Puts the radius on the feature and the handles, and redraws the preview: what the panel
 		 * and the edges list go through when they change the fillet. */
@@ -91,7 +91,7 @@ namespace MOON
 		 * and gives it a radius that actually produces a fillet. */
 		bool buildFeature();
 
-		FilletFeature* m_feature = nullptr;
+		Feature* m_feature = nullptr;
 		/** Whether this object made the feature (and so has to delete it when the task is
 		 * dropped). A fillet that already exists is only edited. */
 		bool m_createdFeature = false;
