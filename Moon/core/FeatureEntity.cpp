@@ -91,16 +91,19 @@ namespace MOON
 				return;
 			}
 			GetTreeViewSync.Remove(entity);
-			if (!Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>())
+			if (Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>())
 			{
-				return;
+				auto& context = GetService(Editor::Core::Context);
+				if (Ecs::Scene* scene = context.sceneManager.GetCurrentScene();
+					scene != nullptr && scene->HasEntity(entity))
+				{
+					Core::SceneSystem::DestroyEntityTree(context.engine, *scene, entity);
+				}
 			}
-			auto& context = GetService(Editor::Core::Context);
-			if (Ecs::Scene* scene = context.sceneManager.GetCurrentScene();
-				scene != nullptr && scene->HasEntity(entity))
-			{
-				Core::SceneSystem::DestroyEntityTree(context.engine, *scene, entity);
-			}
+			// Moon-side ownership is outside the ECS managers: the feature deletion path
+			// releases the presentation handle and the manager row explicitly.
+			TopoShapePresentation::Instance().Release(entity);
+			EcsContext::Instance().GetFeatureManager().Detach(entity);
 		}
 
 		void Destroy(Feature* p_feature)

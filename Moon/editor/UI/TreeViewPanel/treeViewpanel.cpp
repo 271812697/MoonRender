@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "treeViewpanel.h"
 #include "core/FeatureEntity.h"
+#include "core/component/TopoShapePresentation.h"
 #include "editor/Language.h"
 #include "editor/UI/TreeViewPanel/EntityTreeModel.h"
 #include "editor/UI/TreeViewPanel/EntityTreeStyle.h"
@@ -557,8 +558,13 @@ namespace MOON {
 		auto scene = GetService(Editor::Panels::SceneView).GetScene();
 		GetTreeViewSync.Remove(entity);
 		if (scene != nullptr) {
+			const bool hasPresentation
+				= Ecs::TagOf(*scene, entity) == "TopoShape";
 			Core::SceneSystem::DestroyEntityTree(
 				GetService(Editor::Core::Context).engine, *scene, entity);
+			if (hasPresentation) {
+				TopoShapePresentation::Instance().Release(entity);
+			}
 		}
 		refreshSelectionAfterRemoval();
 	}

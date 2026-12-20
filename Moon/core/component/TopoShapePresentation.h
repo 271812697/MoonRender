@@ -37,9 +37,8 @@ namespace MOON
 		TopoShapePresentation& operator=(TopoShapePresentation const&) = delete;
 
 		/** Makes the presentation handle and the three render anchors of p_entity, if they
-		 * are not there yet. Idempotent. Installs the engine's entity-removed hook on first
-		 * use so a removed entity takes its presentation handle and FeatureManager row with
-		 * it. */
+		 * are not there yet. Idempotent. The owner of p_entity must call Release() before
+		 * destroying an entity that has a presentation handle. */
 		Core::ECS::Components::CTopoShape* Ensure(
 			Core::Engine& p_engine,
 			Ecs::Scene& p_scene,

@@ -2,8 +2,6 @@
 
 #include "core/component/CTopoShape.h"
 #include "core/component/TopoRenderAnchor.h"
-#include "core/EcsContext.h"
-#include "feature/FeatureManager.h"
 
 #include <Core/Engine.h>
 #include <Ecs/Scene.h>
@@ -40,15 +38,6 @@ namespace MOON
 		raw->OnStart();
 		TopoRenderAnchor::EnsureForEntity(p_engine, p_scene, p_entity, p_name);
 
-		// Every entity with a presentation handle takes it with it when the scene/engine
-		// removes it. The FeatureManager row is dropped on the same event: an entity that no
-		// longer exists must not be looked up as a feature.
-		p_engine.SetEntityRemovedHook(
-			[](::Ecs::Entity p_removed)
-			{
-				TopoShapePresentation::Instance().Release(p_removed);
-				EcsContext::Instance().GetFeatureManager().Detach(p_removed);
-			});
 		return raw;
 	}
 

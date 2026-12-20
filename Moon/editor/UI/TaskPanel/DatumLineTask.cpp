@@ -209,13 +209,14 @@ namespace MOON
 	{
 		auto& view = GetService(Editor::Panels::SceneView);
 		auto scene = view.GetScene();
-		// By entity: the preview is an entity, and RemoveEntity takes its rows (and the shape,
-		// through the scene's removed hook) with it.
+		// By entity: the preview is an entity; its presentation handle is released explicitly
+		// because the engine cannot know about Moon-side ownership.
 		::Ecs::Entity const preview = scene->FindEntityByName("DatumLinePreview");
 		if (!preview.isNull()) {
 			GetTreeViewSync.Remove(preview);
 			Core::SceneSystem::DestroyEntityTree(
 				GetService(Editor::Core::Context).engine, *scene, preview);
+			TopoShapePresentation::Instance().Release(preview);
 		}
 	}
 

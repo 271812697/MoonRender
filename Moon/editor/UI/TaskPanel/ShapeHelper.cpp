@@ -151,6 +151,7 @@ namespace MOON {
 					::Ecs::Entity const stale = scene->FindEntityByName("TopoShapePreview");
 					if (!stale.isNull()) {
 						Core::SceneSystem::DestroyEntityTree(engine, *scene, stale);
+						TopoShapePresentation::Instance().Release(stale);
 					}
 					mInternal->m_previewEntity =
 						engine.CreateEntity("TopoShapePreview", "TopoShape");
@@ -244,6 +245,7 @@ namespace MOON {
 				GetTreeViewSync.Remove(preview);
 				Core::SceneSystem::DestroyEntityTree(
 					GetService(Editor::Core::Context).engine, *scene, preview);
+				TopoShapePresentation::Instance().Release(preview);
 			}
 		}
 	}
@@ -273,6 +275,7 @@ namespace MOON {
 			GetTreeViewSync.Remove(preShape);
 			Core::SceneSystem::DestroyEntityTree(
 				GetService(Editor::Core::Context).engine, *scene, preShape);
+			TopoShapePresentation::Instance().Release(preShape);
 		}
 	}
 	void ShapeHelper::rollBackToBase()

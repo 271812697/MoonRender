@@ -23,7 +23,6 @@
 #include <Ecs/ManagerSet.h>
 
 #include <cstdint>
-#include <functional>
 #include <string_view>
 #include <vector>
 
@@ -54,8 +53,7 @@ namespace Core
 		Ecs::Entity CreateEntity(std::string_view p_name, std::string_view p_tag = std::string_view{});
 
 		/// Destroys every component row of the entity, then its id. Its transform children
-		/// become root nodes and stay alive (Filament's destroy semantics). The zone-removal
-		/// hook, when set, runs after the rows are gone.
+		/// become root nodes and stay alive (Filament's destroy semantics).
 		void DestroyEntity(Ecs::Entity p_entity);
 
 		/// Destroys p_entity and every entity under it in the transform hierarchy. Same
@@ -75,9 +73,6 @@ namespace Core
 
 		/// Lets the managers drop rows whose entity died through the EntityManager directly.
 		void Gc();
-
-		/// Called once for every entity this engine destroys, right after its rows are gone.
-		void SetEntityRemovedHook(std::function<void(Ecs::Entity)> p_hook);
 
 		// --- managers ----------------------------------------------------------------------
 
@@ -112,11 +107,8 @@ namespace Core
 		Ecs::EntityInfoManager const& GetEntityInfoManager() const noexcept { return m_managers.GetEntityInfoManager(); }
 
 	private:
-		void NotifyRemoved(Ecs::Entity p_entity);
-
 		Ecs::ManagerSet m_managers;
 		std::vector<Ecs::Entity> m_delayEntities;
-		std::function<void(Ecs::Entity)> m_entityRemovedHook;
 		uint64_t m_nextDefaultName = 1;
 	};
 }

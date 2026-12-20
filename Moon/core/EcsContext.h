@@ -16,8 +16,8 @@
 // It is a function-local singleton rather than a service: it is touched while a scene is being
 // created, which can happen before the editor has finished building its services, and a lazy
 // static has no construction order to get wrong. Rows are keyed by Ecs::Entity (a process-wide
-// id) and are created/destroyed by the bridge (core/FeatureEntity.h) and the engine's removed
-// hook.
+// id) and are created/detached by the bridge (core/FeatureEntity.h) when a feature leaves its
+// scene.
 
 #include "feature/FeatureManager.h"
 

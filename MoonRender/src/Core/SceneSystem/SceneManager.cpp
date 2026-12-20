@@ -111,8 +111,8 @@ void Core::SceneSystem::SceneManager::UnloadCurrentScene()
 {
 	if (m_currentScene)
 	{
-		// The engine destroys the rows and the ids; the scene's removed hook (registered on the
-		// engine by the Moon side) releases the state the engine cannot know about.
+		// The engine destroys the rows and the ids. Scene teardown runs after the document has
+		// released the Moon-side presentation/feature state it owns.
 		std::vector<Ecs::Entity> const entities = m_currentScene->GetEntities();
 		for (Ecs::Entity const entity : entities)
 		{

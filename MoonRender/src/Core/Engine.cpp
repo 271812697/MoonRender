@@ -69,7 +69,6 @@ void Core::Engine::DestroyEntity(Ecs::Entity p_entity)
 		return;
 	}
 	m_managers.DestroyEntity(p_entity);
-	NotifyRemoved(p_entity);
 }
 
 void Core::Engine::DestroyEntityTree(Ecs::Entity p_entity)
@@ -124,17 +123,4 @@ void Core::Engine::Update(float p_deltaTime)
 void Core::Engine::Gc()
 {
 	m_managers.Gc();
-}
-
-void Core::Engine::SetEntityRemovedHook(std::function<void(Ecs::Entity)> p_hook)
-{
-	m_entityRemovedHook = std::move(p_hook);
-}
-
-void Core::Engine::NotifyRemoved(Ecs::Entity p_entity)
-{
-	if (m_entityRemovedHook)
-	{
-		m_entityRemovedHook(p_entity);
-	}
 }
