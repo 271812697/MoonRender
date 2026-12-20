@@ -1,4 +1,5 @@
-#include <Core/Rendering/FramebufferUtil.h>
+﻿#include <Core/Rendering/FramebufferUtil.h>
+#include <Core/SceneSystem/BvhService.h>
 #include "DebugModelRenderFeature.h"
 #include "GridRenderPass.h"
 #include "Core/Global/ServiceLocator.h"
@@ -76,20 +77,26 @@ Editor::Rendering::GridRenderPass::GridRenderPass(::Rendering::Core::CompositeRe
 		}
 	};
 	
-	auto renderTexture = std::make_shared<::Rendering::HAL::Texture>(
+	auto renderTexture = std::make_shared<::Rendering::Data::Texture>(
 		::Rendering::Settings::ETextureType::TEXTURE_2D, "color");
 	renderTexture->Allocate(colorDesc);
-	auto depthTexture = std::make_shared<::Rendering::HAL::Texture>(
+	auto depthTexture = std::make_shared<::Rendering::Data::Texture>(
 		::Rendering::Settings::ETextureType::TEXTURE_2D, "depth");
 	depthTexture->Allocate(depthDesc);
 	depthTexture->SetBorderColor(Maths::FVector4::One);
-	m_mirroFbo.Attach<::Rendering::HAL::Texture>(renderTexture, ::Rendering::Settings::EFramebufferAttachment::COLOR);
-	m_mirroFbo.Attach<::Rendering::HAL::Texture>(depthTexture, ::Rendering::Settings::EFramebufferAttachment::DEPTH);
-	// The shadow pair's attachments are made and attached on the side that owns the context, like
-	// every other target (the manual Attach path built them on this thread, which produced names
-	// with no attachments there - see the [fbo] attach trace).
+	m_mirroFbo.Attach<::Rendering::Data::Texture>(renderTexture, ::Rendering::Settings::EFramebufferAttachment::COLOR);
+	m_mirroFbo.Attach<::Rendering::Data::Texture>(depthTexture, ::Rendering::Settings::EFramebufferAttachment::DEPTH);
+	// The shadow pair's colour textures are created here, as front-end objects, and attached by
+	// handle: that is what keeps the attachment list readable on this side. A target whose
+	// attachments the executor creates (SetupFramebufferWithDriver) has an empty list here until
+	// the command runs, and this pass samples its own target's colour (Filament's shape is the
+	// same: the pass owns the textures and names them by handle).
 	for (auto& mirroShadowFbo : m_mirroShadowFbo.GetFramebuffers()) {
-		::Core::Rendering::FramebufferUtil::SetupFramebufferWithDriver(mirroShadowFbo, shadowDesc, false, false, false);
+		auto shadowColor = std::make_shared<::Rendering::Data::Texture>(
+			::Rendering::Settings::ETextureType::TEXTURE_2D, "mirrorShadow");
+		shadowColor->Allocate(shadowDesc);
+		mirroShadowFbo.Attach<::Rendering::Data::Texture>(
+			shadowColor, ::Rendering::Settings::EFramebufferAttachment::COLOR);
 	}
 
 }
@@ -174,7 +181,8 @@ void Editor::Rendering::GridRenderPass::Draw(::Rendering::Data::PipelineState p_
 	float gridSize = 500.0f;
 	if (m_renderer.HasDescriptor<::Core::Rendering::SceneRenderer::SceneDescriptor>()) {
 		const auto& sceneDescriptor = m_renderer.GetDescriptor<::Core::Rendering::SceneRenderer::SceneDescriptor>();
-		if (auto* bvh = sceneDescriptor.scene.GetBvh()) {
+		auto* bvhService = sceneDescriptor.bvh;
+		if (auto* bvh = bvhService != nullptr ? bvhService->m_sceneBvh : nullptr) {
 			const auto& b = bvh->m_bounds;
 			// Only bounds that are bounds: an empty scene BVH keeps the default box,
 			// whose extent overflows to inf and would scale the plane to a size that
@@ -195,8 +203,8 @@ void Editor::Rendering::GridRenderPass::Draw(::Rendering::Data::PipelineState p_
 	//Maths::FMatrix4::Scaling({ gridSize * 2.0f, 1.f, gridSize * 2.0f });
 
 	model = Maths::FMatrix4::Transpose(model);
-	const auto& color = m_mirroFbo.GetAttachment<::Rendering::HAL::GLTexture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0);
-	const auto& shadow = m_mirroShadowFbo[0].GetAttachment<::Rendering::HAL::GLTexture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0);
+	const auto& color = m_mirroFbo.GetAttachment<::Rendering::Data::Texture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0);
+	const auto& shadow = m_mirroShadowFbo[0].GetAttachment<::Rendering::Data::Texture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0);
 	m_gridMaterial.SetProperty("u_Color", gridDescriptor.gridColor*0.7f);
 	m_gridMaterial.SetProperty("u_PlaneTransform", model);
 	m_gridMaterial.SetProperty("u_MirrorTex", &color.value());
@@ -208,7 +216,7 @@ void Editor::Rendering::GridRenderPass::Draw(::Rendering::Data::PipelineState p_
 	//if (false) {
 	//	ImVec2 a = { 0,1 }, b = { 1,0 };
 	//	ImVec2 size = ImVec2(frameDesc.renderWidth, frameDesc.renderHeight);
-	//	auto resid = m_mirroShadowFbo.GetAttachment<::Rendering::HAL::GLTexture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0);
+	//	auto resid = m_mirroShadowFbo.GetAttachment<::Rendering::Data::Texture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0);
 	//	ImGui::Image(resid->GetID(), size, a, b);
 	//}
 }

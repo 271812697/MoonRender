@@ -5,6 +5,7 @@
 
 #include "core/component/CTopoShape.h"
 #include "feature/Feature.h"
+#include "feature/FeatureOps.h"
 #include "TopoShape.h"
 
 #include <BRepPrimAPI_MakeBox.hxx>
@@ -341,9 +342,9 @@ namespace MOON {
 	{
 		BRepPrimAPI_MakeBox mkBox(2.0 * scale.x(), 2.0 * scale.y(), 2.0 * scale.z());
 		TopoDS_Shape resultShape = mkBox.Shape();
-		auto* topoActor = new Feature3D("BoxFeature", "Box");
-		const auto& topoComp = topoActor->GetComponent<Core::ECS::Components::CTopoShape>();
-		Part::TopoShape& topo = topoComp->GetTopoShape();
+		Feature* topoActor = FeatureOps::Create("Feature3D", "BoxFeature", "Box", 0);
+		// Feature3D owns the Part::TopoShape; the entity reaches it through FeatureManager.
+		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
 		topo.setShape(resultShape, false);
 
 		Eigen::Matrix4f mat1 = Coord3(-scale, Eigen::Matrix3f::Identity(), Eigen::Vector3f(1, 1, 1));

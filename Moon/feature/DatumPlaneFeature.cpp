@@ -1,5 +1,4 @@
-#include "feature/DatumPlaneFeature.h"
-#include "core/component/CTopoShape.h"
+﻿#include "feature/DatumPlaneFeature.h"
 #include "core/log.h"
 #include "TopoShape.h"
 #include "base/BoundBox.h"
@@ -435,7 +434,7 @@ namespace MOON
 			// A datum has nothing below it to be named after, so - like the datum
 			// line - it hands on a bare shape and skips setResultShape(), which would
 			// warn about the missing element map on every recompute.
-			topoShape->setShape(face);
+			GetTopoShape().setShape(face);
 			getPreviewShape().setShape(face);
 
 			origin = planeOrigin;

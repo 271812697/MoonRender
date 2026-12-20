@@ -1,12 +1,17 @@
 ﻿#include <tinyxml2.h>
 #include <filesystem>
 
-#include "Core/SceneSystem/SceneManager.h"
-#include "Core/ECS/Components/CDirectionalLight.h"
-#include "Core/ECS/Components/CAmbientSphereLight.h"
-#include "Core/ECS/Components/CCamera.h"
+#include <Core/Engine.h>
+#include <Core/SceneSystem/BvhService.h>
+#include <Core/SceneSystem/SceneDefaults.h>
+#include <Core/SceneSystem/SceneSerializer.h>
+#include <Ecs/Scene.h>
 
-Core::SceneSystem::SceneManager::SceneManager(const std::string& p_sceneRootFolder) : m_sceneRootFolder(p_sceneRootFolder)
+#include "Core/SceneSystem/SceneManager.h"
+
+Core::SceneSystem::SceneManager::SceneManager(Core::Engine& p_engine, const std::string& p_sceneRootFolder)
+	: m_sceneRootFolder(p_sceneRootFolder)
+	, m_engine(p_engine)
 {
 	LoadEmptyScene();
 }
@@ -32,28 +37,32 @@ void Core::SceneSystem::SceneManager::LoadAndPlayDelayed(const std::string& p_pa
 			std::string previousSourcePath = GetCurrentSceneSourcePath();
 			LoadScene(p_path, p_absolute);
 			StoreCurrentSceneSourcePath(previousSourcePath);
-			GetCurrentScene()->Play();
+			Play();
 		};
 }
 
 void Core::SceneSystem::SceneManager::LoadEmptyScene()
 {
 	UnloadCurrentScene();
-	m_currentScene.reset(new Scene());
+	m_currentScene = std::make_unique<Ecs::Scene>(m_engine.GetManagers());
+	m_bvhService = std::make_unique<BvhService>(m_currentScene.get());
+	m_isPlaying = false;
 	SceneLoadEvent.Invoke();
 }
 
 void Core::SceneSystem::SceneManager::LoadDefaultScene()
 {
 	UnloadCurrentScene();
-	m_currentScene.reset(new Scene());
-	
-	m_currentScene->AddDefaultLights();
+	m_currentScene = std::make_unique<Ecs::Scene>(m_engine.GetManagers());
+	m_bvhService = std::make_unique<BvhService>(m_currentScene.get());
+	m_isPlaying = false;
 
-	//m_currentScene->AddDefaultReflections();
-	//m_currentScene->AddDefaultAtmosphere();
-	//m_currentScene->AddDefaultSkysphere();
-	m_currentScene->AddDefaultPostProcessStack();
+	AddDefaultLights(m_engine, *m_currentScene);
+
+	//AddDefaultReflections(m_engine, *m_currentScene);
+	//AddDefaultAtmosphere(m_engine, *m_currentScene);
+	//AddDefaultSkysphere(m_engine, *m_currentScene);
+	AddDefaultPostProcessStack(m_engine, *m_currentScene);
 	SceneLoadEvent.Invoke();
 }
 
@@ -89,7 +98,7 @@ bool Core::SceneSystem::SceneManager::LoadSceneFromMemory(tinyxml2::XMLDocument&
 			if (sceneNode)
 			{
 				LoadEmptyScene();
-				m_currentScene->OnDeserialize(p_doc, sceneNode);
+				SceneSerializer::Deserialize(m_engine, *m_currentScene, p_doc, sceneNode);
 				return true;
 			}
 		}
@@ -102,7 +111,17 @@ void Core::SceneSystem::SceneManager::UnloadCurrentScene()
 {
 	if (m_currentScene)
 	{
+		// The engine destroys the rows and the ids; the scene's removed hook (registered on the
+		// engine by the Moon side) releases the state the engine cannot know about.
+		std::vector<Ecs::Entity> const entities = m_currentScene->GetEntities();
+		for (Ecs::Entity const entity : entities)
+		{
+			m_engine.DestroyEntity(entity);
+		}
+		m_currentScene->Clear();
+		m_bvhService.reset();
 		m_currentScene.reset();
+		m_isPlaying = false;
 		SceneUnloadEvent.Invoke();
 	}
 
@@ -114,9 +133,29 @@ bool Core::SceneSystem::SceneManager::HasCurrentScene() const
 	return m_currentScene != nullptr;
 }
 
-Core::SceneSystem::Scene* Core::SceneSystem::SceneManager::GetCurrentScene() const
+Ecs::Scene* Core::SceneSystem::SceneManager::GetCurrentScene() const
 {
 	return m_currentScene.get();
+}
+
+Core::SceneSystem::BvhService* Core::SceneSystem::SceneManager::GetBvhService() const
+{
+	return m_bvhService.get();
+}
+
+Core::Engine& Core::SceneSystem::SceneManager::GetEngine() const
+{
+	return m_engine;
+}
+
+void Core::SceneSystem::SceneManager::Play()
+{
+	m_isPlaying = true;
+}
+
+bool Core::SceneSystem::SceneManager::IsPlaying() const
+{
+	return m_isPlaying;
 }
 
 std::string Core::SceneSystem::SceneManager::GetCurrentSceneSourcePath() const

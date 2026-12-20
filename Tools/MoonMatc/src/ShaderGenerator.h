@@ -4,16 +4,17 @@
 #include <string>
 #include <vector>
 
+#include "CodeGenerator.h"
 #include "Matc.h"
 #include "MaterialBuilder.h"
 
-/** The stage code generator (filament's filamat/src/shaders/ShaderGenerator).
+/** The stage generator (filament's filamat/src/shaders/ShaderGenerator).
  *
- * One instance is the generator for one material: it holds the material, the MaterialInputs
- * fields the material's fragment code writes, the common prelude and the include resolver.
- * Everything that decides what a stage looks like - defines, varyings, attributes, skeleton
- * main, MaterialInputs struct, lit-surface stack, #line placement - is a member method here;
- * CompileSource only asks for stages and packages the result.
+ * One instance is the generator for one material. It decides what a stage is made of and in which
+ * order - version, defines, prelude, varyings, attributes, parameters, the entry point, the
+ * generated main - and it owns the include resolver that splices the prelude's files in. The text
+ * of each part comes from CodeGenerator; the material-level analysis (what the fragment code
+ * writes, whether the stage defines its own main, which features a geometry block needs) is here.
  */
 namespace Moon::Matc
 {
@@ -68,14 +69,13 @@ namespace Moon::Matc
 		const std::string& Error() const { return m_error; }
 
 	private:
-		/** EngineUBO + Utils + MaterialInputs: the part every stage shares. */
+		/** The engine's blocks, the shared utilities and the material input model: the part every
+		 * stage carries before its own code. */
 		std::string BuildPrelude() const;
-		std::string MaterialInputsPrelude() const;
-		std::string VaryingsPrelude(bool p_vertex, bool p_needsTbn) const;
-		std::string AttributeDeclarations(Stage p_stage) const;
-		std::string VertexSkeleton(bool p_hasUserVertex, bool p_needsTbn) const;
-		std::string FragmentSkeleton() const;
-		std::string LitSurfacePrelude(bool p_skeletonStage) const;
+
+		/** Splices one engine-relative header in, with a #line naming it (filament's
+		 * writeCommonChunks/appendShader). */
+		void AppendFile(std::string& p_out, const std::string& p_relative) const;
 
 		static bool DefinesMain(const std::string& p_body);
 		static int GeometryGuardFeature(const std::string& p_body, std::string& p_feature);
@@ -86,6 +86,7 @@ namespace Moon::Matc
 		std::string m_fileName;
 		std::vector<std::string> m_includeDirs;
 		IncludeResolver m_includeResolver;
+		CodeGenerator m_code;
 		std::string m_prelude;
 		std::string m_error;
 	};

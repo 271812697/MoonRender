@@ -14,7 +14,6 @@ material {
 
     // Variant whose fragment stage is empty: the shadow pass only needs geometry.
     features : [ ALPHA_CLIPPING ],
-    passes   : [ SHADOW_PASS ],
 
     parameters : [
         { type : sampler2D, name : u_DiffuseMap, label : "Diffuse Map", group : "Maps" },

@@ -25,9 +25,11 @@ Core::Rendering::EngineBufferRenderFeature::EngineBufferRenderFeature(
 ) : 
 	ARenderFeature(p_renderer, p_executionPolicy)
 {
-	m_engineBuffer = std::make_unique<::Rendering::HAL::UniformBuffer>();
+	m_engineBuffer = std::make_unique<::Rendering::Data::BufferObject>(
+		::Rendering::Settings::EBufferType::UNIFORM);
 	m_engineBuffer->Allocate(kUBOSize, ::Rendering::Settings::EAccessSpecifier::STREAM_DRAW);
-	m_reflectionBuffer = std::make_unique<::Rendering::HAL::UniformBuffer>();
+	m_reflectionBuffer = std::make_unique<::Rendering::Data::BufferObject>(
+		::Rendering::Settings::EBufferType::UNIFORM);
 	m_reflectionBuffer->Allocate(sizeof(ReflectionUBO), ::Rendering::Settings::EAccessSpecifier::STATIC_DRAW);
 	{
 		// The IBL path scales its result by this block's brightness (Filament's iblLuminance)
@@ -194,10 +196,10 @@ void Core::Rendering::EngineBufferRenderFeature::OnBeginFrame(const ::Rendering:
 
 	m_perViewSet.SetBuffer(::Rendering::Settings::kEngineUBOBinding,
 		::Rendering::Data::Descriptor::BufferType::Uniform,
-		m_engineBuffer->GetID(), 0, static_cast<uint32_t>(m_engineBuffer->GetSize()));
+		m_engineBuffer->GetHandle(), 0, static_cast<uint32_t>(m_engineBuffer->GetSize()));
 	m_perViewSet.SetBuffer(::Rendering::Settings::kReflectionUBOBinding,
 		::Rendering::Data::Descriptor::BufferType::Uniform,
-		m_reflectionBuffer->GetID(), 0, static_cast<uint32_t>(m_reflectionBuffer->GetSize()));
+		m_reflectionBuffer->GetHandle(), 0, static_cast<uint32_t>(m_reflectionBuffer->GetSize()));
 
 }
 
@@ -230,7 +232,7 @@ void Core::Rendering::EngineBufferRenderFeature::OnBeforeDraw(::Rendering::Data:
 		auto& pool = ::Rendering::Data::UniformBufferPool::Get();
 		pool.Write(m_objectSlice, &object);
 		m_perRenderableSet.SetBuffer(::Rendering::Settings::kObjectUBOBinding,
-			::Rendering::Data::Descriptor::BufferType::Uniform, pool.GetBufferId(),
+			::Rendering::Data::Descriptor::BufferType::Uniform, pool.GetHandle(),
 			m_objectSlice.offset, m_objectSlice.size);
 	}
 }

@@ -9,7 +9,7 @@
 #include <Maths/FVector4.h>
 #include <Tools/Utils/PathParser.h>
 #include <Rendering/Settings/EBindingPoint.h>
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/MaterialOps.h>
 #include <Core/Global/ServiceLocator.h>
 #include <Core/Rendering/EngineBufferRenderFeature.h>
 #include <Core/Rendering/EngineDrawableDescriptor.h>
@@ -19,7 +19,7 @@
 #include <Core/ResourceManagement/ShaderManager.h>
 #include <Core/ResourceManagement/TextureManager.h>
 #include <Core/Rendering/FramebufferUtil.h>
-#include <Rendering/HAL/Renderbuffer.h>
+#include <Rendering/Data/Renderbuffer.h>
 #include <Rendering/HAL/Profiling.h>
 #include <Rendering/Resources/Loaders/TextureLoader.h>
 
@@ -78,24 +78,24 @@ Core::Rendering::SkyboxRenderPass::SkyboxRenderPass(::Rendering::Core::Composite
 	m_clearMaterial.SetMaterial(GetShaderService[":Shaders\\ClearBackground.shader"]);
 }
 
-::Rendering::HAL::Texture* Core::Rendering::SkyboxRenderPass::GetSkyBoxCube()
+::Rendering::Data::Texture* Core::Rendering::SkyboxRenderPass::GetSkyBoxCube()
 {
 	return skyBoxCube.get();
 }
 
-::Rendering::HAL::Texture* Core::Rendering::SkyboxRenderPass::GetIrradianceCube()
+::Rendering::Data::Texture* Core::Rendering::SkyboxRenderPass::GetIrradianceCube()
 {
 	return irradianceCube.get();
 }
 
-::Rendering::HAL::Texture* Core::Rendering::SkyboxRenderPass::GetPrefilterCube()
+::Rendering::Data::Texture* Core::Rendering::SkyboxRenderPass::GetPrefilterCube()
 {
 	return prefilterCube.get();
 }
 
-::Rendering::HAL::Texture* Core::Rendering::SkyboxRenderPass::GetBrdfTexture()
+::Rendering::Data::Texture* Core::Rendering::SkyboxRenderPass::GetBrdfTexture()
 {
-	auto attachment = brdfBuffer.GetAttachment<::Rendering::HAL::GLTexture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0);
+	auto attachment = brdfBuffer.GetAttachment<::Rendering::Data::Texture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0);
 	return attachment.has_value() ? &attachment.value() : nullptr;
 }
 	
@@ -259,7 +259,8 @@ void Core::Rendering::SkyboxRenderPass::computeIrradianceSH()
 
 	if (!m_irradianceSHBuffer)
 	{
-		m_irradianceSHBuffer = std::make_unique<::Rendering::HAL::UniformBuffer>();
+		m_irradianceSHBuffer = std::make_unique<::Rendering::Data::BufferObject>(
+			::Rendering::Settings::EBufferType::UNIFORM);
 		m_irradianceSHBuffer->Allocate(9 * sizeof(Maths::FVector4), ::Rendering::Settings::EAccessSpecifier::STATIC_DRAW);
 	}
 
@@ -308,7 +309,7 @@ void Core::Rendering::SkyboxRenderPass::computeSkyTexture()
 
 				
 
-				skyBoxCube = std::make_shared<::Rendering::HAL::Texture>(
+				skyBoxCube = std::make_shared<::Rendering::Data::Texture>(
 					::Rendering::Settings::ETextureType::TEXTURE_CUBE,
 					"skyBoxCube"
 				);
@@ -325,7 +326,7 @@ void Core::Rendering::SkyboxRenderPass::computeSkyTexture()
 					}
 				);
 
-				irradianceCube = std::make_shared<::Rendering::HAL::Texture>(
+				irradianceCube = std::make_shared<::Rendering::Data::Texture>(
 					::Rendering::Settings::ETextureType::TEXTURE_CUBE,
 					"irradianceCube"
 				);
@@ -342,7 +343,7 @@ void Core::Rendering::SkyboxRenderPass::computeSkyTexture()
 						.useMipMaps = true
 					}
 				);
-				prefilterCube = std::make_shared<::Rendering::HAL::Texture>(
+				prefilterCube = std::make_shared<::Rendering::Data::Texture>(
 					::Rendering::Settings::ETextureType::TEXTURE_CUBE,
 					"prefilterCube"
 				);
@@ -368,7 +369,7 @@ void Core::Rendering::SkyboxRenderPass::computeSkyTexture()
 			{
 				for (uint32_t faceIndex = 0; faceIndex < 6; ++faceIndex)
 				{
-					skyBoxBuffer.Attach<::Rendering::HAL::Texture>(
+					skyBoxBuffer.Attach<::Rendering::Data::Texture>(
 						skyBoxCube,
 						::Rendering::Settings::EFramebufferAttachment::COLOR,
 						faceIndex, // Each color attachment is a face of the cubemap
@@ -376,7 +377,7 @@ void Core::Rendering::SkyboxRenderPass::computeSkyTexture()
 					);
 				}
 				// Depth buffer
-				const auto renderbuffer = std::make_shared<::Rendering::HAL::Renderbuffer>(false);
+				const auto renderbuffer = std::make_shared<::Rendering::Data::Renderbuffer>(false);
 				const auto internalFormat = ::Rendering::Settings::EInternalFormat::DEPTH_COMPONENT;
 				renderbuffer->Allocate(kEnvironmentResolution, kEnvironmentResolution, internalFormat);
 				skyBoxBuffer.Attach(renderbuffer, ::Rendering::Settings::EFramebufferAttachment::DEPTH);
@@ -387,7 +388,7 @@ void Core::Rendering::SkyboxRenderPass::computeSkyTexture()
 			{
 				for (uint32_t faceIndex = 0; faceIndex < 6; ++faceIndex)
 				{
-					irradianceBuffer.Attach<::Rendering::HAL::Texture>(
+					irradianceBuffer.Attach<::Rendering::Data::Texture>(
 						irradianceCube,
 						::Rendering::Settings::EFramebufferAttachment::COLOR,
 						faceIndex, // Each color attachment is a face of the cubemap
@@ -396,7 +397,7 @@ void Core::Rendering::SkyboxRenderPass::computeSkyTexture()
 				}
 
 				// Depth buffer (must match the 32x32 irradiance cube size, otherwise the FBO is incomplete)
-				const auto renderbuffer = std::make_shared<::Rendering::HAL::Renderbuffer>(false);
+				const auto renderbuffer = std::make_shared<::Rendering::Data::Renderbuffer>(false);
 				const auto internalFormat = ::Rendering::Settings::EInternalFormat::DEPTH_COMPONENT;
 				renderbuffer->Allocate(
 					static_cast<uint16_t>(irradianceCube->GetDesc().width),
@@ -414,7 +415,7 @@ void Core::Rendering::SkyboxRenderPass::computeSkyTexture()
 				// different mip levels some drivers take the smallest one as the framebuffer
 				// size. Attaching only the face being written keeps color and depth at the
 				// same mip, so every level is baked over its whole face instead of a corner.
-				prefilterBuffer.Attach<::Rendering::HAL::Texture>(
+				prefilterBuffer.Attach<::Rendering::Data::Texture>(
 					prefilterCube,
 					::Rendering::Settings::EFramebufferAttachment::COLOR,
 					0,
@@ -554,7 +555,7 @@ void Core::Rendering::SkyboxRenderPass::computeSkyTexture()
 				const float roughness = 1.0f - std::sqrt(std::max(0.0f, 1.0f - levelFraction));
 
 				// Depth buffer must match the current mip size, otherwise the FBO is incomplete.
-				const auto renderbuffer = std::make_shared<::Rendering::HAL::Renderbuffer>(false);
+				const auto renderbuffer = std::make_shared<::Rendering::Data::Renderbuffer>(false);
 				renderbuffer->Allocate(
 					static_cast<uint16_t>(mipWidth),
 					static_cast<uint16_t>(mipHeight),
@@ -568,7 +569,7 @@ void Core::Rendering::SkyboxRenderPass::computeSkyTexture()
 					skyCamera.CacheMatrices(mipWidth, mipHeight);
 					engineBufferRenderFeature.SetCamera(skyCamera);
 
-					prefilterBuffer.AttachLevel<::Rendering::HAL::Texture>(
+					prefilterBuffer.AttachLevel<::Rendering::Data::Texture>(
 						prefilterCube,
 						::Rendering::Settings::EFramebufferAttachment::COLOR,
 						0,

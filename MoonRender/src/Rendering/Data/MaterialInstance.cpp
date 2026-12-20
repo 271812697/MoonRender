@@ -1,4 +1,4 @@
-#include <algorithm>
+﻿#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstdio>
@@ -16,8 +16,7 @@
 #include <Rendering/Data/Material.h>
 #include <Rendering/Data/EngineDescriptorSets.h>
 #include <Rendering/Data/MaterialBuilder.h>
-#include <Rendering/HAL/UniformBuffer.h>
-#include <Rendering/HAL/TextureHandle.h>
+#include <Rendering/Data/Texture.h>
 #include <Rendering/Data/MaterialParser.h>
 #include <Rendering/Resources/Texture.h>
 #include <Rendering/Backend/BackendResources.h>
@@ -48,7 +47,7 @@ namespace
 		if (auto value = as.operator() < FVector4 > ()) return *value;
 		if (auto value = as.operator() < FMatrix3 > ()) return *value;
 		if (auto value = as.operator() < FMatrix4 > ()) return *value;
-		if (auto value = as.operator() < HAL::TextureHandle* > ()) return *value;
+		if (auto value = as.operator() < Data::Texture* > ()) return *value;
 		if (auto value = as.operator() < Resources::Texture* > ()) return *value;
 
 		return std::monostate{};
@@ -239,7 +238,7 @@ namespace
 			else if constexpr (std::same_as<T, FVector4>) { return FVector4{}; }
 			else if constexpr (std::same_as<T, FMatrix3>) { return FMatrix3{}; }
 			else if constexpr (std::same_as<T, FMatrix4>) { return FMatrix4{}; }
-			else if constexpr (std::same_as<T, HAL::TextureHandle*>) { return static_cast<HAL::TextureHandle*>(nullptr); }
+			else if constexpr (std::same_as<T, Data::Texture*>) { return static_cast<Data::Texture*>(nullptr); }
 			else if constexpr (std::same_as<T, Resources::Texture*>) { return static_cast<Resources::Texture*>(nullptr); }
 			else { return std::monostate{}; }
 		}, p_value);
@@ -603,7 +602,7 @@ const Rendering::Data::MaterialDefinition* Rendering::Data::MaterialInstance::De
 {
 	return m_material != nullptr ? m_material->Definition() : nullptr;
 }
-void Rendering::Data::MaterialInstance::UploadProperties(Rendering::HAL::Texture* p_emptyTexture2D, Rendering::HAL::Texture* p_emptyTextureCube, Rendering::HAL::Texture* p_flatNormalTexture)
+void Rendering::Data::MaterialInstance::UploadProperties(Rendering::Data::Texture* p_emptyTexture2D, Rendering::Data::Texture* p_emptyTextureCube, Rendering::Data::Texture* p_flatNormalTexture)
 {
 	ZoneScoped;
 
@@ -658,7 +657,7 @@ void Rendering::Data::MaterialInstance::EnsureDescriptorSet() const
 			const DescriptorSetLayout::Binding* uniform =
 				definition->Layout().Find("MaterialParams");
 			set.SetBuffer(uniform != nullptr ? uniform->binding : 0,
-				Descriptor::BufferType::Uniform, pool.GetBufferId(),
+				Descriptor::BufferType::Uniform, pool.GetHandle(),
 				m_uniformSlice.offset, m_uniformSlice.size);
 		}
 	}
@@ -689,9 +688,11 @@ void Rendering::Data::MaterialInstance::ReleaseDescriptorSet()
 }
 
 void Rendering::Data::MaterialInstance::BindParameterBlock(
-	const Rendering::HAL::ShaderProgram& p_program)
+	const Rendering::Data::Program& p_program)
 {
-	EnsureDescriptorSet();
+	ZoneScoped;
+	//Zonesaasd
+	//EnsureDescriptorSet();
 
 	// Per-material descriptor set (filament's PER_MATERIAL): the array is indexed by the
 	// normalized binding point, and the program's binding map says which GL slot it got.
@@ -742,9 +743,9 @@ void Rendering::Data::MaterialInstance::ResetBlockToDefinition()
 
 
 void Rendering::Data::MaterialInstance::UploadParameterBlock(
-	Rendering::HAL::Texture* p_emptyTexture2D,
-	Rendering::HAL::Texture* p_emptyTextureCube,
-	Rendering::HAL::Texture* p_flatNormalTexture)
+	Rendering::Data::Texture* p_emptyTexture2D,
+	Rendering::Data::Texture* p_emptyTextureCube,
+	Rendering::Data::Texture* p_flatNormalTexture)
 {
 	const MaterialDefinition* definition = Definition();
 	if (definition == nullptr)
@@ -774,17 +775,17 @@ void Rendering::Data::MaterialInstance::UploadParameterBlock(
 	// across uploads; rewriting them here on every upload was redundant.
 	for (const MaterialDefinition::SamplerField& field : definition->SamplerFields())
 	{
-		// Late binding: a sampler that was given an asset is resolved to its backend object *here*,
-		// at upload time, through the front-end handle - not to whatever pointer happened to exist
-		// when the property was set. That is the prerequisite for the backend object being owned by
-		// the side that owns the context (see docs/RenderThreadPlan.md §7).
+		// A sampler that names an asset is already in the descriptor: the asset's handle is what
+		// travels, and the executor resolves it to the backend object when it binds the set
+		// (Filament's descriptor set holds the handle). Resolving the pointer here would need the
+		// backend object on the recording side, which does not exist yet - creation is a command.
 		if (Rendering::Resources::Texture* asset = m_descriptorSet.GetTextureAsset(field.binding))
 		{
-			m_descriptorSet.SetTexture(field.binding, &asset->GetTexture(), asset);
+			(void)asset;
 			continue;
 		}
 
-		Rendering::HAL::TextureHandle* handle = m_descriptorSet.GetTexture(field.binding);
+		Rendering::Data::Texture* handle = m_descriptorSet.GetTexture(field.binding);
 		if (handle != nullptr)
 		{
 			continue;
@@ -799,7 +800,7 @@ void Rendering::Data::MaterialInstance::UploadParameterBlock(
 			continue;
 		}
 
-		Rendering::HAL::TextureHandle* fallback =
+		Rendering::Data::Texture* fallback =
 			field.type == "samplerCube" ? p_emptyTextureCube : p_emptyTexture2D;
 		const char* fallbackName = field.type == "samplerCube" ? "empty cube (black)" : "empty 2D (white)";
 		if (field.fallback == static_cast<uint8_t>(Rendering::Data::MaterialParser::SamplerFallback::FlatNormal)
@@ -851,7 +852,7 @@ bool Rendering::Data::MaterialInstance::ResetPropertyToDefault(const std::string
 	EnsureDescriptorSet();
 	if (parameter->isSampler)
 	{
-		Rendering::HAL::TextureHandle* handle = nullptr;
+		Rendering::Data::Texture* handle = nullptr;
 		Rendering::Resources::Texture* asset = nullptr;
 		if (!m_isDefaultInstance && m_material != nullptr)
 		{
@@ -940,22 +941,22 @@ void Rendering::Data::MaterialInstance::Bind(
 	{
 		return;
 	}
-	if (std::getenv("MOON_UNIFORMS") != nullptr)
-	{
-		// Which variant this bind asks for: the feature set decides the shader, and a set that
-		// differs between runs explains "same draw state, different pixels" (docs §8.65).
-		static int binds = 0;
-		const auto& features = p_featureSetOverride.value_or(FeaturesOf());
-		if (binds < 400 && !features.empty())
-		{
-			++binds;
-			std::fprintf(stderr, "[mi] pass=%s features=",
-				p_pass.has_value() ? std::string(p_pass.value()).c_str() : "<any>");
-			for (const auto& feature : features) { std::fprintf(stderr, "%s;", feature.c_str()); }
-			std::fprintf(stderr, "\n");
-			std::fflush(stderr);
-		}
-	}
+	//if (std::getenv("MOON_UNIFORMS") != nullptr)
+	//{
+	//	// Which variant this bind asks for: the feature set decides the shader, and a set that
+	//	// differs between runs explains "same draw state, different pixels" (docs §8.65).
+	//	static int binds = 0;
+	//	const auto& features = p_featureSetOverride.value_or(FeaturesOf());
+	//	if (binds < 400 && !features.empty())
+	//	{
+	//		++binds;
+	//		std::fprintf(stderr, "[mi] pass=%s features=",
+	//			p_pass.has_value() ? std::string(p_pass.value()).c_str() : "<any>");
+	//		for (const auto& feature : features) { std::fprintf(stderr, "%s;", feature.c_str()); }
+	//		std::fprintf(stderr, "\n");
+	//		std::fflush(stderr);
+	//	}
+	//}
 
 	auto& program = material->GetVariant(
 		p_pass,
@@ -1010,16 +1011,18 @@ void Rendering::Data::MaterialInstance::SetProperty(const std::string p_name, co
 		EnsureDescriptorSet();
 		if (parameter->isSampler)
 		{
-			Rendering::HAL::TextureHandle* handle = nullptr;
+			Rendering::Data::Texture* handle = nullptr;
 			Rendering::Resources::Texture* asset = nullptr;
-			if (const auto* value = std::get_if<Rendering::HAL::TextureHandle*>(&p_value))
+			if (const auto* value = std::get_if<Rendering::Data::Texture*>(&p_value))
 			{
 				handle = *value;
 			}
 			else if (const auto* value = std::get_if<Rendering::Resources::Texture*>(&p_value))
 			{
+				// The asset is named by its handle: its HAL object is created by a command on the
+				// executor, so asking for it here would assert (Filament stores the handle in the
+				// descriptor and the driver resolves it).
 				asset = *value;
-				handle = asset != nullptr ? &asset->GetTexture() : nullptr;
 			}
 			m_descriptorSet.SetTexture(parameter->binding, handle, asset);
 		}
@@ -1046,7 +1049,7 @@ void Rendering::Data::MaterialInstance::SetProperty(const std::string p_name, co
 		// recording thread - is gone (docs/RenderThreadPlan.md §8.73). Reported once per material
 		// and name, so a source-built shader that still sets its uniforms this way shows up here
 		// instead of silently rendering nothing.
-		if (std::holds_alternative<Rendering::HAL::TextureHandle*>(p_value)
+		if (std::holds_alternative<Rendering::Data::Texture*>(p_value)
 			|| std::holds_alternative<Rendering::Resources::Texture*>(p_value))
 		{
 			if (Rendering::Data::EngineDescriptorSets::IsGlobalSampler(p_name))

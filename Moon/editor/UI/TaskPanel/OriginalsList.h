@@ -33,6 +33,10 @@ namespace MOON
 	 * to transform: a pad, a pocket, a revolve, a fillet or a chamfer, but not a
 	 * sketch, a datum, or another transform feature.
 	 *
+	 * The list is a link that lives in a row of its own (RepeatData), so the widget
+	 * reads and writes it through the feature rather than holding a reference to the
+	 * member: that is what lets the row stay the one place the list is kept.
+	 *
 	 * The whole shape mode does not use the list, but the list stays visible so that
 	 * switching the mode back and forth does not lose the selection.
 	 */
@@ -41,7 +45,8 @@ namespace MOON
 	public:
 		OriginalsList(
 			Feature& p_owner,
-			std::vector<Feature*>& p_originals,
+			std::function<std::vector<Feature*>()> p_get,
+			std::function<void(const std::vector<Feature*>&)> p_set,
 			std::function<void()> p_onChanged,
 			QWidget* parent = nullptr
 		);

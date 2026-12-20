@@ -1,14 +1,14 @@
-#include "Interactive/Widgets/PrimitiveCone.h"
+﻿#include "Interactive/Widgets/PrimitiveCone.h"
 #include "Interactive/Im3DRenderer.h"
 #include <ThirdParty/imgui/imgui/imgui.h>
 
 #include "Interactive/MathUtil/MathUtil.h"
 #include "renderer/SceneView.h"
-#include <Core/ECS/Components/CModelRenderer.h>
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/RenderableOps.h>
+#include <Ecs/MaterialOps.h>
 #include "core/component/CTopoShape.h"
-#include "core/component/TopoShapeActor.h"
 #include "feature/Feature.h"
+#include "feature/FeatureOps.h"
 #include "TopoShape.h"
 
 #include <BRepPrimAPI_MakeSphere.hxx>
@@ -46,9 +46,8 @@ namespace MOON {
 			BRepPrimAPI_MakeCone mkCone(radiusBottom, radiusTop, height);
 			ResultShape = mkCone.Shape();
 		}
-		auto topoActor = new Feature3D("ConeFeature", "Cone");
-		const auto& topoComp = topoActor->GetComponent<Core::ECS::Components::CTopoShape>();
-		Part::TopoShape& topo = topoComp->GetTopoShape();
+		Feature* topoActor = FeatureOps::Create("Feature3D", "ConeFeature", "Cone", 0);
+		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
 
 		topo.setShape(ResultShape, false);
 		Eigen::Matrix4f mat1 = Coord3(Eigen::Vector3f(0, 0, -1) * height * 0.5, Eigen::Matrix3f::Identity(), { 1,1,1 });

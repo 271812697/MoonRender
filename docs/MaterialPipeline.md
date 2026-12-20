@@ -35,9 +35,11 @@
 
 | 文件 | 类 / 职责 |
 |---|---|
-| `Tools/MoonMatc/src/ShaderGenerator.h/.cpp` | `ShaderGenerator`：定义“一个变体怎么生成代码”的流程——prelude → 变体 `#define`（variant bits + features + block 参数）→ 各 stage 的 `material{}` / `vertex{}` / `geometry{}` / `fragment{}` 主体 → 行指令。`MaterialBuilder` 调它逐变体生成 |
+| `Tools/MoonMatc/src/ShaderGenerator.h/.cpp` | `ShaderGenerator`：定义“一个变体怎么生成代码”的流程——prelude → 变体 `#define`（variant bits + features + block 参数）→ 各 stage 的 `material{}` / `vertex{}` / `geometry{}` / `fragment{}` 主体 → 行指令。它只决定顺序、并负责把 prelude 里的文件（`Common/Utils.glsl`）拼进来；每部分文本由 `CodeGenerator` 生成（filament 的同一分法） |
+| `Tools/MoonMatc/src/CodeGenerator.h/.cpp` | `CodeGenerator`：把材质模型变成 GLSL 文本——引擎块、sampler、参数块、varying、属性、`MaterialInputs`、lit surface 栈、stage skeleton。`GenerateBufferInterfaceBlock` 把 `BufferInterfaceBlock` 描述按 std140 生成声明 |
 | `Tools/MoonMatc/src/MaterialVariants.h/.cpp` | 变体枚举：passes × defaultFeatures × variantFilter 的幂集，产出“变体键 → 需要定义的宏集合” |
-| `Tools/MoonMatc/src/UibGenerator.h/.cpp` | 从 `material` 域参数生成 **UboBlockInfo**：std140 offset/stride/size、总大小、每个参数的类型与 precision |
+| `Tools/MoonMatc/src/UibGenerator.h/.cpp` | 两件事：① 引擎的 uniform 块（`EngineUBO` / `ReflectionUBO` / `ObjectUBO`）以 `BufferInterfaceBlock` 描述定义在这里，每个 stage 的 GLSL 由描述生成（不再有 `.glsl` 文件）；② 从 `material` 域参数生成 **UboBlockInfo**：std140 offset/stride/size、总大小、每个参数的类型 |
+| `MoonRender/include/Rendering/Data/BufferInterfaceBlock.h` | 一个 uniform 块的描述（filament 的 `BufferInterfaceBlock`）：字段、std140 offset/stride、块大小。MoonMatc 用它生成 GLSL，运行时也能用它校验上传的块 |
 | `Tools/MoonMatc/src/SibGenerator.h/.cpp` | 从 sampler 参数生成 **SamplerBlockInfo**：参数名 → 单元（binding）、sampler 类型、fallback 种类 |
 | `Tools/MoonMatc/src/DescriptorSetLayout.h/.cpp` | PerMaterial 的布局描述：`{BindingKind, binding, stages}` 列表（UboBlockInfo 占一个 binding，每个 sampler 各占一个），`Validate(resource) const` 供运行时校验 |
 | `MoonRender/include/Rendering/Resources/MaterialChunkType.h` | 包的 chunk id：`charTo64bitNum` 打包的整数枚举（`MAT_UIB`、`MAT_SIB`、`MAT_PROP`、`MON_STAG`…），编译器和运行时共用 |

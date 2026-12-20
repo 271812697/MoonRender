@@ -1,4 +1,4 @@
-#include "MaterialThumbnailRenderer.h"
+﻿#include "MaterialThumbnailRenderer.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -62,8 +62,10 @@ namespace MOON
 			return;
 		}
 
-		// The view owns GL objects of the module's context; destroying it needs that context.
-		ModuleContextScope context;
+		// Destroying the view only records: its HAL objects release through the destroy commands,
+		// which the executor runs with the module's context current. So this needs no context, and
+		// it must not ask the module for one - by the time the editor tears its panels down the
+		// module can already be gone (it was: this used to dereference a dead driver here).
 		m_view.reset();
 	}
 
@@ -88,7 +90,7 @@ namespace MOON
 
 		if (m_view == nullptr)
 		{
-			m_view = std::make_unique<Editor::Panels::PreviewView>(*editorContext.driver);
+			m_view = std::make_unique<Editor::Panels::PreviewView>(*editorContext.driver, editorContext.engine);
 			m_view->SetPreviewMesh(Editor::Panels::EPreviewMesh::SPHERE);
 		}
 
@@ -130,7 +132,7 @@ namespace MOON
 		// Bind that environment to the material: the preview renderer's cubes, not the
 		// viewport's, otherwise the thumbnail would be lit by a different sky.
 		auto& renderer = m_view->GetRenderer();
-		const auto bind = [material](const char* p_name, Rendering::HAL::Texture* p_texture)
+		const auto bind = [material](const char* p_name, Rendering::Data::Texture* p_texture)
 		{
 			if (p_texture != nullptr)
 			{

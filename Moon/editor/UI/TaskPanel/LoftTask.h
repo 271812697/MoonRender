@@ -6,7 +6,6 @@
 namespace MOON
 {
 	class Feature;
-	class LoftFeature;
 
 	/** The panel a loft is made and edited in.
 	 *

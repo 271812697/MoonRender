@@ -5,7 +5,7 @@
 
 namespace MOON {
 	class ChamferInteraction;
-	class ChamferFeature;
+	class Feature;
 	class FeatureInteraction;
 
 	/** The chamfer's panel.
@@ -39,7 +39,7 @@ namespace MOON {
 		/** A handle was dragged: the interaction took the value, the number follows. */
 		void refreshSize();
 
-		ChamferFeature* feature() const;
+		Feature* feature() const;
 
 		std::unique_ptr<ChamferInteraction> m_chamfer;
 		class Internal;

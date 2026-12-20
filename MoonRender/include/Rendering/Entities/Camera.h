@@ -14,7 +14,7 @@ namespace Rendering::Entities
 	class Camera : public Rendering::Entities::Entity
 	{
 	public:
-		Camera(Tools::Utils::OptRef<Maths::FTransform> p_transform = std::nullopt);
+		Camera(Tools::Utils::OptRef<Rendering::Entities::ITransform> p_transform = std::nullopt);
 		void CacheMatrices(uint16_t p_windowWidth, uint16_t p_windowHeight);
 		void CacheProjectionMatrix(uint16_t p_windowWidth, uint16_t p_windowHeight);
 		void CacheViewMatrix();
@@ -41,7 +41,7 @@ namespace Rendering::Entities
 		Maths::FMatrix4 GetViewProjectionMatrix() const;
 		Maths::FVector2 WordlToScreen(const Maths::FVector3& worldPos) const;
 		Maths::FVector2 WordlToViewPort(const Maths::FVector3& worldPos) const;
-		const Maths::FTransform& GetTransform();
+		Rendering::Entities::ITransform& GetTransform();
 		const Rendering::Data::Frustum& GetFrustum() const;
 		Tools::Utils::OptRef<const Rendering::Data::Frustum> GetGeometryFrustum() const;
 		Tools::Utils::OptRef<const Rendering::Data::Frustum> GetLightFrustum() const;

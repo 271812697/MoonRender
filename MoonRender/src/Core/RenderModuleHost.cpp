@@ -1,4 +1,4 @@
-#include <Core/RenderModuleHost.h>
+﻿#include <Core/RenderModuleHost.h>
 
 #include <cstdio>
 #include <string_view>
@@ -107,43 +107,14 @@ namespace Core
 		return m_context != nullptr;
 	}
 
-	bool RenderModuleHost::MakeCurrent()
-	{
-		if (!IsReady())
-		{
-			return false;
-		}
-
-		// On the threaded path the context belongs to the render thread and never becomes current
-		// here: a QOpenGLContext cannot be made current in another thread at all (Qt aborts the
-		// process). The caller's work is recording, which needs no context.
-		if (m_threaded)
-		{
-			return true;
-		}
-
-		// Without a context of its own the module renders on the caller's, which has it current
-		// already when it draws.
-		if (m_contextHost != nullptr)
-		{
-			return m_contextHost->MakeCurrent();
-		}
-		return m_platformContextHost != nullptr ? m_platformContextHost->MakeCurrent() : true;
-	}
-
-	void RenderModuleHost::DoneCurrent()
-	{
-		if (m_threaded)
+	void RenderModuleHost::Flush() {
+		if (m_context == nullptr || m_context->driver == nullptr)
 		{
 			return;
 		}
 
-		if (m_contextHost != nullptr)
-		{
-			m_contextHost->DoneCurrent();
-		}
+		m_context->driver->Flush();
 	}
-
 	void RenderModuleHost::Execute()
 	{
 		// Filament's Engine::execute. The frame's recording was published by the view (it flushes at
@@ -192,7 +163,7 @@ namespace Core
 			// Queued resource work (resource destruction today; uploads when the render side owns
 			// them) has to run before anything draws: the overlays and the gizmos draw outside the
 			// command path. Draining runs it with the context current.
-			m_context->driver->ExecutePendingCommands();
+			//m_context->driver->ExecutePendingCommands();
 		}
 	}
 }
@@ -313,7 +284,10 @@ void Core::RenderModuleHost::Loop()
 		std::fflush(stderr);
 	}
 
-	while (m_context->driver->WaitAndExecute())
+	// Filament's FEngine::loop: wait for a batch, run it, repeat - and leave the loop when the host
+	// asks it to stop (FrameHost::~RenderModuleHost does, before joining this thread). Spinning on
+	// an empty queue burned a core, and never noticing the exit request made shutdown hang.
+	while (m_context->driver->Execute())
 	{
 	}
 
@@ -347,12 +321,6 @@ void Core::RenderModuleHost::BuildOnDriver(std::unique_ptr<::Rendering::Context:
 	{
 		m_buildCallback();
 	}
-
-	if (m_context->driver != nullptr)
-	{
-		m_context->driver->ExecutePendingCommands();
-	}
-
 	// The build ran with the context the platform created current; the frame binds it per use.
 	if (m_platformContextHost != nullptr)
 	{

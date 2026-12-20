@@ -1,4 +1,4 @@
-#include "feature/LoftFeature.h"
+﻿#include "feature/LoftFeature.h"
 #include "feature/SketcherFeature.h"
 #include "feature/SubShapeRef.h"
 #include "core/log.h"

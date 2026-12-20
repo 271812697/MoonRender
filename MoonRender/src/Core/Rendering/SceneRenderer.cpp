@@ -1,4 +1,4 @@
-#include <ranges>
+﻿#include <ranges>
 #include <tracy/Tracy.hpp>
 #include <algorithm>
 #include <cstdlib>
@@ -6,11 +6,8 @@
 #include <glad/glad.h>
 #include <cstdint>
 #include <cstring>
-#include <Core/ECS/Components/CDirectionalLight.h>
-#include <Core/ECS/Components/CPointLight.h>
-#include <Core/ECS/Components/CSpotLight.h>
-#include <Core/ECS/Components/CModelRenderer.h>
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/RenderableManager.h>
+#include <Ecs/MaterialOps.h>
 #include <Core/Global/ServiceLocator.h>
 #include <Core/Rendering/FramebufferUtil.h>
 #include <Core/Rendering/EngineBufferRenderFeature.h>
@@ -20,8 +17,6 @@
 #include <Core/Rendering/ReflectionRenderPass.h>
 #include <Core/Rendering/SkyBoxRenderPass .h>
 #include <Core/Rendering/SceneRenderer.h>
-#include <Core/Rendering/ShadowRenderFeature.h>
-#include <Core/Rendering/ShadowRenderPass.h>
 #include <Core/Rendering/GbufferPass.h>
 #include <Core/Rendering/HzbBuildPass.h>
 #include <Core/ResourceManagement/ShaderManager.h>
@@ -30,7 +25,7 @@
 #include "Core/Rendering/SsaoRenderFeature.h"
 #include <Rendering/HAL/Profiling.h>
 #include <Rendering/Resources/Loaders/ShaderLoader.h>
-#include <Rendering/HAL/Texture.h>
+#include <Rendering/Data/Texture.h>
 
 namespace
 {
@@ -226,7 +221,7 @@ namespace
 				{
 					if (drawable.primitiveMode != ::Rendering::Settings::EPrimitiveMode::TRIANGLES) continue;
 					const auto& desc = drawable.GetDescriptor<SceneRenderer::SceneDrawableDescriptor>();
-					if (desc.actor.GetTag() == "SkyBox") continue;
+					if (desc.isSkybox) continue;
 
 					drawable.pass = "";
 					drawable.material = m_parityMaterial.DefaultInstance();
@@ -253,9 +248,6 @@ namespace
 				// them on its first draw, after this pass is constructed.
 				if (SectionDebugMode() == "nocap") return;
 
-				m_capMaterial.SetProperty("_IrradianceCube", m_renderer.GetIrradianceCube());
-				m_capMaterial.SetProperty("_PrefilterCube", m_renderer.GetPrefilterCube());
-				m_capMaterial.SetProperty("_BRDFLut", m_renderer.GetBrdfTexture());
 				// across on screen drops the stripes instead of showing a few stray ticks.
 
 				// TEMPORARY: sweep the hatch look from the environment so one build can show
@@ -368,7 +360,7 @@ namespace
 				{
 					if (drawable.primitiveMode != ::Rendering::Settings::EPrimitiveMode::TRIANGLES) continue;
 					const auto& desc = drawable.GetDescriptor<SceneRenderer::SceneDrawableDescriptor>();
-					if (desc.actor.GetTag() == "SkyBox") continue;
+					if (desc.isSkybox) continue;
 
 					drawable.pass = "";
 					drawable.material = m_contourMaterial.DefaultInstance();
@@ -400,7 +392,7 @@ namespace
 				.arrayLayers= static_cast<int>(mLayerFbo.size())
 			    
 			};
-			mLayerColor = std::make_shared<::Rendering::HAL::Texture>(
+			mLayerColor = std::make_shared<::Rendering::Data::Texture>(
 				::Rendering::Settings::ETextureType::TEXTURE_2DARRAY, "layercolor");
 			mLayerColor->Allocate(desc);
 			
@@ -435,29 +427,29 @@ namespace
 				}
 			};
 			for (int i = 0; i < mLayerFbo.size(); i++) {
-				auto renderTexture = std::make_shared<::Rendering::HAL::Texture>(
+				auto renderTexture = std::make_shared<::Rendering::Data::Texture>(
 					 ::Rendering::Settings::ETextureType::TEXTURE_2D,"peelcolor");
 				renderTexture->Allocate(colorDesc);
-				auto depthTexture = std::make_shared<::Rendering::HAL::Texture>(
+				auto depthTexture = std::make_shared<::Rendering::Data::Texture>(
 					::Rendering::Settings::ETextureType::TEXTURE_2D,"peeldepth");
 				depthTexture->Allocate(depthDesc);
 				depthTexture->SetBorderColor(Maths::FVector4::Zero);
-				mLayerFbo[i].Attach<::Rendering::HAL::Texture>(renderTexture, ::Rendering::Settings::EFramebufferAttachment::COLOR);
-				mLayerFbo[i].Attach<::Rendering::HAL::Texture>(depthTexture, ::Rendering::Settings::EFramebufferAttachment::DEPTH);
+				mLayerFbo[i].Attach<::Rendering::Data::Texture>(renderTexture, ::Rendering::Settings::EFramebufferAttachment::COLOR);
+				mLayerFbo[i].Attach<::Rendering::Data::Texture>(depthTexture, ::Rendering::Settings::EFramebufferAttachment::DEPTH);
 				if (!mLayerFbo[i].Validate()) {
 					std::cout << "invalidate buffer" << std::endl;
 				}
 			}
 
-			auto renderTexture = std::make_shared<::Rendering::HAL::Texture>(
+			auto renderTexture = std::make_shared<::Rendering::Data::Texture>(
 				::Rendering::Settings::ETextureType::TEXTURE_2D, "peelcolor");
 			renderTexture->Allocate(colorDesc);
-			auto depthTexture = std::make_shared<::Rendering::HAL::Texture>(
+			auto depthTexture = std::make_shared<::Rendering::Data::Texture>(
 				::Rendering::Settings::ETextureType::TEXTURE_2D, "peeldepth");
 			depthTexture->Allocate(depthDesc);
 			depthTexture->SetBorderColor(Maths::FVector4::Zero);
-			mBlendFbo.Attach<::Rendering::HAL::Texture>(renderTexture, ::Rendering::Settings::EFramebufferAttachment::COLOR);
-			mBlendFbo.Attach<::Rendering::HAL::Texture>(depthTexture, ::Rendering::Settings::EFramebufferAttachment::DEPTH);
+			mBlendFbo.Attach<::Rendering::Data::Texture>(renderTexture, ::Rendering::Settings::EFramebufferAttachment::COLOR);
+			mBlendFbo.Attach<::Rendering::Data::Texture>(depthTexture, ::Rendering::Settings::EFramebufferAttachment::DEPTH);
 
 			// Blending the peel layers back to front is a full-screen copy, and the copy material is
 			// the MatC one (same package as the present): its layer texture is a declared parameter,
@@ -526,8 +518,8 @@ namespace
 					// ???? FBO
 					m_renderer.BindFramebuffer(&mLayerFbo[currFbo]);
 					m_renderer.Clear(true, true, false, Maths::FVector4(0, 0, 0, 0));
-					const auto& depth=mLayerFbo[prevFbo].GetAttachment<::Rendering::HAL::GLTexture>(::Rendering::Settings::EFramebufferAttachment::DEPTH,0);
-					const auto& opaquedepth = mBlendFbo.GetAttachment<::Rendering::HAL::GLTexture>(::Rendering::Settings::EFramebufferAttachment::DEPTH, 0);
+					const auto& depth=mLayerFbo[prevFbo].GetAttachment<::Rendering::Data::Texture>(::Rendering::Settings::EFramebufferAttachment::DEPTH,0);
+					const auto& opaquedepth = mBlendFbo.GetAttachment<::Rendering::Data::Texture>(::Rendering::Settings::EFramebufferAttachment::DEPTH, 0);
 					for ( auto drawable : drawables.transparents | std::views::values)
 					{
 						drawable.stateMask.depthWriting = true;
@@ -548,7 +540,7 @@ namespace
 				 */
 				m_renderer.BindFramebuffer(&mBlendFbo);
 				for (int i = mLayerFbo.size() - 1; i >= 0; i--) {
-					const auto& color = mLayerFbo[i].GetAttachment<::Rendering::HAL::GLTexture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0);
+					const auto& color = mLayerFbo[i].GetAttachment<::Rendering::Data::Texture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0);
 					mBlendColorMat.SetProperty("_InputTexture",&color.value());
 					Rendering::Entities::Drawable blit;
 					blit.mesh = m_renderer.m_unitQuad;
@@ -564,15 +556,15 @@ namespace
 				m_renderer.BindDefaultFramebuffer();
 				
 				m_renderer.BindFramebuffer(&msaaframebuffer);
-				const auto& content = mBlendFbo.GetAttachment<::Rendering::HAL::GLTexture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0);
+				const auto& content = mBlendFbo.GetAttachment<::Rendering::Data::Texture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0);
 				m_renderer.Present(content.value());
 			}
 		}
 	private:
 		::Rendering::Data::Material mBlendColorMat;
-		std::vector<::Rendering::HAL::Framebuffer>mLayerFbo ;
-		::Rendering::HAL::Framebuffer mBlendFbo;
-		std::shared_ptr<::Rendering::HAL::Texture>mLayerColor;
+		std::vector<::Rendering::Data::Framebuffer>mLayerFbo ;
+		::Rendering::Data::Framebuffer mBlendFbo;
+		std::shared_ptr<::Rendering::Data::Texture>mLayerColor;
 	};
 
 	class UIRenderPass : public SceneRenderPass
@@ -599,34 +591,50 @@ namespace
 		}
 	};
 
-	Rendering::Features::LightingRenderFeature::LightSet FindActiveLights(const Core::SceneSystem::Scene& p_scene)
+	Rendering::Features::LightingRenderFeature::LightSet FindActiveLights(const Ecs::Scene& p_scene)
 	{
 		Rendering::Features::LightingRenderFeature::LightSet lights;
 
-		const auto& facs = p_scene.GetFastAccessComponents();
+		// Entity-first, like the drawable gathering: the light payload is one SoA column, and the
+		// set is copied out of it so nothing points back into storage that can reallocate.
+		const auto& lightManager = p_scene.GetManagers().GetLightManager();
+		const auto& infos = p_scene.GetManagers().GetEntityInfoManager();
 
-		for (auto light : facs.lights)
+		for (Ecs::Entity entity : p_scene.GetEntities())
 		{
-			if (light->owner.IsActive())
-			{
-				lights.push_back(std::ref(light->GetData()));
-			}
+			auto const instance = lightManager.GetInstance(entity);
+			if (!instance) continue;
+
+			if (!infos.IsActive(entity)) continue;
+
+			lights.push_back(lightManager.GetLight(instance));
 		}
 
 		return lights;
 	}
 
-	std::vector<std::reference_wrapper<Core::ECS::Components::CReflectionProbe>> FindActiveReflectionProbes(const Core::SceneSystem::Scene& p_scene)
+	std::vector<Core::Rendering::ReflectionRenderFeature::ReflectionDescriptor::Probe> FindActiveReflectionProbes(Ecs::Scene& p_scene)
 	{
-		std::vector<std::reference_wrapper<Core::ECS::Components::CReflectionProbe>> probes;
-		const auto& facs = p_scene.GetFastAccessComponents();
-		for (auto probe : facs.reflectionProbes)
+		using Probe = Core::Rendering::ReflectionRenderFeature::ReflectionDescriptor::Probe;
+
+		std::vector<Probe> probes;
+
+		// entity-first, like the lights and the drawables: the probe row and the transform row are
+		// what the passes read - no component handle is resolved here (or anywhere downstream).
+		auto const& infos = p_scene.GetManagers().GetEntityInfoManager();
+		auto const& probeManager = p_scene.GetManagers().GetReflectionProbeManager();
+		auto& transforms = p_scene.GetManagers().GetTransformManager();
+		for (Ecs::Entity entity : p_scene.GetEntities())
 		{
-			if (probe->owner.IsActive())
+			auto const instance = probeManager.GetInstance(entity);
+			if (!instance || !infos.IsActive(entity))
 			{
-				probes.push_back(*probe);
+				continue;
 			}
+
+			probes.emplace_back(entity, probeManager.GetData(instance), transforms);
 		}
+
 		return probes;
 	}
 }
@@ -647,15 +655,9 @@ Core::Rendering::SceneRenderer::SceneRenderer(::Rendering::Context::Driver& p_dr
 	//AddFeature<SsaoRenderFeature, WHITELIST_ONLY>()
 	//	.Include<OpaqueRenderPass>();
 
-	//AddFeature<ShadowRenderFeature, WHITELIST_ONLY>()
-	//	.Include<OpaqueRenderPass>()
-	//	.Include<TransparentRenderPass>()
-	//	.Include<UIRenderPass>();
-
-	//AddPass<ShadowRenderPass>("Shadows", ERenderPassOrder::Shadows);
 	//AddPass<ReflectionRenderPass>("ReflectionRenderPass", ERenderPassOrder::Reflections);
 	AddPass<SkyboxRenderPass>("SkyboxRenderPass",ERenderPassOrder::SkyBox);
-	AddPass<GbufferPass>("Gbuffer", ERenderPassOrder::Opaque-1);
+	//AddPass<GbufferPass>("Gbuffer", ERenderPassOrder::Opaque-1);
 	AddPass<OpaqueRenderPass>("Opaques", ERenderPassOrder::Opaque, p_stencilWrite);
 
 	AddPass<SectionCapRenderPass>("SectionCap", ERenderPassOrder::SectionCap);
@@ -664,12 +666,6 @@ Core::Rendering::SceneRenderer::SceneRenderer(::Rendering::Context::Driver& p_dr
 
 	AddPass<LineRenderPass>("Lines", ERenderPassOrder::LineAfterPathTrace, p_stencilWrite);
 	AddPass<TransparentRenderPass>("Transparents", ERenderPassOrder::Transparent, p_stencilWrite);
-	{
-		// Builds the max depth pyramid from the opaque depth and feeds the
-		// CPU side BVH occlusion culler used by the next frame.
-		auto& hzbPass = AddPass<HzbBuildPass>("HZB", ERenderPassOrder::HzbBuild);
-		hzbPass.SetCuller(&m_hzbCuller);
-	}
 	AddPass<PostProcessRenderPass>("Post-Process", ERenderPassOrder::PostProcessing);
 	//AddPass<UIRenderPass>("UI", ERenderPassOrder::UI);
 }
@@ -764,8 +760,6 @@ SceneRenderer::SceneDrawablesDescriptor Core::Rendering::SceneRenderer::ParseSce
 {
 	ZoneScoped;
 
-	using namespace Core::ECS::Components;
-
 	// Containers for the parsed drawables. The previous frame's count is used as
 	// a reserve hint so the vector does not have to grow (and relocate every
 	// Drawable, each of which owns heap backed descriptor storage) while filling.
@@ -774,17 +768,34 @@ SceneRenderer::SceneDrawablesDescriptor Core::Rendering::SceneRenderer::ParseSce
 
 	const auto& scene = p_input.scene;
 
-	for (const auto modelRenderer : scene.GetFastAccessComponents().modelRenderers)
-	{
-		auto& owner = modelRenderer->owner;
-		if (!owner.IsActive()) continue;
-		const auto model = modelRenderer->GetModel();
-		if (!model) continue;
-		const auto materialRenderer = modelRenderer->owner.GetComponent<CMaterialRenderer>();
-		if (!materialRenderer) continue;
+	// Iterate the ECS side: the scene's entity list, then the managers' rows, all keyed by the
+	// same entity. Nothing below reads a component object or an editor object: the model, the
+	// bounds, the material list, the visibility flags, the user matrix, the world matrix, the
+	// active flag and the tag are columns of the managers (stage C of docs/FeatureRebuild.md).
+	const auto& renderables = scene.GetManagers().GetRenderableManager();
+	const auto& transforms = scene.GetManagers().GetTransformManager();
+	const auto& materialRenderers = scene.GetManagers().GetMaterialManager();
 
-		const auto& transform = owner.transform.GetFTransform();
-		const auto& materials = materialRenderer->GetMaterials();
+	for (Ecs::Entity entity : scene.GetEntities())
+	{
+		auto const instance = renderables.GetInstance(entity);
+		if (!instance) continue;
+
+		if (!scene.GetManagers().GetEntityInfoManager().IsActive(entity)) continue;
+
+		const auto model = renderables.GetModel(instance);
+		if (!model) continue;
+
+		auto const materialInstance = materialRenderers.GetInstance(entity);
+		if (!materialInstance) continue;
+
+		auto const transformInstance = transforms.GetInstance(entity);
+		if (!transformInstance) continue;
+
+		const auto& materialData = materialRenderers.Get(materialInstance);
+		const auto& materials = materialData.materials;
+		const auto& worldMatrix = transforms.GetWorldMatrix(transformInstance);
+		const bool isSkybox = scene.GetManagers().GetEntityInfoManager().GetTag(entity) == "SkyBox";
 
 		for (auto& mesh : model->GetMeshes())
 		{
@@ -815,24 +826,25 @@ SceneRenderer::SceneDrawablesDescriptor Core::Rendering::SceneRenderer::ParseSce
 				};
 
 				auto bounds = [&]() -> std::optional<::Rendering::Geometry::BoundingSphere> {
-					using enum CModelRenderer::EFrustumBehaviour;
-					switch (modelRenderer->GetFrustumBehaviour())
+					using enum ::Ecs::RenderableManager::EFrustumBehaviour;
+					switch (renderables.GetFrustumBehaviour(instance))
 					{
 					case MESH_BOUNDS: return mesh->GetBoundingSphere();
 					case DEPRECATED_MODEL_BOUNDS: return model->GetBoundingSphere();
-					case CUSTOM_BOUNDS: return modelRenderer->GetCustomBoundingSphere();
+					case CUSTOM_BOUNDS: return renderables.GetCustomBoundingSphere(instance);
 					}
 					return std::nullopt;
 					}();
 				drawable.AddDescriptor<SceneDrawableDescriptor>({
-					.actor = modelRenderer->owner,
-					.visibilityFlags = materialRenderer->GetVisibilityFlags(),
+					.entity = entity,
+					.isSkybox = isSkybox,
+					.visibilityFlags = materialData.visibilityFlags,
 					.bounds = bounds,
 					.sourceMesh = mesh,
 					});
 				drawable.AddDescriptor<EngineDrawableDescriptor>({
-					transform.GetWorldMatrix(),
-					materialRenderer->GetUserMatrix()
+					worldMatrix,
+					materialData.userMatrix
 					});
 				// Move instead of copy: copying a Drawable deep copies its two
 				// descriptors (each a map node + a std::any payload).
@@ -845,7 +857,7 @@ SceneRenderer::SceneDrawablesDescriptor Core::Rendering::SceneRenderer::ParseSce
 	return result;
 }
 
-void Core::Rendering::SceneRenderer::UpdateParsedDrawables(Core::SceneSystem::Scene& p_scene)
+void Core::Rendering::SceneRenderer::UpdateParsedDrawables(Ecs::Scene& p_scene)
 {
 	ZoneScoped;
 
@@ -895,8 +907,6 @@ SceneRenderer::SceneFilteredDrawablesDescriptor Core::Rendering::SceneRenderer::
 {
 	ZoneScoped;
 
-	using namespace Core::ECS::Components;
-
 	SceneFilteredDrawablesDescriptor output;
 
 	const auto& camera = p_filteringInput.camera;
@@ -909,41 +919,15 @@ SceneRenderer::SceneFilteredDrawablesDescriptor Core::Rendering::SceneRenderer::
 		frustum = frustumOverride ? frustumOverride : camera.GetFrustum();
 	}
 
-	// Hierarchical Z-buffer occlusion culling. The depth grid is produced by the
-	// HZB pass from the previous frame; the pass also owns the bias parameter
-	// exposed in the pass settings. When the pass is disabled no culling happens
-	// and the previous frame's results are dropped.
-	auto& hzbPass = GetPass<::Core::Rendering::HzbBuildPass>("HZB");
-	m_hzbCuller.SetDepthBias(hzbPass.GetDepthBias());
-	m_hzbCuller.SetStaticDepthBias(hzbPass.GetStaticDepthBias());
-	bool isEnableHzb = hzbPass.IsEnabled();
 
-	auto& sceneDescriptor = GetDescriptor<SceneRenderer::SceneDescriptor>();
-	if (!isEnableHzb)
-	{
-		m_hzbCuller.ClearGrid();
-	}
-	else if (auto* bvhService = sceneDescriptor.scene.GetBvhService())
-	{
-		if (bvhService->m_sceneBvh != nullptr && bvhService->m_sceneBvh->m_root != nullptr)
-		{
-			ZoneScopedN("HZB Culling");
 
-			m_hzbCuller.Cull(
-				*bvhService,
-				camera.GetViewProjectionMatrix(),
-				m_frameDescriptor.renderWidth,
-				m_frameDescriptor.renderHeight
-			);
-		}
-	}
-
-	m_hzbSkippedDrawables = 0;
-
-	// Process each drawable
+		// Process each drawable
 	for (const auto& drawable : p_drawables.drawables)
 	{
 		const auto& desc = drawable.GetDescriptor<SceneDrawableDescriptor>();
+		// The pose already travels with the drawable (ParseScene fills it from the transform
+		// column), so culling and sorting do not have to reach back into the ECS.
+		const auto& engineDrawable = drawable.GetDescriptor<EngineDrawableDescriptor>();
 
 		// Skip drawables that do not satisfy the required visibility flags
 		if (!SatisfiesVisibility(desc.visibilityFlags, p_filteringInput.requiredVisibilityFlags))
@@ -973,27 +957,22 @@ SceneRenderer::SceneFilteredDrawablesDescriptor Core::Rendering::SceneRenderer::
 		if (frustum && desc.bounds.has_value())
 		{
 			ZoneScopedN("Frustum Culling");
-			if (!frustum->BoundingSphereInFrustum(desc.bounds.value(), desc.actor.transform.GetFTransform()))
+			if (!frustum->BoundingSphereInFrustum(desc.bounds.value(), engineDrawable.modelMatrix))
 			{
 				continue; // Skip this drawable as it's outside the frustum
 			}
 		}
 
-		// Occlusion culling: skip drawables whose source mesh is fully behind the
-		// previous frame's depth (hierarchical Z-buffer test on the BVH). The
-		// granularity is the mesh instance, which matches the drawable
-		// granularity produced by ParseScene (one drawable per mesh sub-range).
-		if (isEnableHzb) {
-			if (m_hzbCuller.IsOccluded(desc.sourceMesh, desc.actor.GetID()))
-			{
-				++m_hzbSkippedDrawables;
-				continue;
-			}
-		}
 
-		// Calculate distance to camera for sorting
+
+		// Calculate distance to camera for sorting. FMatrix4 is row major, so the translation is
+		// data[3], data[7], data[11] - the same value the transform column reports.
 		const float distanceToCamera = Maths::FVector3::Distance(
-			desc.actor.transform.GetWorldPosition(),
+			Maths::FVector3{
+				engineDrawable.modelMatrix.data[3],
+				engineDrawable.modelMatrix.data[7],
+				engineDrawable.modelMatrix.data[11]
+			},
 			camera.GetPosition()
 		);
 

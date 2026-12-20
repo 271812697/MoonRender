@@ -177,7 +177,7 @@ namespace MOON {
 			}	
 			if (changeMat) {
 				auto& view = GetService(Editor::Panels::SceneView);
-				auto bvhService = view.GetScene()->GetBvhService();
+				auto bvhService = view.GetBvhService();
 				bvhService->isMaterialDirty = true;
 			}
 		}
@@ -207,7 +207,7 @@ namespace MOON {
 				delete p.second;
 			}	
 			auto& view = GetService(Editor::Panels::SceneView);
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 		
 			m_comps.clear();
 			

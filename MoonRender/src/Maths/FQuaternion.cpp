@@ -10,6 +10,8 @@
 #define TO_RADIANS(value) value * PI / 180.f
 #define TO_DEGREES(value) value * 180.f / PI
 
+// Constant-initialised: the initialiser is a constant expression now that the four-float
+// constructor is constexpr, so this is ready before any other translation unit's globals run.
 const Maths::FQuaternion Maths::FQuaternion::Identity = Maths::FQuaternion(0.0f, 0.0f, 0.0f, 1.0f);
 
 Maths::FQuaternion::FQuaternion() :
@@ -20,11 +22,6 @@ Maths::FQuaternion::FQuaternion() :
 
 Maths::FQuaternion::FQuaternion(float p_real) :
 	x(0.0f), y(0.0f), z(0.0f), w(p_real)
-{
-}
-
-Maths::FQuaternion::FQuaternion(float p_x, float p_y, float p_z, float p_w) :
-	x(p_x), y(p_y), z(p_z), w(p_w)
 {
 }
 

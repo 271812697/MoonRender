@@ -1414,7 +1414,13 @@ TopoShape& TopoShape::makeShapeWithElementMap(
 {
     setShape(shape);
     if (shape.IsNull()) {
-        FC_THROWM(NullShapeException, "Null shape");
+        // The caller names its operation in `op`, and that is the only thing that tells the
+        // many makeElement* users of this function apart when one of them hands in a null
+        // shape: the plain message made a pad failure impossible to attribute.
+        FC_THROWM(
+            NullShapeException,
+            std::string("Null shape [makeShapeWithElementMap, op=")
+                + (op != nullptr ? op : "?") + "]");
     }
 
     if (shapes.empty()) {

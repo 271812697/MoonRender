@@ -6,7 +6,7 @@
 #include <string>
 #include <iostream>
 // Needs to be included after OpenGL headers
-#include <tracy/TracyOpenGL.hpp>
+#include <Rendering/HAL/Profiling.h>
 
 #include <Rendering/HAL/OpenGL/GLBackend.h>
 #include <Rendering/HAL/OpenGL/GLTypes.h>
@@ -235,9 +235,9 @@ namespace Rendering::HAL
 			return std::nullopt;
 		}
 
-		// Tracy's GPU context is thread-local: remember which thread made it, so the frame's Collect
-		// only runs where that context exists (see OnFrameCompleted).
-		m_context.initThreadId = std::this_thread::get_id();
+		// Tracy's GPU context is thread-local: this thread is the one that has it, so the zones
+		// and the frame's Collect are gated on the flag (see Profiling.h and OnFrameCompleted).
+		Rendering::HAL::TracyGpuContextOnThisThread() = true;
 		TracyGpuContext;
 
 		if (debug)
@@ -273,17 +273,22 @@ namespace Rendering::HAL
 	}
 
 	template<>
-	void GLBackend::OnFrameCompleted()
+	void GLBackend::CollectGpuZones()
 	{
 		// Tracy's GPU context belongs to the thread that created it - Init, which runs on the
-		// module's render thread when it has one. Collecting from anywhere else dereferences a null
-		// context (that is the crash this guard removes): the zones are simply not collected from
-		// the recording side.
-		if (std::this_thread::get_id() != m_context.initThreadId)
+		// module's render thread when it has one. Collecting from anywhere else dereferences a
+		// null context; this is called from the executor, after a batch's commands ran.
+		if (!Rendering::HAL::TracyGpuContextOnThisThread())
 		{
 			return;
 		}
 		TracyGpuCollect;
+	}
+
+	template<>
+	void GLBackend::OnFrameCompleted()
+	{
+		CollectGpuZones();
 	}
 
 	template<>

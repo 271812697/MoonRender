@@ -1,10 +1,9 @@
-#include <Rendering/Overlay/Im2DRender.h>
+﻿#include <Rendering/Overlay/Im2DRender.h>
 
 // The header only forward declares them; the implementation builds the list and the font.
 #include <Rendering/Overlay/Im2D.h>
 #include <Rendering/Backend/BackendResources.h>
-#include <Rendering/HAL/Common/ResourceOps.h>
-#include <Rendering/Backend/TextureUploadRequest.h>
+#include <Rendering/Backend/VertexArrayRequests.h>
 #include <Rendering/Resources/Texture.h>
 #include <Rendering/Overlay/Im2DFont.h>
 
@@ -104,21 +103,33 @@ public:
 
 	~Internal()
 	{
-		// Everything left is freed through the backend records: the GL name is queued to the side
-		// that owns the context (DeferredDeleter), the record goes now. The atlas and white textures
-		// belong to their front-end objects, so dropping them does the same.
+		// The overlay's raw handles are destroyed through the driver while the module is running,
+		// so the executor deletes them after the last recorded overlay draw. After the module is
+		// gone there is nothing left on the GPU to delete, so only the handle records are freed.
+		// The atlas and white textures belong to their front-end objects and do the same.
 		m_fontAtlases.clear();
 		m_whiteTexture.reset();
-		::Rendering::HAL::ResourceOps::DestroyBuffer(m_vertexBuffer);
-		::Rendering::HAL::ResourceOps::DestroyBuffer(m_indexBuffer);
-		::Rendering::HAL::ResourceOps::DestroyVertexArray(m_vertexArray);
-		::Rendering::Backend::Records::DestroyProgram(m_programHandle);
+		if (::Rendering::Context::Driver* const driver
+			= ::Rendering::Context::Driver::TryGet())
+		{
+			if (static_cast<bool>(m_vertexBuffer)) { driver->DestroyBufferObject(m_vertexBuffer); }
+			if (static_cast<bool>(m_indexBuffer)) { driver->DestroyBufferObject(m_indexBuffer); }
+			if (static_cast<bool>(m_vertexArray)) { driver->DestroyVertexArrayObject(m_vertexArray); }
+			if (static_cast<bool>(m_programHandle)) { driver->DestroyProgramObject(m_programHandle); }
+		}
+		else
+		{
+			::Rendering::Backend::GetHandleAllocator().Deallocate(m_vertexBuffer);
+			::Rendering::Backend::GetHandleAllocator().Deallocate(m_indexBuffer);
+			::Rendering::Backend::GetHandleAllocator().Deallocate(m_vertexArray);
+			::Rendering::Backend::GetHandleAllocator().Deallocate(m_programHandle);
+		}
 	}
 
 	/** Creates the overlay's objects (by command) and loads the font.
 	 *
 	 * Nothing here touches GL: the program, the array and its two buffers are created where the
-	 * context is, through ResourceOps and the create-program command, and each of them is drained
+	 * context is, through the driver API (see DriverAPI.inc), and each of them is drained
 	 * before the first frame that names it. */
 	void Init(::Rendering::Context::Driver& p_driver)
 	{
@@ -140,12 +151,9 @@ public:
 			::Rendering::Settings::EShaderType::FRAGMENT,
 			std::make_shared<const std::string>(kFragmentShader) });
 
-		m_programHandle = GetHandleAllocator().Allocate<HwProgram>();
-		CreateProgramRequest programRequest;
-		programRequest.programHandleId = m_programHandle.GetId();
-		programRequest.stages = std::move(stages);
-		p_driver.EnqueueCreateProgram(std::move(programRequest));
-		p_driver.ExecutePendingCommands();
+		// Filament's createProgram: the sources travel with the command and the driver hands back
+		// the handle; the link itself runs where the context is.
+		m_programHandle = p_driver.CreateProgramObject(std::move(stages), nullptr);
 		m_programName = Records::ProgramName(m_programHandle);
 
 		// The sampler samples unit 0, which is what a sampler uniform is initialised to: the list's
@@ -154,19 +162,18 @@ public:
 
 		// The array and its buffers: containers, so they are born where the context is and the
 		// front end only holds the handles.
-		m_vertexArray = GetHandleAllocator().Allocate<HwVertexArray>();
-		m_vertexBuffer = GetHandleAllocator().Allocate<HwBufferObject>();
-		m_indexBuffer = GetHandleAllocator().Allocate<HwBufferObject>();
+		m_vertexArray = p_driver.CreateVertexArrayObject("im2d");
 
-		ResourceOps::EnsureBuffer(m_vertexBuffer);
-		ResourceOps::EnsureBuffer(m_indexBuffer);
-		ResourceOps::EnsureVertexArray(m_vertexArray);
+		// The two buffers are the driver's: it reserves each handle and records the create.
+		::Rendering::Context::Driver& driver = ::Rendering::Context::Driver::Get();
+		m_vertexBuffer = driver.CreateBufferObject(::Rendering::Settings::EBufferType::VERTEX);
+		m_indexBuffer = driver.CreateBufferObject(::Rendering::Settings::EBufferType::INDEX);
 
 		// Storage is allocated large enough for the first frames and grown when a list outgrows it
 		// (see UploadGeometry): the per-frame path is a sub-data upload, not a reallocation.
-		ResourceOps::AllocateBuffer(m_vertexBuffer, kInitialVertexCapacity, ::Rendering::Settings::EAccessSpecifier::STREAM_DRAW);
-		ResourceOps::AllocateBuffer(m_indexBuffer, kInitialIndexCapacity, ::Rendering::Settings::EAccessSpecifier::STREAM_DRAW);
-		p_driver.ExecutePendingCommands();
+		driver.AllocateBufferObject(m_vertexBuffer, kInitialVertexCapacity, ::Rendering::Settings::EAccessSpecifier::STREAM_DRAW);
+		driver.AllocateBufferObject(m_indexBuffer, kInitialIndexCapacity, ::Rendering::Settings::EAccessSpecifier::STREAM_DRAW);
+
 
 		// pos (2 floats), uv (2 floats), colour (4 normalised bytes) - the layout of Im2D::DrawVert,
 		// which packs to 20 bytes with no padding.
@@ -175,16 +182,14 @@ public:
 			{ ::Rendering::Settings::EDataType::FLOAT, 2, false },
 			{ ::Rendering::Settings::EDataType::UNSIGNED_BYTE, 4, true },
 		};
-		ResourceOps::SetVertexArrayLayout(m_vertexArray, m_vertexBuffer, m_indexBuffer, attributes);
-		p_driver.ExecutePendingCommands();
+		p_driver.SetVertexArrayObjectLayout(m_vertexArray, m_vertexBuffer, m_indexBuffer,
+			::Rendering::Backend::BuildVertexLayout(attributes));
 
-		// 1x1 white: what untextured geometry samples.
+		// 1x1 white: what untextured geometry samples. The front end records the create, the
+		// allocation and the upload; all the executor does is make the object and fill it.
 		const uint8_t white[4] = { 255, 255, 255, 255 };
-		m_whiteTexture = std::make_unique<::Rendering::Resources::Texture>();
-		CreateTextureObject(p_driver, *m_whiteTexture, "im2d white");
-		TextureUploadRequest whiteRequest;
-		whiteRequest.handleId = m_whiteTexture->GetHandle().GetId();
-		whiteRequest.descriptor = ::Rendering::Settings::TextureDesc{
+		m_whiteTexture = std::make_unique<::Rendering::Resources::Texture>("", "im2d white");
+		m_whiteTexture->GetTexture().Allocate(::Rendering::Settings::TextureDesc{
 			.width = 1, .height = 1,
 			.minFilter = ::Rendering::Settings::ETextureFilteringMode::NEAREST,
 			.magFilter = ::Rendering::Settings::ETextureFilteringMode::NEAREST,
@@ -192,12 +197,9 @@ public:
 			.verticalWrap = ::Rendering::Settings::ETextureWrapMode::CLAMP_TO_EDGE,
 			.internalFormat = ::Rendering::Settings::EInternalFormat::RGBA8,
 			.useMipMaps = false
-		};
-		whiteRequest.format = ::Rendering::Settings::EFormat::RGBA;
-		whiteRequest.type = ::Rendering::Settings::EPixelDataType::UNSIGNED_BYTE;
-		whiteRequest.pixels.assign(white, white + 4);
-		p_driver.UploadTexture(std::move(whiteRequest));
-		p_driver.ExecutePendingCommands();
+		});
+		m_whiteTexture->GetTexture().Upload(white,
+			::Rendering::Settings::EFormat::RGBA, ::Rendering::Settings::EPixelDataType::UNSIGNED_BYTE);
 
 		m_font.Load(FontPaths(), kFontPixelSize);
 		if (!m_font.IsLoaded())
@@ -216,7 +218,7 @@ public:
 			return;
 		}
 		m_vertexCapacity = std::max<uint64_t>(p_bytes, m_vertexCapacity * 2);
-		::Rendering::HAL::ResourceOps::AllocateBuffer(m_vertexBuffer, m_vertexCapacity,
+		::Rendering::Context::Driver::Get().AllocateBufferObject(m_vertexBuffer, m_vertexCapacity,
 			::Rendering::Settings::EAccessSpecifier::STREAM_DRAW);
 	}
 
@@ -227,27 +229,10 @@ public:
 			return;
 		}
 		m_indexCapacity = std::max<uint64_t>(p_bytes, m_indexCapacity * 2);
-		::Rendering::HAL::ResourceOps::AllocateBuffer(m_indexBuffer, m_indexCapacity,
+		::Rendering::Context::Driver::Get().AllocateBufferObject(m_indexBuffer, m_indexCapacity,
 			::Rendering::Settings::EAccessSpecifier::STREAM_DRAW);
 	}
 
-	/** Records the creation of a resource texture's object (Filament's createTexture) and waits for
-	 * it: the upload that follows names the handle, so the object has to exist on the other side. */
-	void CreateTextureObject(::Rendering::Context::Driver& p_driver, ::Rendering::Resources::Texture& p_texture,
-		const char* p_debugName)
-	{
-		if (!p_texture.GetHandle())
-		{
-			return;
-		}
-
-		::Rendering::Backend::CreateTextureRequest request;
-		request.handleId = p_texture.GetHandle().GetId();
-		request.type = ::Rendering::Settings::ETextureType::TEXTURE_2D;
-		request.debugName = p_debugName;
-		p_driver.EnqueueCreateTexture(std::move(request));
-		p_driver.ExecutePendingCommands();
-	}
 	/** Makes sure every size atlas the font has so far has a texture, and re-uploads the ones that
 	 * gained glyphs. One 1 MB upload per touched size is cheap next to the per-glyph sub-uploads a
 	 * dirty-rect scheme would need to track.
@@ -280,9 +265,8 @@ public:
 		while (static_cast<int>(m_fontAtlases.size()) < atlasCount)
 		{
 			const int index = static_cast<int>(m_fontAtlases.size());
-			auto atlas = std::make_unique<Rendering::Resources::Texture>();
-			CreateTextureObject(p_driver, *atlas, "im2d font atlas");
-			m_fontAtlases.push_back(std::move(atlas));
+			m_fontAtlases.push_back(
+				std::make_unique<Rendering::Resources::Texture>("", "im2d font atlas"));
 			m_font.SetTextureId(index,
 				Im2D::TextureIdFromHandle(m_fontAtlases.back()->GetHandle().GetId()));
 
@@ -304,18 +288,17 @@ public:
 				continue;
 			}
 
-			::Rendering::Backend::TextureUploadRequest request;
-			request.handleId = m_fontAtlases[static_cast<size_t>(i)]->GetHandle().GetId();
-			request.descriptor = descriptorOf(i);
-			request.format = Rendering::Settings::EFormat::RGBA;
-			request.type = Rendering::Settings::EPixelDataType::UNSIGNED_BYTE;
-			request.pixels = pixels;
-			p_driver.UploadTexture(std::move(request));
+			// The atlas is mutable: the first upload stores the storage, later ones only replace the
+			// pixels (Data::Texture::Upload records the descriptor that says which).
+			Rendering::Data::Texture& atlas = m_fontAtlases[static_cast<size_t>(i)]->GetTexture();
+			if (!atlas.IsValid())
+			{
+				atlas.Allocate(descriptorOf(i));
+			}
+			atlas.Upload(pixels.data(),
+				Rendering::Settings::EFormat::RGBA, Rendering::Settings::EPixelDataType::UNSIGNED_BYTE);
 		}
 
-		// Synchronous for the caller, like every other resource creation: the draw block below
-		// resolves the handle, so the object has to exist before the batch runs.
-		p_driver.ExecutePendingCommands();
 	}
 
 	/** Pushes the frame's geometry into the two buffers (sub-data uploads into the storage that
@@ -328,13 +311,15 @@ public:
 		{
 			const uint64_t bytes = vertices.size() * sizeof(Im2D::DrawVert);
 			ReserveVertexCapacity(bytes);
-			::Rendering::HAL::ResourceOps::UploadBuffer(m_vertexBuffer, vertices.data(), 0, bytes);
+			::Rendering::Context::Driver::Get().UpdateBufferObject(m_vertexBuffer,
+				::Rendering::Backend::BufferDescriptor::Own(vertices.data(), bytes), 0);
 		}
 		if (!indices.empty())
 		{
 			const uint64_t bytes = indices.size() * sizeof(uint32_t);
 			ReserveIndexCapacity(bytes);
-			::Rendering::HAL::ResourceOps::UploadBuffer(m_indexBuffer, indices.data(), 0, bytes);
+			::Rendering::Context::Driver::Get().UpdateBufferObject(m_indexBuffer,
+				::Rendering::Backend::BufferDescriptor::Own(indices.data(), bytes), 0);
 		}
 	}
 
@@ -420,6 +405,12 @@ void Rendering::Overlay::Im2DRender::EndFrame(
 	// Closes the run the last primitive opened; without it the tail of the frame is dropped.
 	mInternal->m_drawList.AddDrawCommand();
 
+	// The program's GL name is made by its create command (see Init), so on the frame that
+	// recorded it this reads 0 and the overlay is skipped; from the next frame on it is stable and
+	// the commands below name it. (TODO: carry the handle in the bind/matrix requests instead -
+	// they are the last name-based commands of the overlay.)
+	mInternal->m_programName = ::Rendering::Backend::Records::ProgramName(mInternal->m_programHandle);
+
 	const auto& commands = mInternal->m_drawList.GetCommands();
 	if (commands.empty() || mInternal->m_programName == 0 || p_viewWidth == 0 || p_viewHeight == 0)
 	{
@@ -458,7 +449,7 @@ void Rendering::Overlay::Im2DRender::EndFrame(
 
 	mInternal->UploadGeometry(mInternal->m_drawList);
 
-	p_driver.EnqueueBindProgram(mInternal->m_programName);
+	p_driver.BindProgramObject(mInternal->m_programHandle);
 	::Rendering::Backend::ProgramMatrix4Request projectionRequest;
 	projectionRequest.programName = mInternal->m_programName;
 	projectionRequest.name = "ProjMtx";

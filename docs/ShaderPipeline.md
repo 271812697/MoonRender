@@ -126,7 +126,7 @@ fragment {
   Filament 的 `Includes.cpp`）；成了 package 之后 GLSL 直接进驱动，没有运行时那一趟了，所以
   `MoonMatc` 自己递归展开（`-I` 是 shader 根，`:Shaders/...` 前缀映射到它），每个文件每个阶段
   只展开一次（头文件没有 include guard，`PBR.glsl` 会二次够到 `Utils.glsl`），
-  `Common/Buffers/EngineUBO.glsl` 和 `Common/Utils.glsl` 这两份 prelude 自带的直接丢掉。
+  `Common/Utils.glsl` 这份 prelude 自带的直接丢掉（引擎 UBO 的 GLSL 现在由 `UibGenerator` 的描述生成，没有文件可 include）。
   展开处插 `#line` 回指，报错仍然指到 `.glsl` 自己的行。
 - **每个阶段带 `#define MOON_STAGE_VERTEX|FRAGMENT|GEOMETRY`**。`Common/Utils.glsl` 里的
   `ComputeTBN()` 用 `dFdxFine`，只有片元阶段能用；以前它被拼进所有阶段，NVIDIA 驱动容忍、
@@ -172,7 +172,7 @@ Filament 的骨架在 `filament/src/materials/`（`surface_shading_model_standar
 
 | 段 | 来源 | 内容 |
 |---|---|---|
-| engine prelude | `Common/Buffers/EngineUBO.glsl`、`Common/Utils.glsl` | 帧 UBO 与工具函数（`#include` 这两份的材质会被静默忽略） |
+| engine prelude | `UibGenerator` 描述的引擎 UBO + `Common/Utils.glsl` | 帧 UBO（生成）与工具函数（文件；`#include` 它的材质会被静默忽略） |
 | `<material inputs>` | 生成（照 `surface_material_inputs.fs`） | `#define SHADING_MODEL_LIT/UNLIT`、每个被写的字段一个 `MATERIAL_HAS_*`、`MATERIAL_NEEDS_TBN`、`GEOMETRIC_SPECULAR_AA`、`CLEAR_COAT_IOR_CHANGE`；`MaterialInputs`（order/guard/默认值照抄）；`initMaterial`；unlit 的 `evaluateMaterial` |
 | varyings | 生成 | `VS_OUT { FragPos, TexCoords, Normal }` / `fs_in`；postProcess 只有 `TexCoords` |
 | 参数 | 生成（`LayoutParameters`） | 见 `docs/FilamentMaterialShaderGap.md` §6 |

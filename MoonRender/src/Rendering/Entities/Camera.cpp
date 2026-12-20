@@ -2,7 +2,7 @@
 #include <iostream>
 #include "Rendering/Entities/Camera.h"
 #include "Maths/FMatrix4.h"
-Rendering::Entities::Camera::Camera(Tools::Utils::OptRef<Maths::FTransform> p_transform) :
+Rendering::Entities::Camera::Camera(Tools::Utils::OptRef<Rendering::Entities::ITransform> p_transform) :
 	Entity{ p_transform },
 	m_projectionMode(Settings::EProjectionMode::PERSPECTIVE),
 	m_fov(60.0f),
@@ -126,9 +126,9 @@ Maths::FMatrix4 Rendering::Entities::Camera::GetViewPortMatrix()
 {
 	return Maths::FMatrix4::Scale(Maths::FMatrix4::Translate(GetViewProjectionMatrix(), { 1.0f,1.0f,0.0f }), { 0.5f * m_windowWidth,0.5f*m_windowHeight,1.0f});
 }
-const Maths::FTransform& Rendering::Entities::Camera::GetTransform()
+Rendering::Entities::ITransform& Rendering::Entities::Camera::GetTransform()
 {
-	return transform;
+	return transform.Get();
 }
 const Rendering::Data::Frustum& Rendering::Entities::Camera::GetFrustum() const
 {

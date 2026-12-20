@@ -1,11 +1,21 @@
 ﻿#pragma once
 #include <QStandardItemModel>
-namespace Core::ECS {
-	class Actor;
-}
+
+#include <Ecs/Entity.h>
+
+namespace Ecs { class Scene; }
 namespace MOON
 {
 	class TreeViewPanel;
+	/** The rows of the scene tree.
+	 *
+	 * A row stands for an entity, and that is what the model is keyed by (see the map of
+	 * rows). What the row shows - the name, the icon of its tag, the eye - is read from the
+	 * world's managers while the row is made, and the answer is stamped on the item, so
+	 * painting a row never follows a pointer into an object that may already be gone. The
+	 * one thing a row still keeps as a pointer is the feature it stands for, and only ever
+	 * to *compare* it against the live chain while sorting (kFeatureRole).
+	 */
 	class EntityTreeModel : public QStandardItemModel
 	{
 		Q_OBJECT
@@ -22,19 +32,19 @@ namespace MOON
 		void releaseItem(QStandardItem* item);
 
 		// 🔥 外部通知接口
-		void notifyActorsCreated(const std::vector<Core::ECS::Actor*>& actors);
-		void notifyActorsRemoved(const std::vector<Core::ECS::Actor*>& actors);
-		void notifyActorsModified(const std::vector<Core::ECS::Actor*>& actors);
+		void notifyEntitiesCreated(const std::vector<::Ecs::Entity>& entities);
+		void notifyEntitiesRemoved(const std::vector<::Ecs::Entity>& entities);
+		void notifyEntitiesModified(const std::vector<::Ecs::Entity>& entities);
 
 		// 🔥 增量更新（单个）
-		void notifyActorCreated(Core::ECS::Actor* actor);
-		void notifyActorRemoved(Core::ECS::Actor* actor);
-		/** Shows a new name for an actor that was renamed: the item of the tree keeps the
+		void notifyEntityCreated(::Ecs::Entity entity);
+		void notifyEntityRemoved(::Ecs::Entity entity);
+		/** Shows a new name for an entity that was renamed: the item of the tree keeps the
 		 * name it was made with, so it is written over here. */
-		void updateActorName(Core::ECS::Actor* p_actor);
-		/** Puts the row of an actor into edit mode, so its name is typed where it is shown
+		void updateEntityName(::Ecs::Entity p_entity);
+		/** Puts the row of an entity into edit mode, so its name is typed where it is shown
 		 * instead of in a dialog (the model applies it in setData). */
-		void startRename(Core::ECS::Actor* p_actor);
+		void startRename(::Ecs::Entity p_entity);
 		/** Applies a name typed on a row: the rows that stand for a feature or a body
 		 * carry a name of their own, and that name goes to the actor (or the body).
 		 * A name that is empty or already taken is refused, and the row keeps its text. */
@@ -51,8 +61,13 @@ namespace MOON
 		 * - from the actor, which is alive there - and read back while the tree paints:
 		 * asking the actor then is not safe, because a row can outlive it. */
 		static constexpr int kRenamableRole = Qt::UserRole + 5;
+		/** Where a row keeps the feature it stands for (nullptr for a plain actor: an
+		 * imported model, a light, a body). Written when the row is made and read back
+		 * while the features are sorted - a row can outlive its actor, so the sort only
+		 * ever compares this pointer against the live chain and never follows it. */
+		static constexpr int kFeatureRole = Qt::UserRole + 6;
 		QStandardItem* sceneRoot();
-		QStandardItem* actorItem(Core::ECS::Actor* actor);
+		QStandardItem* entityItem(::Ecs::Entity p_entity);
 	
 		void onSketcherChange();
 		void onSceneRootChange();
@@ -64,8 +79,7 @@ namespace MOON
         struct PendingOperation {
             enum Type { Add, Remove, Modify };
             Type type;
-            Core::ECS::Actor* actor;
-            std::vector<Core::ECS::Actor*> actors;  // 批量操作
+            std::vector<::Ecs::Entity> entities;  // 批量操作
         };
 
         class ItemPool {
@@ -83,6 +97,7 @@ namespace MOON
                 item->setData(QVariant(), Qt::UserRole);
                 item->setData(QVariant(), Qt::UserRole + 1);
                item->setData(QVariant(), EntityTreeModel::kRenamableRole);
+               item->setData(QVariant(), EntityTreeModel::kFeatureRole);
                 item->setCheckState(Qt::Unchecked);
                 item->setCheckable(false);
                 item->setEditable(false);
@@ -152,21 +167,20 @@ namespace MOON
                 return m_pool.size();
             }
         };
-        void processBatchAdd(const std::vector<Core::ECS::Actor*>& actors);
-        void processBatchRemove(const std::vector<Core::ECS::Actor*>& actors);
-        void processBatchModify(const std::vector<Core::ECS::Actor*>& actors);
+        void processBatchAdd(const std::vector<::Ecs::Entity>& entities);
+        void processBatchRemove(const std::vector<::Ecs::Entity>& entities);
+        void processBatchModify(const std::vector<::Ecs::Entity>& entities);
         /** Puts the items that stand for features in the order the features are built
          * in - the order of the body, which is the chain - instead of the order they
          * happened to be added to the tree in (see the definition). */
         void sortFeatureItems();
-        QStandardItem* createItemFromActor(Core::ECS::Actor* actor);
-        void addActorToTree(Core::ECS::Actor* actor, QStandardItem* parent = nullptr);
-        void removeActorFromTree(Core::ECS::Actor* actor);
-        void updateActorInTree(Core::ECS::Actor* actor);
+        QStandardItem* createItemFromEntity(::Ecs::Entity entity);
+        void addEntityToTree(::Ecs::Entity entity, QStandardItem* parent = nullptr);
+        void removeEntityFromTree(::Ecs::Entity entity);
+        void updateEntityInTree(::Ecs::Entity entity);
 
         // 辅助函数
-        Core::ECS::Actor* getActorFromItem(QStandardItem* item);
-        void updateTopoShapeRecursive(Core::ECS::Actor* actor);
+        ::Ecs::Entity getEntityFromItem(QStandardItem* item) const;
        
 
         //struct Internal;

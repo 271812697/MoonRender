@@ -1,9 +1,5 @@
-#include <Core/ECS/Components/CCamera.h>
-#include <Core/ECS/Components/CDirectionalLight.h>
-#include <Core/ECS/Components/CMaterialRenderer.h>
+﻿#include <Ecs/MaterialOps.h>
 
-#include <Core/ECS/Components/CPointLight.h>
-#include <Core/ECS/Components/CSpotLight.h>
 #include <Core/Rendering/EngineDrawableDescriptor.h>
 #include <Core/Rendering/ReflectionRenderFeature.h>
 
@@ -43,13 +39,6 @@ namespace
 	constexpr float kHeredOutlineWidth = 2.5f;
 	constexpr float kSelectedOutlineWidth = 5.0f;
 
-	Maths::FMatrix4 CalculateUnscaledModelMatrix(Core::ECS::Actor& p_actor)
-	{
-		auto translation = FMatrix4::Translation(p_actor.transform.GetWorldPosition());
-		auto rotation = FQuaternion::ToMatrix4(p_actor.transform.GetWorldRotation());
-		return translation * rotation;
-	}
-
 	std::optional<std::string> GetLightTypeTextureName(Rendering::Settings::ELightType type)
 	{
 		using namespace Rendering::Settings;
@@ -86,9 +75,10 @@ namespace
 		return light.GenerateMatrix();
 	}
 
-	std::unique_ptr<Rendering::HAL::ShaderStorageBuffer> CreateDebugLightBuffer()
+	std::unique_ptr<Rendering::Data::BufferObject> CreateDebugLightBuffer()
 	{
-		auto lightBuffer = std::make_unique<Rendering::HAL::ShaderStorageBuffer>();
+		auto lightBuffer = std::make_unique<Rendering::Data::BufferObject>(
+			Rendering::Settings::EBufferType::SHADER_STORAGE);
 		Maths::FMatrix4 lightMatrices[2] = {
 			CreateDebugDirectionalLight(),
 			CreateDebugAmbientLight() };
@@ -107,11 +97,11 @@ Editor::Rendering::DebugSceneRenderer::DebugSceneRenderer(::Rendering::Context::
 {
 	AddFeature<::Rendering::Features::FrameInfoRenderFeature, ::Rendering::Features::EFeatureExecutionPolicy::ALWAYS>();
 	//AddFeature<::Rendering::Features::DebugShapeRenderFeature, ::Rendering::Features::EFeatureExecutionPolicy::FRAME_EVENTS_ONLY>();
-	AddFeature<Editor::Rendering::DebugModelRenderFeature, ::Rendering::Features::EFeatureExecutionPolicy::NEVER>();
+	//AddFeature<Editor::Rendering::DebugModelRenderFeature, ::Rendering::Features::EFeatureExecutionPolicy::NEVER>();
 	//AddFeature<OutlineRenderFeature, ::Rendering::Features::EFeatureExecutionPolicy::NEVER>();
 
 	AddPass<PointRenderPass>("PointDraw", ::Rendering::Settings::ERenderPassOrder::Opaque).SetEnabled(false);	
-	AddPass<GridRenderPass>("Grid", ::Rendering::Settings::ERenderPassOrder::Opaque);
+	//AddPass<GridRenderPass>("Grid", ::Rendering::Settings::ERenderPassOrder::Opaque);
 	// Path tracing is disabled: its constructor still built render targets and buffers (an enabled
 	// flag stops the draw, not the construction), and the pass is going to be rewritten. Nothing
 	// else references it, so it is simply not created.

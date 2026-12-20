@@ -1,9 +1,9 @@
 ﻿#pragma once
 #include <string>
 #include <Rendering/Geometry/bvh.h>
-#include <Rendering/HAL/Texture.h>
+#include <Rendering/Data/Texture.h>
 #include <Rendering/Data/MaterialInstance.h>
-#include <Core/ECS/Actor.h>
+#include <Ecs/Entity.h>
 #include <Core/SceneSystem/Intersection.h>
 #include <Rendering/Geometry/ray.h>
 namespace Rendering::Resources {
@@ -12,9 +12,10 @@ namespace Rendering::Resources {
 namespace Core::Resources {
 	class Material;
 }
+namespace Ecs { class Scene; }
+
 namespace Core::SceneSystem
 {
-	class Scene;
 	enum AlphaMode
 	{
 		Opaque,
@@ -32,12 +33,11 @@ namespace Core::SceneSystem
 	struct MeshInstance
 	{
 
-		MeshInstance(int64_t aci, ::Core::ECS::Actor* ac,int meshId, const Maths::FMatrix4& xform, int matId)
-			: actorID(aci)
+		MeshInstance(Ecs::Entity p_entity,int meshId, const Maths::FMatrix4& xform, int matId)
+			: entity(p_entity)
 			, meshID(meshId)
 			, transform(xform), localform(xform)
-			, materialID(matId),
-			actor(ac)
+			, materialID(matId)
 		{
 			parentID = -1;
 		}
@@ -45,9 +45,10 @@ namespace Core::SceneSystem
 
 		Maths::FMatrix4 transform;
 		Maths::FMatrix4 localform;
-		int64_t	actorID;
+		/// The entity this instance belongs to: what a ray hit reports (HitRes/RectPickRes), and
+		/// the way back to the material row of the thing that draws it.
+		Ecs::Entity entity;
 
-		::Core::ECS::Actor* actor = nullptr;
 		int materialID;
 		int meshID;
 		int parentID;
@@ -236,7 +237,7 @@ namespace Core::SceneSystem
 
 	class BvhService {
 	public:
-		BvhService(Scene* sc) ;
+		BvhService(Ecs::Scene* sc) ;
 		struct Node
 		{
 			Maths::FVector3 bboxmin;
@@ -244,7 +245,7 @@ namespace Core::SceneSystem
 			Maths::FVector3 LRLeaf;
 		};
 		void AddMaterial(::Rendering::Data::MaterialInstance* material);
-		int AddTexture(::Rendering::HAL::Texture*);
+		int AddTexture(::Rendering::Data::Texture*);
 		void ProcessBLAS();
 		void ProcessTLAS();
 		int ProcessBLASNodes(const ::Rendering::Geometry::Bvh::Node* node);
@@ -269,6 +270,11 @@ namespace Core::SceneSystem
 		 * happened since it was built. */
 		bool IsTracingDataStale() const { return m_tracingDataStale; }
 		void SaveAsObj(const std::string&path);
+		/** Builds the scene query from the entities' renderable/material/transform rows. */
+		void BuildSceneBvh();
+		/** The scene's bounding box, computed from the BVH when it has bounds and from the
+		 * renderable rows otherwise. */
+		::Rendering::Geometry::bbox GetSceneBoundingBox();
 		void Clear();
 		bool DirtyFlag();
 		void SetDirtyFlag(bool flag);
@@ -281,12 +287,13 @@ namespace Core::SceneSystem
 		std::vector<RectPickRes> RectPick(const Maths::FMatrix4& viewProj, float su, float sv,float eu,float ev);
 		~BvhService();
 	private:
-		Scene* scene;
+		void computeBoundingBox();
+		Ecs::Scene* scene;
+		::Rendering::Geometry::bbox m_sceneBoundingBox;
 	public:
 		bool isMaterialDirty = false;
 		bool isDirty = false;
 		bool isTriangleDirty = false;
-		friend class Scene;
 		RenderOptions renderOptions;
 		::Rendering::Geometry::Bvh* m_sceneBvh = nullptr;
 		::Rendering::Geometry::Bvh* m_sceneTriBvh = nullptr;
@@ -325,7 +332,7 @@ namespace Core::SceneSystem
 		// Lights
 		std::vector<Light> lights;
 		// textures
-		std::vector<::Rendering::HAL::Texture*> textures;
+		std::vector<::Rendering::Data::Texture*> textures;
 		std::vector<unsigned char> textureMapsArray;
 	};
 

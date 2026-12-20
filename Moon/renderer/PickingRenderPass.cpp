@@ -1,5 +1,6 @@
-#include <ranges>
-#include <Core/ECS/Components/CMaterialRenderer.h>
+﻿#include <ranges>
+#include <Ecs/MaterialOps.h>
+#include "core/component/TopoRenderAnchor.h"
 #include <cstring>
 #include <glad/glad.h>
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <Core/Rendering/EngineDrawableDescriptor.h>
 #include <Core/Rendering/FramebufferUtil.h>
 #include "Core/Global/ServiceLocator.h"
+#include "Core/ResourceManagement/ShaderManager.h"
 #include "DebugModelRenderFeature.h"
 #include "DebugSceneRenderer.h"
 #include "PickingRenderPass.h"
@@ -18,14 +20,29 @@
 
 namespace
 {
+	// The picking target has 24 bits for the id pixel (the alpha channel is its flag), while an
+	// entity id is 32: the entity's *index* (17 bits, see Ecs::GetEntityIndex) plus one is what
+	// travels through the target - 0 stays "nothing was drawn here". Scene::EntityOfEntityIndex
+	// resolves the decoded token back to the entity.
+	uint32_t PickToken(Ecs::Entity p_entity)
+	{
+		return ::Ecs::GetEntityIndex(p_entity) + 1u;
+	}
+
+	/// The inverse of PickToken: the token in the id pixel is the entity index + 1.
+	uint32_t PickTokenToIndex(uint32_t p_token)
+	{
+		return p_token - 1u;
+	}
+
 	void PreparePickingMaterial(
-		const Core::ECS::Actor& p_actor,
+		Ecs::Entity p_entity,
 		Rendering::Data::MaterialInstance& p_material,
 		const std::string& p_uniformName = "_PickingColor"
 	)
 	{
-		uint32_t actorID = static_cast<uint32_t>(p_actor.GetID());	
-		auto bytes = reinterpret_cast<uint8_t*>(&actorID);
+		uint32_t const token = PickToken(p_entity);
+		auto const bytes = reinterpret_cast<uint8_t const*>(&token);
 		auto color = Maths::FVector4{ bytes[0] / 255.0f, bytes[1] / 255.0f, bytes[2] / 255.0f, 1.0f };
 
 		// Set the picking color property if it exists
@@ -41,9 +58,10 @@ Editor::Rendering::PickingRenderPass::PickingRenderPass(::Rendering::Core::Compo
 	m_actorPickingFramebuffer("ActorPicking")
 {
 
-	// Through the driver: the attachments are GL, and with a render thread they are built on the
-	// side that owns the context (see Driver::SetupFramebuffer).
-	m_renderer.GetDriver().SetupFramebuffer(m_actorPickingFramebuffer, 1u, 1u, true, false, false, false);
+	// Built on this side by recorded commands: the attachments are front-end textures with handles,
+	// which is what lets the pass name its own targets's colour attachment when it reads a pick back.
+	::Core::Rendering::FramebufferUtil::SetupFramebuffer(
+		m_actorPickingFramebuffer, 1u, 1u, true, false, false, false);
 
 	// user picks carries both the id of what is under it and where on that geometry it is. It is a
 	// texture of its own format; its creation and its attach are commands like everything else on
@@ -68,7 +86,7 @@ Editor::Rendering::PickingRenderPass::PickingRenderPass(::Rendering::Core::Compo
 			.type = EPixelDataType::FLOAT
 		}
 	};
-	auto worldPositionTexture = std::make_shared<::Rendering::HAL::Texture>(
+	auto worldPositionTexture = std::make_shared<::Rendering::Data::Texture>(
 		ETextureType::TEXTURE_2D,
 		std::format("{}/WorldPosition", m_actorPickingFramebuffer.GetDebugName())
 	);
@@ -92,55 +110,8 @@ Editor::Rendering::PickingRenderPass::PickingRenderPass(::Rendering::Core::Compo
 	m_TopoShapePickingFallbackMaterial.SetLineWidth(8);
 }
 
-Editor::Rendering::PickingRenderPass::PickHit Editor::Rendering::PickingRenderPass::ReadbackPickingResult(
-	const ::Core::SceneSystem::Scene& p_scene,
-	uint32_t p_x,
-	uint32_t p_y,bool& isSelected
-)
-{
-	ZoneScoped;
-	PickHit hit;
-	uint8_t pixel[4];
-	m_actorPickingFramebuffer.ReadPixels(
-		p_x, p_y, 1, 1,
-		::Rendering::Settings::EPixelDataFormat::RGBA,
-		::Rendering::Settings::EPixelDataType::UNSIGNED_BYTE,
-		pixel
-	);
-	hit.result = DecodePickResult(p_scene, pixel, isSelected);
-	hit.hasWorldPosition = ReadbackWorldPosition(p_x, p_y, hit.worldPosition);
-	return hit;
-}
-
-bool Editor::Rendering::PickingRenderPass::ReadbackWorldPosition(
-	uint32_t p_x,
-	uint32_t p_y,
-	Maths::FVector3& p_out
-)
-{
-	// The second color attachment of the picking target, at the very pixel that was
-	// picked. A pixel nothing was drawn at is still the cleared zero.
-	m_actorPickingFramebuffer.SetTargetReadBuffer(1);
-	float position[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-	m_actorPickingFramebuffer.ReadPixels(
-		p_x, p_y, 1, 1,
-		::Rendering::Settings::EPixelDataFormat::RGBA,
-		::Rendering::Settings::EPixelDataType::FLOAT,
-		position
-	);
-	m_actorPickingFramebuffer.SetTargetReadBuffer(0);
-
-	// The shaders write w = 1; the clear leaves 0 behind. Nothing else can be "no
-	// position" - a position of (0, 0, 0) is a perfectly good one.
-	if (position[3] < 0.5f) {
-		return false;
-	}
-	p_out = Maths::FVector3{ position[0], position[1], position[2] };
-	return true;
-}
-
 Editor::Rendering::PickingRenderPass::PickingResult Editor::Rendering::PickingRenderPass::DecodePickResult(
-	const ::Core::SceneSystem::Scene& p_scene,
+	const ::Ecs::Scene& p_scene,
 	const uint8_t p_pixel[4],
 	bool& p_isSelected
 )
@@ -149,12 +120,16 @@ Editor::Rendering::PickingRenderPass::PickingResult Editor::Rendering::PickingRe
 
 	if (p_pixel[3] == 255) {
 		gizmoInstance.resetSelectPolygon();
-		uint32_t actorID = (p_pixel[2] << 16) | (p_pixel[1] << 8) | (p_pixel[0] << 0);
-		auto actorUnderMouse = p_scene.FindActorByID(actorID);
+		uint32_t const token = (p_pixel[2] << 16) | (p_pixel[1] << 8) | (p_pixel[0] << 0);
+		// The token is the entity index: decoding gives the entity itself, so nothing of the pick
+		// path goes through an editor object (stage C of docs/FeatureRebuild.md).
+		::Ecs::Entity const entityUnderMouse = token != 0
+			? p_scene.EntityOfEntityIndex(PickTokenToIndex(token))
+			: ::Ecs::Entity{};
 
-		if (actorUnderMouse)
+		if (!entityUnderMouse.isNull())
 		{
-			return Tools::Utils::OptRef(*actorUnderMouse);
+			return entityUnderMouse;
 		}
 		else if (
 			p_pixel[0] == 255 &&
@@ -192,9 +167,16 @@ void Editor::Rendering::PickingRenderPass::SetupPickReadbacks()
 
 	for (PickReadbackSlot& slot : m_pickReadbackSlots)
 	{
-		// No GL objects here: a slot is the CPU side of two read-pixels commands, and the bytes are
-		// filled where the context is (see IssuePickReadback).
-		slot.readback = std::make_shared<PickReadback>();
+		// The destination of the two read-pixels commands: a pixel-pack buffer. Its storage is a
+		// command like everything else, so creating it here stays GL-free; the fence goes in after
+		// each pair of reads (see IssuePickReadback).
+		slot.buffer.Allocate(kPickReadbackBytes,
+			::Rendering::Settings::EAccessSpecifier::STREAM_READ);
+		slot.cpuBytes = std::make_shared<std::vector<uint8_t>>(
+			static_cast<size_t>(kPickReadbackBytes));
+		slot.downloadState = std::make_shared<std::atomic<int>>(0);
+		slot.downloadIssued = false;
+		slot.pending = false;
 	}
 }
 
@@ -233,46 +215,50 @@ void Editor::Rendering::PickingRenderPass::IssuePickReadback()
 
 	if (freeSlot == nullptr)
 	{
-		// The whole ring is still in flight: drop the request instead of
-		// blocking. The hover highlight simply lags one more frame.
+		// The whole ring is still in flight: drop the request instead of blocking. The hover
+		// highlight simply lags one more frame.
 		return;
 	}
 
-	// Two read-pixels commands, one per attachment: they run where the context is (the render
-	// thread, or this thread in the single-threaded configuration), and each one bumps the slot's
-	// counter when its bytes are on the CPU. Nothing here touches GL, so the frame never waits for
-	// the readback: TryConsumePick picks it up on a later frame.
-	::Rendering::Backend::ReadPixelsRequest idRequest;
-	idRequest.framebufferId = m_actorPickingFramebuffer.GetID();
-	idRequest.readBufferIndex = 0;
-	idRequest.x = m_pickRequestX;
-	idRequest.y = m_pickRequestY;
-	idRequest.width = 1;
-	idRequest.height = 1;
-	idRequest.format = ::Rendering::Settings::EPixelDataFormat::RGBA;
-	idRequest.type = ::Rendering::Settings::EPixelDataType::UNSIGNED_BYTE;
-	idRequest.data = freeSlot->readback->idBytes;
-	idRequest.onDone = [readback = freeSlot->readback] {
-		readback->arrived->fetch_add(1, std::memory_order_release);
-	};
-	m_renderer.GetDriver().ReadPixels(idRequest);
+	PickReadbackSlot& slot = *freeSlot;
+	slot.downloadState->store(0, std::memory_order_release);
+	slot.downloadIssued = false;
 
-	::Rendering::Backend::ReadPixelsRequest positionRequest = idRequest;
-	positionRequest.readBufferIndex = 1;
-	positionRequest.type = ::Rendering::Settings::EPixelDataType::FLOAT;
-	positionRequest.data = freeSlot->readback->positionBytes;
-	positionRequest.onDone = [readback = freeSlot->readback] {
-		readback->arrived->fetch_add(1, std::memory_order_release);
-	};
-	m_renderer.GetDriver().ReadPixels(positionRequest);
+	// glReadPixels with a pixel-pack buffer bound writes into the buffer on the GPU: the driver may
+	// DMA it, and neither side waits. The id pixel goes at offset 0 and the world position of the
+	// same spot right behind it, so one fence covers both.
+	m_actorPickingFramebuffer.ReadPixelsToBuffer(
+		slot.buffer.GetHandle(),
+		0,
+		m_pickRequestX,
+		m_pickRequestY,
+		1, 1,
+		::Rendering::Settings::EPixelDataFormat::RGBA,
+		::Rendering::Settings::EPixelDataType::UNSIGNED_BYTE
+	);
+	m_actorPickingFramebuffer.SetTargetReadBuffer(1);
+	m_actorPickingFramebuffer.ReadPixelsToBuffer(
+		slot.buffer.GetHandle(),
+		kPickReadbackPositionOffset,
+		m_pickRequestX,
+		m_pickRequestY,
+		1, 1,
+		::Rendering::Settings::EPixelDataFormat::RGBA,
+		::Rendering::Settings::EPixelDataType::FLOAT
+	);
+	m_actorPickingFramebuffer.SetTargetReadBuffer(0);
 
-	freeSlot->x = m_pickRequestX;
-	freeSlot->y = m_pickRequestY;
-	freeSlot->pending = true;
+	// What says both reads landed: a fence the fetch polls (never waits on) - Filament inserts the
+	// same one after a readback and asks getFenceStatus for it.
+	slot.buffer.InsertFence();
+
+	slot.x = m_pickRequestX;
+	slot.y = m_pickRequestY;
+	slot.pending = true;
 }
 
 bool Editor::Rendering::PickingRenderPass::TryConsumePick(
-	const ::Core::SceneSystem::Scene& p_scene,
+	const ::Ecs::Scene& p_scene,
 	PickHit& p_outHit,
 	uint32_t& p_outX,
 	uint32_t& p_outY
@@ -288,32 +274,68 @@ bool Editor::Rendering::PickingRenderPass::TryConsumePick(
 		PickReadbackSlot& slot = m_pickReadbackSlots[
 			(m_pickWriteIndex + i) % kPickReadbackSlotCount
 		];
-		const PickReadback& readback = *slot.readback;
-		if (!slot.pending || readback.arrived->load(std::memory_order_acquire) < 2)
+		if (!slot.pending || !slot.downloadState)
 		{
 			continue;
 		}
 
-		// Both reads are on the CPU (the callbacks ran on the side that owns the context), so the
-		// bytes can be decoded right here - no fence, no mapping, no GL on this thread.
+		if (!slot.downloadIssued)
+		{
+			// Ask for the bytes: the command checks the buffer's fence where the context is and
+			// copies only once the GPU is done writing, so this side never waits. The answer comes
+			// back through downloadState - 1 copied, 2 fence not signalled yet (ask again).
+			slot.downloadState->store(0, std::memory_order_release);
+			slot.buffer.Download(
+				0,
+				kPickReadbackBytes,
+				slot.cpuBytes,
+				[state = slot.downloadState](bool p_copied)
+				{
+					state->store(p_copied ? 1 : 2, std::memory_order_release);
+				});
+			slot.downloadIssued = true;
+			continue;
+		}
+
+		const int state = slot.downloadState->load(std::memory_order_acquire);
+		if (state == 0)
+		{
+			continue; // the fetch has not run yet
+		}
+		if (state == 2)
+		{
+			// The fence says the GPU is still writing: try again on a later frame.
+			slot.downloadIssued = false;
+			continue;
+		}
+
+		// Both reads are on the CPU, decoded here: no fence, no mapping, no GL on this thread.
 		uint8_t pixel[4];
-		std::memcpy(pixel, readback.idBytes->data(), kPickReadbackIdBytes);
+		std::memcpy(pixel, slot.cpuBytes->data(), kPickReadbackIdBytes);
 		float position[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-		std::memcpy(position, readback.positionBytes->data(), sizeof(position));
+		std::memcpy(
+			position,
+			slot.cpuBytes->data() + kPickReadbackPositionOffset,
+			sizeof(position)
+		);
+
+		slot.buffer.ClearFence();
+		slot.downloadIssued = false;
+		slot.downloadState->store(0, std::memory_order_release);
 		slot.pending = false;
 
 		p_outX = slot.x;
 		p_outY = slot.y;
 
-		bool ignoredSelectionState = false;
 		p_outHit = PickHit{};
-		p_outHit.result = DecodePickResult(p_scene, pixel, ignoredSelectionState);
+		p_outHit.result = DecodePickResult(p_scene, pixel, p_outHit.hitSomething);
 		if (position[3] >= 0.5f) {
 			p_outHit.worldPosition = Maths::FVector3{ position[0], position[1], position[2] };
 			p_outHit.hasWorldPosition = true;
 		}
 		return true;
 	}
+
 	return false;
 }
 
@@ -438,7 +460,7 @@ void Editor::Rendering::PickingRenderPass::Draw(::Rendering::Data::PipelineState
 
 void Editor::Rendering::PickingRenderPass::DrawPickableModels(
 	::Rendering::Data::PipelineState p_pso,
-	::Core::SceneSystem::Scene& p_scene
+	::Ecs::Scene& p_scene
 )
 {
 	const auto& filteredDrawables = m_renderer.GetDescriptor<::Core::Rendering::SceneRenderer::SceneFilteredDrawablesDescriptor>();
@@ -447,6 +469,9 @@ void Editor::Rendering::PickingRenderPass::DrawPickableModels(
 	// Recorded like every other pipeline capability (docs/RenderThreadPlan.md §8.72).
 	m_renderer.GetDriver().EnqueueCapability(
 		::Rendering::Settings::ERenderingCapability::PROGRAM_POINT_SIZE, true);
+	// The topology render anchors are the "AllFaces"/"AllEdges"/"AllVertices" children of a
+	// TopoActor. They are picked layer by layer, each with the state it is drawn with (see
+	// MOON::TopoRenderAnchor::LayerOf); everything else goes through the material's picking pass.
 	auto drawPickableModels = [&](auto drawables) {
 		for (auto& drawable : drawables)
 		{			
@@ -457,8 +482,15 @@ void Editor::Rendering::PickingRenderPass::DrawPickableModels(
 				continue;
 			}
 
-			const auto& actor = drawable.GetDescriptor<::Core::Rendering::SceneRenderer::SceneDrawableDescriptor>().actor;
-			if (actor.HasComponent("CBatchMeshTriangle")) {
+			// The drawable carries the entity, and everything else in this pass is entity-first:
+			// which layer a topology anchor draws is read from that entity's name row, so the
+			// editor object is never asked for here and no component is made for a layer.
+			const ::Ecs::Entity pickedEntity =
+				drawable.GetDescriptor<::Core::Rendering::SceneRenderer::SceneDrawableDescriptor>().entity;
+			MOON::TopoRenderAnchor::ELayer anchorLayer = MOON::TopoRenderAnchor::ELayer::Faces;
+			const bool isAnchor =
+				MOON::TopoRenderAnchor::LayerOf(p_scene, pickedEntity, anchorLayer);
+			if (isAnchor && anchorLayer == MOON::TopoRenderAnchor::ELayer::Faces) {
 			
 				// Prioritize using the actual material state mask.
 				//m_TopoShapePickingFallbackMaterial.SetDepthTest(true);
@@ -471,7 +503,7 @@ void Editor::Rendering::PickingRenderPass::DrawPickableModels(
 				finalDrawable.stateMask.backfaceCulling = false;
 				m_renderer.DrawEntity(p_pso, finalDrawable);
 			}
-			else if (actor.HasComponent("CBatchMeshLine")) {
+			else if (isAnchor && anchorLayer == MOON::TopoRenderAnchor::ELayer::Edges) {
 				// Prioritize using the actual material state mask.
 				//m_TopoShapePickingFallbackMaterial.SetDepthTest(false);
 
@@ -492,7 +524,7 @@ void Editor::Rendering::PickingRenderPass::DrawPickableModels(
 				finalDrawable.stateMask.depthWriting = false;
 				m_renderer.DrawEntity(p_pso, finalDrawable);
 			}
-			else if (actor.HasComponent("CBatchMeshPoint")) {
+			else if (isAnchor && anchorLayer == MOON::TopoRenderAnchor::ELayer::Vertices) {
 				// The vertex dots are a batch of point sprites, so they are picked
 				// like the lines: their mesh carries the id of the leaf actor the dot
 				// belongs to in the domain id the picking shader writes out, and the
@@ -533,7 +565,11 @@ void Editor::Rendering::PickingRenderPass::DrawPickableModels(
 					drawable.material.value() :
 					m_actorPickingFallbackMaterial.DefaultInstance();
 
-				PreparePickingMaterial(actor, targetMaterial);
+				// The token is derived from the drawable's entity directly, so the generic
+				// branch no longer needs the editor object.
+				PreparePickingMaterial(
+					drawable.GetDescriptor<::Core::Rendering::SceneRenderer::SceneDrawableDescriptor>().entity,
+					targetMaterial);
 				// Prioritize using the actual material state mask.
 				auto stateMask =
 					drawable.material && drawable.material->IsValid() ?
@@ -571,7 +607,8 @@ bool Editor::Rendering::PickingRenderPass::MayTouchPickRegion(
 	}
 
 	const auto& sphere = desc.bounds.value();
-	const Maths::FMatrix4& model = desc.actor.transform.GetWorldMatrix();
+	const Maths::FMatrix4& model =
+		p_drawable.GetDescriptor<::Core::Rendering::EngineDrawableDescriptor>().modelMatrix;
 	const Maths::FVector4 worldCenter = model * Maths::FVector4(
 		sphere.position.x,
 		sphere.position.y,

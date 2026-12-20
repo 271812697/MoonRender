@@ -111,7 +111,8 @@ namespace Rendering::Data
 
 		if (m_buffer == nullptr)
 		{
-			m_buffer = std::make_unique<Rendering::HAL::UniformBuffer>();
+			m_buffer = std::make_unique<Rendering::Data::BufferObject>(
+				Rendering::Settings::EBufferType::UNIFORM);
 		}
 
 		// Re-specifying the storage discards it: put the live region back from the CPU mirror.
@@ -139,9 +140,12 @@ namespace Rendering::Data
 		m_buffer->Upload(p_data, Rendering::HAL::BufferMemoryRange{ p_slice.offset, p_slice.size });
 	}
 
-	uint32_t UniformBufferPool::GetBufferId() const
+	Rendering::Backend::ResourceHandle<Rendering::Backend::HwBufferObject>
+	UniformBufferPool::GetHandle() const
 	{
-		return m_buffer != nullptr ? m_buffer->GetID() : 0;
+		return m_buffer != nullptr
+			? m_buffer->GetHandle()
+			: Rendering::Backend::ResourceHandle<Rendering::Backend::HwBufferObject>{};
 	}
 
 	void UniformBufferPool::StoreCPU(Slice p_slice, const void* p_data)

@@ -1,15 +1,13 @@
 #pragma once
-#include <thread>
-
 #include <Rendering/HAL/Common/TBackend.h>
 
 namespace Rendering::HAL
 {
+	/** The context state the GL backend keeps. The Tracy GPU context is thread-local, and
+	 * which thread has it is tracked by Rendering::HAL::TracyGpuContextOnThisThread() (see
+	 * Profiling.h); nothing here has to remember it. */
 	struct GLBackendContext
 	{
-		/** The thread that created the Tracy GPU context (GLBackend::Init). Tracy's GPU context is
-		 * thread-local, so collecting from another thread dereferences a null one. */
-		std::thread::id initThreadId{};
 	};
 	using GLBackend = TBackend<Settings::EGraphicsBackend::OPENGL, GLBackendContext>;
 }

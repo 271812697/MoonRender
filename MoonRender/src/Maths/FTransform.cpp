@@ -259,34 +259,35 @@ Maths::FVector3 Maths::FTransform::GetLocalRight() const
 	return m_localRotation * FVector3::Right;
 }
 
-void Maths::FTransform::PreDecomposeWorldMatrix()
+void Maths::FTransform::DecomposeWorldMatrix(const FMatrix4& p_matrix, FVector3& p_position,
+	FQuaternion& p_rotation, FVector3& p_scale)
 {
-	m_worldPosition.x = m_worldMatrix(0, 3);
-	m_worldPosition.y = m_worldMatrix(1, 3);
-	m_worldPosition.z = m_worldMatrix(2, 3);
+	p_position.x = p_matrix(0, 3);
+	p_position.y = p_matrix(1, 3);
+	p_position.z = p_matrix(2, 3);
 
 	FVector3 columns[3] =
 	{
-		{ m_worldMatrix(0, 0), m_worldMatrix(1, 0), m_worldMatrix(2, 0)},
-		{ m_worldMatrix(0, 1), m_worldMatrix(1, 1), m_worldMatrix(2, 1)},
-		{ m_worldMatrix(0, 2), m_worldMatrix(1, 2), m_worldMatrix(2, 2)},
+		{ p_matrix(0, 0), p_matrix(1, 0), p_matrix(2, 0)},
+		{ p_matrix(0, 1), p_matrix(1, 1), p_matrix(2, 1)},
+		{ p_matrix(0, 2), p_matrix(1, 2), p_matrix(2, 2)},
 	};
 
-	m_worldScale.x = FVector3::Length(columns[0]);
-	m_worldScale.y = FVector3::Length(columns[1]);
-	m_worldScale.z = FVector3::Length(columns[2]);
+	p_scale.x = FVector3::Length(columns[0]);
+	p_scale.y = FVector3::Length(columns[1]);
+	p_scale.z = FVector3::Length(columns[2]);
 
-	if (m_worldScale.x)
+	if (p_scale.x)
 	{
-		columns[0] /= m_worldScale.x;
+		columns[0] /= p_scale.x;
 	}
-	if (m_worldScale.y)
+	if (p_scale.y)
 	{
-		columns[1] /= m_worldScale.y;
+		columns[1] /= p_scale.y;
 	}
-	if (m_worldScale.z)
+	if (p_scale.z)
 	{
-		columns[2] /= m_worldScale.z;
+		columns[2] /= p_scale.z;
 	}
 
 	FMatrix3 rotationMatrix
@@ -296,9 +297,13 @@ void Maths::FTransform::PreDecomposeWorldMatrix()
 		columns[0].z, columns[1].z, columns[2].z
 	);
 
-	m_worldRotation = FQuaternion(rotationMatrix);
+	p_rotation = FQuaternion(rotationMatrix);
 }
 
+void Maths::FTransform::PreDecomposeWorldMatrix()
+{
+	DecomposeWorldMatrix(m_worldMatrix, m_worldPosition, m_worldRotation, m_worldScale);
+}
 void Maths::FTransform::PreDecomposeLocalMatrix()
 {
 	m_localPosition.x = m_localMatrix(0, 3);

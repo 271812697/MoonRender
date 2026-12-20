@@ -1,15 +1,19 @@
 ﻿#include <tracy/Tracy.hpp>
 #include "TopoShape.h"
-#include "Core/SceneSystem/Scene.h"
+#include "Ecs/Scene.h"
 #include "feature/Feature.h"
+#include "feature/FeatureOps.h"
+#include <Ecs/RenderableOps.h>
 #include "core/component/CTopoShape.h"
 #include "core/JobSystem.h"
 #include "io_occ_step.h"
+#include <Core/Engine.h>
 #include <Core/ResourceManagement/ShaderManager.h>
 
 #include "core/Global/ServiceLocator.h"
 #include "editor/UI/TreeViewPanel/treesync.h"
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/MaterialOps.h>
+#include <Ecs/EntityInfoOps.h>
 #include <renderer/SceneView.h>
 namespace MOON {
     // ?? STEP ????????
@@ -132,25 +136,55 @@ namespace MOON {
 			return true;
 		}
 
-        void ReadSTEP(const char* filePath, Core::SceneSystem::Scene* scene) {
-            auto topoActor = new Feature3D("Feature", "Feature");
+        void ReadSTEP(const char* filePath, Core::Engine& engine, Ecs::Scene* scene) {
+            (void)engine;
+            (void)scene;
+            // The feature owns the shape; the external bridge creates its entity and the
+            // presentation handle. The shape itself is read on the job thread into the feature.
+            Feature* feature = MOON::FeatureOps::Create("Feature3D", "Feature", "Feature", 0);
+            Feature3D* topoActor = dynamic_cast<Feature3D*>(feature);
+            if (topoActor == nullptr) {
+                return;
+            }
             // Where the shape came from is what a document writes for it: a shape on its
             // own is not something a document can hold, so the file is kept on the
             // feature and it is read again when the document is opened.
             topoActor->SetSourcePath(filePath);
-            Core::ECS::Components::CTopoShape* topoComp=topoActor->GetComponent<Core::ECS::Components::CTopoShape>();
             static MOON::System::JobSystem::Context ctx;
             static std::string path;
             path = filePath;
 	        auto lamda=[=](JobDispatchArgs arg) { 
                 ZoneScopedN("ReadSTEP");
-                Part::TopoShape& topo = topoComp->GetTopoShape();
-                topo.importStep(path.c_str());
+                Part::TopoShape shape;
+                shape.importStep(path.c_str());
+                topoActor->setTopoShape(std::move(shape));
                 topoActor->makeDone();
 		    };
 	        MOON::System::JobSystem::Execute(ctx,lamda);
         }
-        void IO::ReadSTEPBin(const char* filePath, Core::SceneSystem::Scene* scene)
+		Core::Resources::MaterialAsset* LoadTestMat() {
+			static Core::Resources::MaterialAsset* tempMat = nullptr;
+			if (tempMat == nullptr) {
+				tempMat = new Core::Resources::MaterialAsset();
+				tempMat->SetMaterial(GetShaderService[":Shaders\\Standard.shader"]);
+				// Overrides after SetShader: the state now starts from the material block.
+				tempMat->SetBackfaceCulling(false);
+				tempMat->SetCastShadows(false);
+				tempMat->SetReceiveShadows(false);
+				// IBL: the three pieces Filament's standard model reads.
+				tempMat->SetProperty("u_Albedo", Maths::FVector4{ 1.0, 1.0, 1.0, 1.0 });
+				tempMat->SetProperty("u_AlphaClippingThreshold", 1.0f);
+				tempMat->SetProperty("u_Roughness", 0.3f);
+				tempMat->SetProperty("u_Metallic", 0.8f);
+				// Emission
+				tempMat->SetProperty("u_EmissiveIntensity", 1.0f);
+				tempMat->SetProperty("u_EmissiveColor", Maths::FVector3{ 0.0f,0.0f,0.0f });
+				tempMat->CreateInstance();
+			}
+
+			return tempMat;
+		}
+        void IO::ReadSTEPBin(const char* filePath, Core::Engine& engine, Ecs::Scene* scene)
         {
 			std::string  path(filePath);
 			std::vector<LoadedDomain> domains;
@@ -158,38 +192,18 @@ namespace MOON {
 				std::cout << "[Mesh] ????: " << path << std::endl;
 				return;
 			}
-			auto&parent=scene->CreateActor();
-			GetTreeViewSync.Add(&parent);
+			::Ecs::Entity const parent = engine.CreateEntity("");
+			scene->AddEntity(parent);
+			GetTreeViewSync.Add(parent);
 			if (domains.size() > 0) {
-				auto tempMat = new Core::Resources::MaterialAsset();
-
-
-				tempMat->SetMaterial(GetShaderService[":Shaders\\Standard.shader"]);
-				// Overrides after SetShader: the state now starts from the material block.
-				tempMat->SetBackfaceCulling(false);
-				tempMat->SetCastShadows(false);
-				tempMat->SetReceiveShadows(false);
-				// IBL: the three pieces Filament's standard model reads.
-				tempMat->SetProperty("_IrradianceCube", GetSceneView.GetRenderer().GetIrradianceCube());
-				tempMat->SetProperty("_PrefilterCube", GetSceneView.GetRenderer().GetPrefilterCube());
-				tempMat->SetProperty("_BRDFLut", GetSceneView.GetRenderer().GetBrdfTexture());
-				tempMat->SetProperty("u_Albedo", Maths::FVector4{ 1.0, 1.0, 1.0, 1.0 });
-
-				tempMat->SetProperty("u_AlphaClippingThreshold", 1.0f);
-				tempMat->SetProperty("u_Roughness", 0.3f);
-				tempMat->SetProperty("u_Metallic", 0.8f);
-				// Emission
-				tempMat->SetProperty("u_EmissiveIntensity", 1.0f);
-				tempMat->SetProperty("u_EmissiveColor", Maths::FVector3{ 0.0f,0.0f,0.0f });
-
-
 				for (int i = 0;i < domains.size();i++) {
-					auto& actor = scene->CreateActor("Domain_" + std::to_string(i));
-					actor.SetParent(parent);
+					::Ecs::Entity const actor = engine.CreateEntity("Domain_" + std::to_string(i));
+					scene->AddEntity(actor);
+					Ecs::SetParent(*scene, actor, parent);
 					auto faceModel = new ::Rendering::Resources::Model(std::string("_faceModel") + std::to_string(i));
 
-					auto& modelRender = actor.AddComponent<Core::ECS::Components::CModelRenderer>();
-					modelRender.SetModel(faceModel);
+					// The model is a row of the scene's RenderableManager (stage S6).
+					Ecs::SetModel(*scene, actor, faceModel);
 					std::vector<::Rendering::Geometry::Vertex> meshVertices;
 					meshVertices.reserve(domains[i].vertex.size());
 					for (const auto& source : domains[i].vertex)
@@ -216,17 +230,14 @@ namespace MOON {
 						0,
 						::Rendering::Settings::EPrimitiveMode::TRIANGLES);
 
-					modelRender.GetModel()->AddMesh(mesh);
-					modelRender.GetModel()->computeBoxAndShpere();
+					// The model the row holds (stage S6): the same one Ecs::SetModel above put there.
+					Ecs::ModelOf(*scene, actor)->AddMesh(mesh);
+					Ecs::ModelOf(*scene, actor)->computeBoxAndShpere();
 
-					auto& matRender = actor.AddComponent<::Core::ECS::Components::CMaterialRenderer>();
-					matRender.SetMaterialAtIndex(0, tempMat->DefaultInstance());
-					matRender.UpdateMaterialList();
-					GetTreeViewSync.Add(&actor);
-
+					Ecs::SetMaterialInstanceAtIndex(*scene, actor, 0, LoadTestMat()->CreateInstance());
+					GetTreeViewSync.Add(actor);
 				}
 			}
-
         }
     }
 }

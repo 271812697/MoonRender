@@ -1,4 +1,4 @@
-#include "MaterialPreviewWidget.h"
+﻿#include "MaterialPreviewWidget.h"
 
 #include <algorithm>
 #include <iostream>
@@ -36,18 +36,12 @@ MOON::MaterialPreviewWidget::MaterialPreviewWidget(QWidget* p_parent) :
 
 MOON::MaterialPreviewWidget::~MaterialPreviewWidget()
 {
-	// The view and the material own GL objects of the module's context; destroying them needs
-	// that context current. The view goes first: its scene points at the material.
-	auto& editorContext = ::Core::Global::ServiceLocator::Get<::Editor::Core::Context>();
-	auto* host = editorContext.driver != nullptr ? editorContext.driver->GetContextHost() : nullptr;
-	const bool moduleCurrent = host != nullptr && host->MakeCurrent();
+	// The view and the material release through recorded destroy commands, so taking them down
+	// needs no context - and no module: this panel can outlive it at shutdown. The view goes
+	// first: its scene points at the material.
 	delete m_view;
 	m_view = nullptr;
 	m_material.reset();
-	if (moduleCurrent)
-	{
-		host->DoneCurrent();
-	}
 
 	// The paster's read framebuffer belongs to this widget's context, so it is deleted while
 	// that context is current; the member's destructor then has nothing left to release.
@@ -122,7 +116,7 @@ bool MOON::MaterialPreviewWidget::EnsureView()
 		return false;
 	}
 
-	m_view = new ::Editor::Panels::PreviewView(*context.driver);
+	m_view = new ::Editor::Panels::PreviewView(*context.driver, context.engine);
 	m_view->SetPreviewMesh(m_previewMesh);
 	m_material = std::make_unique<::Core::Resources::MaterialAsset>();
 	m_view->SetMaterial(m_shownMaterial != nullptr ? m_shownMaterial : m_material.get());
@@ -199,7 +193,7 @@ void MOON::MaterialPreviewWidget::BindEnvironmentTextures()
 	}
 
 	const auto bind = [](::Core::Resources::MaterialAsset* p_material, const char* p_name,
-		::Rendering::HAL::Texture* p_texture)
+		::Rendering::Data::Texture* p_texture)
 	{
 		if (p_material == nullptr)
 		{
@@ -207,7 +201,7 @@ void MOON::MaterialPreviewWidget::BindEnvironmentTextures()
 		}
 		if (const auto property = p_material->GetProperty(p_name))
 		{
-			if (const auto handle = std::get_if<::Rendering::HAL::TextureHandle*>(&property->value);
+			if (const auto handle = std::get_if<::Rendering::Data::Texture*>(&property->value);
 				handle != nullptr && *handle == p_texture)
 			{
 				return; // already pointing at it; SetProperty would bump the upload version
@@ -223,7 +217,7 @@ void MOON::MaterialPreviewWidget::BindEnvironmentTextures()
 	if (!m_refractionCube)
 	{
 		// One dark texel per face: the preview backdrop, used as the refraction source.
-		m_refractionCube = std::make_unique<::Rendering::HAL::Texture>(
+		m_refractionCube = std::make_unique<::Rendering::Data::Texture>(
 			::Rendering::Settings::ETextureType::TEXTURE_CUBE, "PreviewRefraction");
 		m_refractionCube->Allocate(::Rendering::Settings::TextureDesc{
 			.width = 1, .height = 1,

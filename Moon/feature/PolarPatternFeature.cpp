@@ -1,6 +1,5 @@
-#include "PolarPatternFeature.h"
+﻿#include "PolarPatternFeature.h"
 
-#include "core/component/TopoShapeActor.h"
 #include "TopoShape.h"
 #include "TopoShapeOpCode.h"
 #include "ElementNamingUtils.h"

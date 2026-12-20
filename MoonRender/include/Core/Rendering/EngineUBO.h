@@ -14,7 +14,7 @@ namespace Core::Rendering
 	using ::Rendering::Settings::kObjectUBOBinding;
 	using ::Rendering::Settings::kReflectionUBOBinding;
 
-	/** The C++ mirror of Common/Buffers/EngineUBO.glsl's per-view block.
+	/** The C++ mirror of UibGenerator::EngineUbo() (was Common/Buffers/EngineUBO.glsl).
 	 *
 	 * The layout has to match std140 exactly, because the shaders read this block by offset:
 	 *  - `vec3` / `int` / `float` pack the way the members below do (ubo_ViewPos's third
@@ -23,7 +23,8 @@ namespace Core::Rendering
 	 * A field added here without the .glsl counterpart (or the other way round) silently
 	 * shifts every uniform after it - the static_asserts below pin the offsets that matter.
 	 *
-	 * Written per view by EngineBufferRenderFeature. What changes per drawable (the model and
+	 * MoonMatc generates the GLSL block from the same description, so the two stay one layout.
+ * Written per view by EngineBufferRenderFeature. What changes per drawable (the model and
 	 * user matrices) lives in ObjectUBO. */
 	struct EngineUBO
 	{
@@ -61,7 +62,7 @@ namespace Core::Rendering
 	static_assert(offsetof(ObjectUBO, ubo_UserMatrix) == 64, "std140 layout");
 	static_assert(sizeof(ObjectUBO) == 128, "the block the shaders declare");
 
-	/** The C++ mirror of Common/Buffers/ReflectionUBO.glsl - the per-view reflection probe
+	/** The C++ mirror of UibGenerator::ReflectionUbo() - the per-view reflection probe
 	 * data that IBL.glsl reads (position/box for parallax correction and the IBL brightness).
 	 *
 	 * The engine binds this every frame with the defaults the IBL path expects (brightness 1,

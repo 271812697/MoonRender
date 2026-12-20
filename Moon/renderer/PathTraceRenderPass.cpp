@@ -1,6 +1,5 @@
-#include <tracy/Tracy.hpp>
+﻿#include <tracy/Tracy.hpp>
 #include <editor/UI/SettingPanel/RenderSettingWidget.h>
-#include <Core/ECS/Components/CPostProcessStack.h>
 #include "renderer/PathTraceRenderPass.h"
 #include <Core/Global/ServiceLocator.h>
 #include <Core/Rendering/FramebufferUtil.h>
@@ -136,8 +135,8 @@ namespace Editor::Rendering {
 		pathTraceFBOLowRes("pathTraceLowRes"),
 		accumFBO("accumFBO"),
 		outputFBO{
-		::Rendering::HAL::Framebuffer{"BloomSamplingBuffer0"},
-		::Rendering::HAL::Framebuffer{"BloomSamplingBuffer1"} }
+		::Rendering::Data::Framebuffer{"BloomSamplingBuffer0"},
+		::Rendering::Data::Framebuffer{"BloomSamplingBuffer1"} }
 	{
 		envMap = new EnvironmentMap();
 		std::string enginePath = Tools::Utils::PathParser::GetExeDirectory() + "/Moon/Data/Engine";
@@ -177,90 +176,92 @@ namespace Editor::Rendering {
 		MOON::DebugSettings::instance().addCallBack("reBuildBvh", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();	
 			if (value) {
-				::Core::SceneSystem::Scene* scene = GetService(Editor::Core::Context).sceneManager.GetCurrentScene();
-				scene->BuildSceneBvh();
+				if (auto* bvhService
+					= GetService(Editor::Core::Context).sceneManager.GetBvhService()) {
+					bvhService->BuildSceneBvh();
+				}
 			}
 			});
 		MOON::DebugSettings::instance().addCallBack("Denoise", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.enableDenoiser = value;
 			});
 		MOON::DebugSettings::instance().addCallBack("enableRR", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.enableRR = value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("enableEnvMap", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.enableEnvMap = value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("enableUniformLight", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.enableUniformLight = value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("hideEmitters", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.hideEmitters = value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("enableBackground", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.enableBackground= value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("transparentBackground", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.transparentBackground = value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("independentRenderSize", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.independentRenderSize = value;
 			
 			});
 		MOON::DebugSettings::instance().addCallBack("enableRoughnessMollification", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.enableRoughnessMollification = value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("enableVolumeMIS", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.enableVolumeMIS = value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("optAlphaTest", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.optAlphaTest = value;
 			needUpdateShader = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("optMedium", "Default", [this](MOON::NodeBase* self) {
 			bool value = self->getData<bool>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.optMedium = value;
 			needUpdateShader = true;
 			});
@@ -268,14 +269,14 @@ namespace Editor::Rendering {
 		MOON::DebugSettings::instance().addCallBack("denoiserFrameCnt", "Default", [this](MOON::NodeBase* self) {
 			int value = self->getData<int>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.denoiserFrameCnt = value;
 			refreshFlag = true;
 			});
 		MOON::DebugSettings::instance().addCallBack("envMapIntensity", "Default", [this](MOON::NodeBase* self) {
 			float value = self->getData<float>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.envMapIntensity = value;
 			refreshFlag = true;
 			//needUpdateShader = true;
@@ -283,7 +284,7 @@ namespace Editor::Rendering {
 		MOON::DebugSettings::instance().addCallBack("roughnessMollificationAmt", "Default", [this](MOON::NodeBase* self) {
 			float value = self->getData<float>();
 			auto& view = GetService(Editor::Panels::SceneView);;
-			auto bvhService = view.GetScene()->GetBvhService();
+			auto bvhService = view.GetBvhService();
 			bvhService->renderOptions.roughnessMollificationAmt = value;
 			refreshFlag = true;
 			//needUpdateShader = true;
@@ -372,7 +373,7 @@ void main()
 	void PathTraceRenderPass::UpdateGPUMaterial()
 	{
 		auto& view = GetService(Editor::Panels::SceneView);;
-		auto bvhService = view.GetScene()->GetBvhService();
+		auto bvhService = view.GetBvhService();
 		::Rendering::Settings::TextureDesc desc;
 		desc.isTextureBuffer = true;
 		desc.internalFormat = ::Rendering::Settings::EInternalFormat::RGB32F;
@@ -394,13 +395,13 @@ void main()
 			.data = bvhService->materials.data()
 		};
 		if (materialsTex == nullptr) {
-			materialsTex = new ::Rendering::HAL::GLTexture(::Rendering::Settings::ETextureType::TEXTURE_2D);
+			materialsTex = new ::Rendering::Data::Texture(::Rendering::Settings::ETextureType::TEXTURE_2D);
 		}
 		materialsTex->Allocate(desc);
 	}
 	void PathTraceRenderPass::UpdateGPUDataBuffers() {
 		auto& view = GetService(Editor::Panels::SceneView);;
-		auto bvhService = view.GetScene()->GetBvhService();
+		auto bvhService = view.GetBvhService();
 		glPixelStorei(GL_PACK_ALIGNMENT, 1);
 
 		// BVH Texture
@@ -413,7 +414,7 @@ void main()
 		};
 
 		if (BVHTex == nullptr) {
-			BVHTex = new ::Rendering::HAL::GLTexture(::Rendering::Settings::ETextureType::TEXTURE_BUFFER);
+			BVHTex = new ::Rendering::Data::Texture(::Rendering::Settings::ETextureType::TEXTURE_BUFFER);
 		}
 		BVHTex->Allocate(desc);
 		
@@ -425,7 +426,7 @@ void main()
 			.data = bvhService->vertIndices.data()
 		};
 		if (vertexIndicesTex == nullptr) {
-			vertexIndicesTex = new ::Rendering::HAL::GLTexture(::Rendering::Settings::ETextureType::TEXTURE_BUFFER);
+			vertexIndicesTex = new ::Rendering::Data::Texture(::Rendering::Settings::ETextureType::TEXTURE_BUFFER);
 		}
 		vertexIndicesTex->Allocate(desc);
 
@@ -436,7 +437,7 @@ void main()
 			.data = bvhService->verticesUVX.data()
 		};
 		if (verticesTex== nullptr) {
-			verticesTex= new ::Rendering::HAL::GLTexture(::Rendering::Settings::ETextureType::TEXTURE_BUFFER);
+			verticesTex= new ::Rendering::Data::Texture(::Rendering::Settings::ETextureType::TEXTURE_BUFFER);
 		}
 		verticesTex->Allocate(desc);
 
@@ -447,7 +448,7 @@ void main()
 			.data = bvhService->normalsUVY.data()
 		};
 		if (normalsTex== nullptr) {
-			normalsTex = new ::Rendering::HAL::GLTexture(::Rendering::Settings::ETextureType::TEXTURE_BUFFER);
+			normalsTex = new ::Rendering::Data::Texture(::Rendering::Settings::ETextureType::TEXTURE_BUFFER);
 		}
 		normalsTex->Allocate(desc);
 
@@ -459,7 +460,7 @@ void main()
 			.data = bvhService->triangleDomainColors.data()
 		};
 		if (triangleDomainColorTex == nullptr) {
-			triangleDomainColorTex = new ::Rendering::HAL::GLTexture(::Rendering::Settings::ETextureType::TEXTURE_BUFFER);
+			triangleDomainColorTex = new ::Rendering::Data::Texture(::Rendering::Settings::ETextureType::TEXTURE_BUFFER);
 		}
 		triangleDomainColorTex->Allocate(desc);
 
@@ -480,7 +481,7 @@ void main()
 
 		};
 		if (transformsTex== nullptr) {
-			transformsTex = new ::Rendering::HAL::GLTexture(::Rendering::Settings::ETextureType::TEXTURE_2D);
+			transformsTex = new ::Rendering::Data::Texture(::Rendering::Settings::ETextureType::TEXTURE_2D);
 		}
 		transformsTex->Allocate(desc);
 
@@ -499,7 +500,7 @@ void main()
 
 			};
 			if (lightsTex== nullptr) {
-				lightsTex = new ::Rendering::HAL::GLTexture(::Rendering::Settings::ETextureType::TEXTURE_2D);
+				lightsTex = new ::Rendering::Data::Texture(::Rendering::Settings::ETextureType::TEXTURE_2D);
 			}
 			lightsTex->Allocate(desc);
 		}
@@ -517,7 +518,7 @@ void main()
 			.data = envMap->img
 		};
 		if (envMapTex== nullptr) {
-			envMapTex= new ::Rendering::HAL::GLTexture(::Rendering::Settings::ETextureType::TEXTURE_2D);
+			envMapTex= new ::Rendering::Data::Texture(::Rendering::Settings::ETextureType::TEXTURE_2D);
 		}
 		envMapTex->Allocate(desc);
 
@@ -531,7 +532,7 @@ void main()
 			.data = envMap->cdf
 		};
 		if (envMapCDFTex== nullptr) {
-			envMapCDFTex = new ::Rendering::HAL::GLTexture(::Rendering::Settings::ETextureType::TEXTURE_2D);
+			envMapCDFTex = new ::Rendering::Data::Texture(::Rendering::Settings::ETextureType::TEXTURE_2D);
 		}
 		envMapCDFTex->Allocate(desc);
 
@@ -550,7 +551,7 @@ void main()
 				.arrayLayers = static_cast<int>(bvhService->textures.size())
 			};
 			if (textureMapsArrayTex== nullptr) {
-				textureMapsArrayTex = new ::Rendering::HAL::GLTexture(::Rendering::Settings::ETextureType::TEXTURE_2DARRAY);
+				textureMapsArrayTex = new ::Rendering::Data::Texture(::Rendering::Settings::ETextureType::TEXTURE_2DARRAY);
 			}
 			textureMapsArrayTex->Allocate(desc);
 		}
@@ -558,7 +559,7 @@ void main()
 	void PathTraceRenderPass::UpdateTriangleInfoBuffer()
 	{
 		auto& view = GetService(Editor::Panels::SceneView);;
-		auto bvhService = view.GetScene()->GetBvhService();
+		auto bvhService = view.GetBvhService();
 		glPixelStorei(GL_PACK_ALIGNMENT, 1);
 
 		// MeshTriangleInfo Texture
@@ -571,7 +572,7 @@ void main()
 		};
 
 		if (meshInfoTex == nullptr) {
-			meshInfoTex = new ::Rendering::HAL::GLTexture(::Rendering::Settings::ETextureType::TEXTURE_BUFFER);
+			meshInfoTex = new ::Rendering::Data::Texture(::Rendering::Settings::ETextureType::TEXTURE_BUFFER);
 		}
 		meshInfoTex->Allocate(desc);
 
@@ -583,7 +584,7 @@ void main()
 			.data = bvhService->triangleInfo.data()
 		};
 		if (triangleInfoTex == nullptr) {
-			triangleInfoTex = new ::Rendering::HAL::GLTexture(::Rendering::Settings::ETextureType::TEXTURE_BUFFER);
+			triangleInfoTex = new ::Rendering::Data::Texture(::Rendering::Settings::ETextureType::TEXTURE_BUFFER);
 		}
 		triangleInfoTex->Allocate(desc);
 	}
@@ -606,7 +607,7 @@ void main()
 
 
 		auto& view = GetService(Editor::Panels::SceneView);;
-		auto bvhService = view.GetScene()->GetBvhService();
+		auto bvhService = view.GetBvhService();
 		//分析renderOptions添加向源码中预定义宏
 		std::string pathtraceDefines = "";
 		std::string tonemapDefines = "";
@@ -762,7 +763,7 @@ void main()
 		}
 		};
 		if (denoisedTexture == nullptr) {
-			denoisedTexture = new ::Rendering::HAL::GLTexture(::Rendering::Settings::ETextureType::TEXTURE_2D);
+			denoisedTexture = new ::Rendering::Data::Texture(::Rendering::Settings::ETextureType::TEXTURE_2D);
 		}
 		denoisedTexture->Allocate(desc);
 		
@@ -776,7 +777,7 @@ void main()
 		currentBuffer = 0;
 		frameCounter = 1;
 		auto& view = GetService(Editor::Panels::SceneView);;
-		auto bvhService = view.GetScene()->GetBvhService();
+		auto bvhService = view.GetBvhService();
 		auto [w, h] = view.GetSafeSize();
 		renderSize = { static_cast<float>(w) ,static_cast<float>(h) };
 		windowSize = renderSize;
@@ -802,7 +803,7 @@ void main()
 	}
 	void PathTraceRenderPass::Draw(::Rendering::Data::PipelineState p_pso)
 	{
-		auto bvhService= GetService(Editor::Panels::SceneView).GetScene()->GetBvhService();
+		auto bvhService= GetService(Editor::Panels::SceneView).GetBvhService();
 		if (bvhService->isDirty) {
 			bvhService->isDirty = false;
 			refreshFlag = true;
@@ -827,7 +828,7 @@ void main()
 	void PathTraceRenderPass::Update() {
 		auto& view = GetService(Editor::Panels::SceneView);
 		auto camera=view.GetCamera();
-		auto bvhService = view.GetScene()->GetBvhService();
+		auto bvhService = view.GetBvhService();
 		// The per-mesh BVHs and the buffers the shader traces are the ray tracing's own
 		// data: they are built here, on the first frame after the scene changed, rather
 		// than with the scene's BVHs - a load has no reason to pay for a feature that may
@@ -911,7 +912,7 @@ void main()
 			//每间隔降噪
 			if (!denoised || (frameCounter % (bvhService->renderOptions.denoiserFrameCnt * int(numTiles.x * numTiles.y)) == 0))
 			{
-				auto texture=&outputFBO[1 - currentBuffer].GetAttachment<::Rendering::HAL::GLTexture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0).value();
+				auto texture=&outputFBO[1 - currentBuffer].GetAttachment<::Rendering::Data::Texture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0).value();
 				glBindTexture(GL_TEXTURE_2D, texture->GetID());
 				glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, denoiserInputFramePtr);
 				memcpy(frameOutputPtr, denoiserInputFramePtr, renderSize.x * renderSize.y * 16);
@@ -1044,7 +1045,7 @@ void main()
 		tonemapShader.SetProperty("enableAces",bvhService->renderOptions.enableAces);
 		tonemapShader.SetProperty("simpleAcesFit", bvhService->renderOptions.simpleAcesFit);
 		tonemapShader.SetProperty("backgroundCol", bvhService->renderOptions.backgroundCol);
-		tonemapShader.SetProperty("pathTraceTexture", &accumFBO.GetAttachment<::Rendering::HAL::GLTexture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0).value());
+		tonemapShader.SetProperty("pathTraceTexture", &accumFBO.GetAttachment<::Rendering::Data::Texture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0).value());
 
 		// set BVH Resources uniforms
 		if (envMap) {
@@ -1053,7 +1054,7 @@ void main()
 		}
 		pathTraceShader.SetProperty("topBVHIndex", bvhService->topLevelIndex);
 		pathTraceShader.SetProperty("numOfLights", (int)bvhService->lights.size());
-		pathTraceShader.SetProperty("accumTexture", &accumFBO.GetAttachment<::Rendering::HAL::GLTexture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0).value());
+		pathTraceShader.SetProperty("accumTexture", &accumFBO.GetAttachment<::Rendering::Data::Texture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0).value());
 		pathTraceShader.SetProperty("BVH", BVHTex);
 		pathTraceShader.SetProperty("vertexIndicesTex", vertexIndicesTex);
 		pathTraceShader.SetProperty("verticesTex", verticesTex);
@@ -1074,7 +1075,7 @@ void main()
 		}
 		pathTraceShaderLowRes.SetProperty("topBVHIndex", bvhService->topLevelIndex);
 		pathTraceShaderLowRes.SetProperty("numOfLights", (int)bvhService->lights.size());
-		pathTraceShaderLowRes.SetProperty("accumTexture", &accumFBO.GetAttachment<::Rendering::HAL::GLTexture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0).value());
+		pathTraceShaderLowRes.SetProperty("accumTexture", &accumFBO.GetAttachment<::Rendering::Data::Texture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0).value());
 		pathTraceShaderLowRes.SetProperty("BVH", BVHTex);
 		pathTraceShaderLowRes.SetProperty("vertexIndicesTex", vertexIndicesTex);
 		pathTraceShaderLowRes.SetProperty("verticesTex", verticesTex);
@@ -1089,7 +1090,7 @@ void main()
     }
 	void PathTraceRenderPass::Render() {
 		auto& view = GetService(Editor::Panels::SceneView);;
-		auto bvhService = view.GetScene()->GetBvhService();
+		auto bvhService = view.GetBvhService();
 		if (!refreshFlag && bvhService->renderOptions.maxSpp != -1 && sampleCounter >= bvhService->renderOptions.maxSpp)
 			return;
 		if (refreshFlag)
@@ -1145,7 +1146,7 @@ void main()
 	void PathTraceRenderPass::Present() {
 		glViewport(0, 0, windowSize.x , windowSize.y);
 		auto& view = GetService(Editor::Panels::SceneView);;
-		auto bvhService = view.GetScene()->GetBvhService();
+		auto bvhService = view.GetBvhService();
 		auto& mssaaframebuffer = m_renderer.GetFrameDescriptor().outputMsaaBuffer.value();
 		mssaaframebuffer.Bind();
 		Maths::FVector3 equ = {0,1,-200};
@@ -1157,7 +1158,7 @@ void main()
 
 		if (refreshFlag || sampleCounter == 1)
 		{
-			auto& lowResColor = pathTraceFBOLowRes.GetAttachment<::Rendering::HAL::GLTexture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0).value();
+			auto& lowResColor = pathTraceFBOLowRes.GetAttachment<::Rendering::Data::Texture>(::Rendering::Settings::EFramebufferAttachment::COLOR, 0).value();
 			tonemapShader.SetProperty("pathTraceTexture", &lowResColor);
 			m_renderer.Present(tonemapShader);
 		}

@@ -1,5 +1,4 @@
 #include ":Shaders/Common/Physics.glsl"
-#include ":Shaders/Lighting/Shadow.glsl"
 
 struct Light
 {
@@ -25,7 +24,6 @@ struct DirectionalLight
     float intensity;
     vec3 color;
     vec3 direction;
-    bool hasShadow;
 };
 
 struct SpotLight
@@ -87,7 +85,6 @@ DirectionalLight ExtractDirectionalLight(Light light)
     dirLight.intensity = light.intensity;
     dirLight.color = light.color;
     dirLight.direction = light.data[1].rgb;
-    dirLight.hasShadow = light.data[2][1] > 0.0;
     return dirLight;
 }
 
@@ -157,21 +154,10 @@ LightContribution CalculatePointLightContribution(PointLight light, vec3 fragPos
     return LightContribution(radiance, L);
 }
 
-LightContribution CalculateDirectionalLightContribution(DirectionalLight light, vec3 fragPos, vec3 N, sampler2D shadowMap, mat4 lightSpaceMatrix)
+LightContribution CalculateDirectionalLightContribution(DirectionalLight light, vec3 fragPos)
 {
     const vec3 L = -light.direction;
-    
-    float lightCoeff = light.intensity;
-    
-    // Apply shadow if enabled
-    if (light.hasShadow)
-    {
-        vec4 fragPosLightSpace = lightSpaceMatrix * vec4(fragPos, 1.0);
-        float shadow = CalculateShadow(fragPosLightSpace, shadowMap, N, light.direction);
-        lightCoeff *= (1.0 - shadow);
-    }
-    
-    const vec3 radiance = light.color * lightCoeff;
+    const vec3 radiance = light.color * light.intensity;
     
     return LightContribution(radiance, L);
 }

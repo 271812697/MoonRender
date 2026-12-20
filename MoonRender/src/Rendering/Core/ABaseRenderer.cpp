@@ -1,4 +1,4 @@
-#include <functional>
+﻿#include <functional>
 #include <tracy/Tracy.hpp>
 #include <Rendering/Core/ABaseRenderer.h>
 
@@ -10,14 +10,14 @@
 #include <Rendering/Data/DescriptorSet.h>
 #include <Rendering/Data/EngineDescriptorSets.h>
 #include <Rendering/Data/ProgramDescriptorBindings.h>
-#include <Rendering/HAL/TextureHandle.h>
+#include <Rendering/Data/Texture.h>
 #include <Rendering/Resources/Loaders/TextureLoader.h>
 #include <Rendering/Resources/Loaders/ShaderLoader.h>
 std::atomic_bool Rendering::Core::ABaseRenderer::s_isDrawing{ false };
 
 namespace
 {
-	const Rendering::Entities::Camera kDefaultCamera(Maths::FTransform());
+	const Rendering::Entities::Camera kDefaultCamera;
 
 	std::vector<Rendering::Geometry::Vertex> kUnitQuadVertices = {
 		{ {-1.0f, -1.0f, 0.0f}, {0.0f, 0.0f} }, // Bottom-left
@@ -141,8 +141,8 @@ Rendering::Core::ABaseRenderer::ABaseRenderer(Context::Driver& p_driver) :
 	// (docs/RenderThreadPlan.md §8.72).
 	if (::Core::Global::ServiceLocator::IsProvided<::Core::ResourceManagement::MaterialManager>())
 	{
-		m_presentMaterial = ::Core::Global::ServiceLocator::Get<::Core::ResourceManagement::MaterialManager>()
-			.GetResource(":Materials\\Blit.mat");
+		auto&mat=::Core::Global::ServiceLocator::Get<::Core::ResourceManagement::MaterialManager>();
+		m_presentMaterial = mat.GetResource(":Materials\\Blit.mat");
 	}
 	if (m_presentMaterial != nullptr && m_presentMaterial->HasMaterial())
 	{
@@ -156,7 +156,7 @@ Rendering::Core::ABaseRenderer::ABaseRenderer(Context::Driver& p_driver) :
 	}
 }
 
-void Rendering::Core::ABaseRenderer::SetBrdfLut(Rendering::HAL::Texture* p_lut)
+void Rendering::Core::ABaseRenderer::SetBrdfLut(Rendering::Data::Texture* p_lut)
 {
 	m_brdfLut = p_lut;
 	if (m_perViewSet != nullptr && p_lut != nullptr && p_lut->IsValid())
@@ -167,8 +167,8 @@ void Rendering::Core::ABaseRenderer::SetBrdfLut(Rendering::HAL::Texture* p_lut)
 }
 
 void Rendering::Core::ABaseRenderer::SetEnvironmentTextures(
-	Rendering::HAL::Texture* p_irradianceCube,
-	Rendering::HAL::Texture* p_prefilterCube)
+	Rendering::Data::Texture* p_irradianceCube,
+	Rendering::Data::Texture* p_prefilterCube)
 {
 	m_irradianceCube = p_irradianceCube;
 	m_prefilterCube = p_prefilterCube;
@@ -268,15 +268,6 @@ void Rendering::Core::ABaseRenderer::EndFrame()
 	{
 		m_frameDescriptor.outputMsaaBuffer.value().Unbind();
 	}
-
-	if (std::getenv("MOON_FRAME_TRACE") != nullptr)
-	{
-		// How many drawables the frame recorded: a solid that "disappears" between runs shows up
-		// here first (an empty or short list) before it shows up in a screenshot.
-		std::fprintf(stderr, "[frame] entityDraws=%u\n", s_entityDraws.exchange(0));
-		std::fflush(stderr);
-	}
-
 	m_isDrawing = false;
 	s_isDrawing.store(false);
 }
@@ -320,8 +311,8 @@ void Rendering::Core::ABaseRenderer::Clear(
 
 void Rendering::Core::ABaseRenderer::Blit(
 	Rendering::Data::PipelineState p_pso,
-	Rendering::HAL::Framebuffer& p_src,
-	Rendering::HAL::Framebuffer& p_dst,
+	Rendering::Data::Framebuffer& p_src,
+	Rendering::Data::Framebuffer& p_dst,
 	Rendering::Data::Material& p_material,
 	Rendering::Settings::EBlitFlags p_flags
 )
@@ -331,8 +322,8 @@ void Rendering::Core::ABaseRenderer::Blit(
 
 void Rendering::Core::ABaseRenderer::Blit(
 	Rendering::Data::PipelineState p_pso,
-	Rendering::HAL::Framebuffer& p_src,
-	Rendering::HAL::Framebuffer& p_dst,
+	Rendering::Data::Framebuffer& p_src,
+	Rendering::Data::Framebuffer& p_dst,
 	Rendering::Data::MaterialInstance& p_material,
 	Rendering::Settings::EBlitFlags p_flags
 )
@@ -348,7 +339,7 @@ void Rendering::Core::ABaseRenderer::Blit(
 
 	if (Rendering::Settings::IsFlagSet(Rendering::Settings::EBlitFlags::FILL_INPUT_TEXTURE, p_flags))
 	{
-		const auto colorTex = p_src.GetAttachment<HAL::Texture>(Settings::EFramebufferAttachment::COLOR);
+		const auto colorTex = p_src.GetAttachment<Data::Texture>(Settings::EFramebufferAttachment::COLOR);
 		
 		p_material.SetProperty("_InputTexture", &colorTex.value());
 	}
@@ -383,7 +374,7 @@ void Rendering::Core::ABaseRenderer::Blit(
 	m_driver.BindFramebuffer(nullptr);
 }
 
-void Rendering::Core::ABaseRenderer::Present(Rendering::HAL::Framebuffer& p_src)
+void Rendering::Core::ABaseRenderer::Present(Rendering::Data::Framebuffer& p_src)
 {
 	if (m_presentMaterial == nullptr)
 	{
@@ -392,26 +383,26 @@ void Rendering::Core::ABaseRenderer::Present(Rendering::HAL::Framebuffer& p_src)
 	Present(p_src, m_presentMaterial->Instance());
 }
 void Rendering::Core::ABaseRenderer::Present(
-	Rendering::HAL::Framebuffer& p_src,
+	Rendering::Data::Framebuffer& p_src,
 	Rendering::Data::Material& mat)
 {
 	Present(p_src, mat.DefaultInstance());
 }
 void Rendering::Core::ABaseRenderer::Present(
-	Rendering::HAL::Framebuffer& p_src,
+	Rendering::Data::Framebuffer& p_src,
 	Rendering::Data::MaterialInstance& mat)
 {
-	const auto colorTex = p_src.GetAttachment<HAL::Texture>(Settings::EFramebufferAttachment::COLOR);
+	const auto colorTex = p_src.GetAttachment<Data::Texture>(Settings::EFramebufferAttachment::COLOR);
 	Present(colorTex.value(), mat);
 }
 void Rendering::Core::ABaseRenderer::Present(
-	Rendering::HAL::Texture& p_src,
+	Rendering::Data::Texture& p_src,
 	Rendering::Data::Material& mat)
 {
 	Present(p_src, mat.DefaultInstance());
 }
 void Rendering::Core::ABaseRenderer::Present(
-	Rendering::HAL::Texture& p_src,
+	Rendering::Data::Texture& p_src,
 	Rendering::Data::MaterialInstance& mat)
 {
 	ZoneScoped;
@@ -478,7 +469,7 @@ void Rendering::Core::ABaseRenderer::Present(Rendering::Data::MaterialInstance& 
 		material->Unbind();
 	}
 }
-void Rendering::Core::ABaseRenderer::Present(Rendering::HAL::Texture& p_src)
+void Rendering::Core::ABaseRenderer::Present(Rendering::Data::Texture& p_src)
 {	
 	if (m_presentMaterial == nullptr)
 	{
@@ -502,7 +493,6 @@ void Rendering::Core::ABaseRenderer::DrawEntity(
 )
 {
 	ZoneScoped;
-	++s_entityDraws;
 	p_pso.depthWriting = p_drawable.stateMask.depthWriting;
 	p_pso.colorWriting.mask = p_drawable.stateMask.colorWriting ? 0xFF : 0x00;
 	p_pso.blending = p_drawable.stateMask.blendable;

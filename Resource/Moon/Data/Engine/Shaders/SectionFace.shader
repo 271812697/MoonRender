@@ -57,12 +57,6 @@ material {
         { type : sampler2D, name : DepthPeelTex },
         { type : sampler2D, name : OpaqueDepthTex },
 
-        { type : sampler2D,   name : _ShadowMap },
-        { type : mat4,        name : _LightSpaceMatrix },
-
-        { type : samplerCube, name : _IrradianceCube },
-        { type : samplerCube, name : _PrefilterCube },
-        { type : sampler2D,   name : _BRDFLut },
         { type : sampler2D,   name : occlusionTex },
 
         // One colour per B-rep domain (declared by the old file, kept so that a draw site that
@@ -168,7 +162,6 @@ void main()
     //if (mod(edgeValues, 4.0) < 2.0) edgeEqn[1].z = lineWidth;
     //if (mod(edgeValues, 2.0) < 1.0) edgeEqn[0].z = lineWidth;
 
-
 #endif
  
 
@@ -257,8 +250,6 @@ float clampNoV(float NoV) {
     return max(NoV, MIN_N_DOT_V);
 }
 
-
-
 out vec4 FRAGMENT_COLOR;
 
 void main()
@@ -276,7 +267,6 @@ void main()
   const float rawEps = 4.0 / 16777216.0;   // a few quanta of a 24-bit depth buffer
   if (gl_FragCoord.z >= prevRaw - rawEps || gl_FragCoord.z <= opaqueRaw + rawEps) discard;
 #endif
-
 
     vec2 texCoords = TileAndOffsetTexCoords(fs_in.TexCoords, u_TextureTiling, u_TextureOffset);
     vec4 albedoTexel = texture(u_AlbedoMap, texCoords);
@@ -350,8 +340,6 @@ void main()
         normal,
         VD,
         fs_in.FragPos,
-        _ShadowMap,
-        _LightSpaceMatrix,
         _IrradianceCube,
         _PrefilterCube,
         _BRDFLut,

@@ -1,9 +1,7 @@
-#include <Rendering/Overlay/Im3DType.h>
+﻿#include <Rendering/Overlay/Im3DType.h>
 #include <Rendering/Backend/BackendResources.h>
-#include <Rendering/Backend/CreateTextureRequest.h>
 #include <Rendering/Context/Driver.h>
 #include <Rendering/HAL/Common/HALDriverAccess.h>
-#include <Rendering/HAL/Common/ResourceOps.h>
 #include <Rendering/Overlay/ViewCubeLabels.h>
 #include <Rendering/Resources/Loaders/TextureLoader.h>
 
@@ -36,41 +34,13 @@ namespace
 
 		if (p_texture == nullptr)
 		{
-			p_texture = new Rendering::Resources::Texture();
+			p_texture = new Rendering::Resources::Texture(ETextureType::TEXTURE_BUFFER, p_name);
 		}
 
-		Rendering::Context::Driver* const driver = ::Rendering::HAL::CurrentDriver();
-		if (driver != nullptr)
-		{
-			Rendering::Backend::CreateTextureRequest request;
-			request.handleId = p_texture->GetHandle().GetId();
-			request.type = ETextureType::TEXTURE_BUFFER;
-			request.debugName = p_name;
-			request.allocate = true;
-			request.descriptor = p_desc;
-
-			// The descriptor's data pointer points into the caller's vector (the edge values of the
-			// mesh being submitted, a local in submit()), which is gone by the time this command
-			// runs. Carry the bytes with the command - Filament's BufferDescriptor owns its copy for
-			// the same reason - and the executor points the descriptor at them.
-			if (p_desc.mutableDesc.has_value() && p_desc.mutableDesc->data != nullptr
-				&& p_desc.buffetLen > 0)
-			{
-				const auto* const begin = static_cast<const uint8_t*>(p_desc.mutableDesc->data);
-				request.pixels.assign(begin, begin + p_desc.buffetLen);
-			}
-
-			driver->CreateTexture(std::move(request));
-			driver->ExecutePendingCommands();
-			return;
-		}
-
-		auto* gltexture = Rendering::Backend::Records::CreateTexture(
-			p_texture->GetHandle(), ETextureType::TEXTURE_BUFFER, p_name);
-		if (gltexture != nullptr)
-		{
-			gltexture->Allocate(p_desc);
-		}
+		// The allocation is one command for the front end, which carries the bytes with it (see
+		// Data::Texture::Allocate): the descriptor's pointer into the caller's vector is gone by the
+		// time the executor runs. With no driver there is no other side and it is done here.
+		p_texture->GetTexture().Allocate(p_desc);
 	}
 }
 
@@ -265,14 +235,22 @@ namespace MOON {
 	PolygonMesh::~PolygonMesh()
 	{
 		using namespace ::Rendering::Backend;
+		auto* const driver = ::Rendering::Context::Driver::TryGet();
 		if (vaoHandle != 0)
 		{
-			::Rendering::HAL::ResourceOps::DestroyVertexArray(ResourceHandle<HwVertexArray>{ vaoHandle });
+			const ResourceHandle<HwVertexArray> handle{ vaoHandle };
+			if (driver != nullptr) { driver->DestroyVertexArrayObject(handle); }
+			else { ::Rendering::Backend::GetHandleAllocator().Deallocate(handle); }
 			vaoHandle = 0;
 		}
 		if (vboHandle != 0)
 		{
-			::Rendering::HAL::ResourceOps::DestroyBuffer(ResourceHandle<HwBufferObject>{ vboHandle });
+			// These meshes are long lived singletons that can outlive the module (see
+			// Data::BufferObject): record the destroy while there is a driver, free the record
+			// after.
+			const ResourceHandle<HwBufferObject> handle{ vboHandle };
+			if (driver != nullptr) { driver->DestroyBufferObject(handle); }
+			else { ::Rendering::Backend::GetHandleAllocator().Deallocate(handle); }
 			vboHandle = 0;
 		}
 	}
@@ -302,10 +280,13 @@ namespace MOON {
 		// Filament's createVertexArray/createBuffer: the slot is taken here, the GL name is made on
 		// the side that owns the context. submit() describes the layout and uploads the stream.
 		using namespace ::Rendering::Backend;
-		vaoHandle = GetHandleAllocator().Allocate<HwVertexArray>().GetId();
-		::Rendering::HAL::ResourceOps::EnsureVertexArray(ResourceHandle<HwVertexArray>{ vaoHandle });
-		vboHandle = GetHandleAllocator().Allocate<HwBufferObject>().GetId();
-		::Rendering::HAL::ResourceOps::EnsureBuffer(ResourceHandle<HwBufferObject>{ vboHandle });
+		// Filament's createVertexArray: the driver reserves the handle and records the create.
+		vaoHandle = ::Rendering::Context::Driver::Get()
+			.CreateVertexArrayObject("im3d mesh").GetId();
+
+		// The vertex buffer is the driver's: it reserves the handle and records the create.
+		vboHandle = ::Rendering::Context::Driver::Get()
+			.CreateBufferObject(::Rendering::Settings::EBufferType::VERTEX).GetId();
 		submit();
 	}
 	int PolygonMesh::hit(const Eigen::Matrix4f& viewProj, float u, float v)
@@ -503,10 +484,7 @@ namespace MOON {
 		// The pixels come from the engine's hook: the editor paints the labels, the engine owns the
 		// texture (see Rendering::Overlay::ViewCubeLabels::BuildAtlas).
 		Rendering::Overlay::ViewCubeLabels::BuildAtlas(192, atlasPixels, atlasWidth, atlasHeight);
-		if (atlasPixels.empty())
-		{
-			return;
-		}
+		if (atlasPixels.empty()) { static bool reported = false; if (!reported) { reported = true; std::fprintf(stderr, "[viewcube] label atlas empty: the editor painter is not registered\n"); std::fflush(stderr); } return; }
 
 		static Rendering::Resources::Texture* s_labelTexture = nullptr;
 		if (s_labelTexture == nullptr)
@@ -523,10 +501,7 @@ namespace MOON {
 		}
 		else
 		{
-			s_labelTexture->GetTexture().Upload(
-				atlasPixels.data(),
-				Settings::EFormat::RGBA,
-				Settings::EPixelDataType::UNSIGNED_BYTE);
+			/* The HAL object lives on the executor, so uploading into it here would do nothing. Rebuild the atlas through the command stream instead: CreateMutable records a create command carrying the new pixels, and the old texture is released by its own destroy command. */ delete s_labelTexture; s_labelTexture = Loaders::TextureLoader::CreateMutable(atlasWidth, atlasHeight, atlasPixels.data(), Settings::ETextureFilteringMode::LINEAR, Settings::ETextureFilteringMode::LINEAR, Settings::ETextureWrapMode::CLAMP_TO_EDGE, Settings::ETextureWrapMode::CLAMP_TO_EDGE, false);
 
 		}
 

@@ -7,16 +7,15 @@
 #include "Interactive/Interactive/WidgetCallbackMapper.h"
 #include "Interactive/Interactive/WidgetEvent.h"
 #include "renderer/SceneView.h"
-#include "core/component/CGeometryLine.h"
-#include <Core/ECS/Components/CModelRenderer.h>
-#include <Core/ECS/Components/CMaterialRenderer.h>
+#include <Ecs/MaterialOps.h>
+#include <Ecs/RenderableOps.h>
+#include <Ecs/MaterialOps.h>
 #include <Core/Global/ServiceLocator.h>
 #include "Geometry.h"
 #include "Sketcher/SketcherObjManager.h"
 #include "Sketcher/SketcherObj.h"
 #include "core/log.h"
 
-#include <Core/ECS/Actor.h>
 #include <type_traits>
 #include <optional>
 #include <Eigen/Core>

@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "feature/Feature.h"
 #include "feature/TransformMode.h"
 

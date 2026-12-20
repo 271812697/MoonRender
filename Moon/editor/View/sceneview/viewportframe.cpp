@@ -1,7 +1,4 @@
-#include "viewportframe.h"
-
-#include <QOpenGLContext>
-
+﻿#include "viewportframe.h"
 #include "viewportoverlay.h"
 #include "qtinputtranslator.h"
 
@@ -13,7 +10,6 @@
 #include "renderer/SceneView.h"
 #include "renderer/Context.h"
 #include "Interactive/Im3DRenderer.h"
-#include "Rendering/Backend/DeferredDeleter.h"
 
 #include "Interactive/Interactive/RenderWindowInteractor.h"
 #include "Core/Global/ServiceLocator.h"
@@ -31,14 +27,14 @@ namespace MOON
 		: m_overlay(new ViewportOverlay)
 	{
 		Editor::Core::RenderModuleHost* module = Editor::Core::RenderModuleHost::Instance();
-		// A view owns framebuffers and render targets, and those belong to the context that draws
-		// with them: the scene view is created with the module's context current, and it is taken
-		// down the same way. Without a context of its own the module renders on the widget's,
-		// which its owner has current already (see ViewerWidget).
-		if (module != nullptr && module->IsReady() && module->MakeCurrent())
+		// Creating a view records commands - front-end framebuffers/textures take handles, and the
+		// GL objects behind them are made by the executor - so it needs no context of its own, and
+		// it must not borrow the module's: that one belongs to the executor. The view's first
+		// frame records "activate the context" as its first command (AView::Render ->
+		// Driver::MakeCurrent), which is where filament puts it too (DriverApi::makeCurrent).
+		if (module != nullptr && module->IsReady())
 		{
 			m_view = new Editor::Panels::SceneView("SceneView");
-			module->DoneCurrent();
 		}
 		if (m_view == nullptr)
 		{
@@ -54,16 +50,10 @@ namespace MOON
 			return;
 		}
 
-		// The view's render targets are the module context's objects, so they go with that
-		// context current - and only while the module still exists.
-		Editor::Core::RenderModuleHost* module = Editor::Core::RenderModuleHost::Instance();
-		const bool bound = module != nullptr && module->MakeCurrent();
+		// Taking the view down releases front-end objects, and their HAL destructors record the
+		// destroy commands (the executor deletes the GL objects) - so this needs no context either.
 		delete m_view;
 		m_view = nullptr;
-		if (bound)
-		{
-			module->DoneCurrent();
-		}
 		// The view registered itself as a service; nothing may be left pointing at it.
 		::Core::Global::ServiceLocator::Remove<Editor::Panels::SceneView>();
 	}
@@ -79,38 +69,38 @@ namespace MOON
 		}
 
 		auto& tree = GetTreeView;
-		QObject::connect(&tree, &TreeViewPanel::setSelectActor, &p_owner,
-			[this](Core::ECS::Actor* p_actor) { OnActorSelected(p_actor); });
+		QObject::connect(&tree, &TreeViewPanel::setSelectEntity, &p_owner,
+			[this](::Ecs::Entity p_entity) { OnEntitySelected(p_entity); });
 		QObject::connect(&tree, &TreeViewPanel::itemHovered, &p_owner,
-			[this](Core::ECS::Actor* p_actor) { OnActorHovered(p_actor); });
+			[this](::Ecs::Entity p_entity) { OnEntityHovered(p_entity); });
 		QObject::connect(&tree, &TreeViewPanel::itemLeave, &p_owner,
-			[this](Core::ECS::Actor* p_actor) { OnActorHoverLeaved(p_actor); });
+			[this](::Ecs::Entity p_entity) { OnEntityHoverLeaved(p_entity); });
 	}
 
-	void ViewportFrame::OnActorSelected(Core::ECS::Actor* p_actor)
+	void ViewportFrame::OnEntitySelected(::Ecs::Entity p_entity)
 	{
-		if (p_actor == nullptr)
+		if (p_entity.isNull())
 		{
 			return;
 		}
 		if (auto* view = View())
 		{
-			view->SelectActor(*p_actor);
+			view->SelectEntity(p_entity);
 		}
-		GetSelection.select({ p_actor->GetID() });
+		GetSelection.select({ SelectID{ p_entity } });
 	}
 
-	void ViewportFrame::OnActorHovered(Core::ECS::Actor* p_actor)
+	void ViewportFrame::OnEntityHovered(::Ecs::Entity p_entity)
 	{
-		if (p_actor != nullptr)
+		if (!p_entity.isNull())
 		{
-			GetSelection.setPreselect(p_actor->GetID());
+			GetSelection.setPreselect(SelectID{ p_entity });
 		}
 	}
 
-	void ViewportFrame::OnActorHoverLeaved(Core::ECS::Actor* p_actor)
+	void ViewportFrame::OnEntityHoverLeaved(::Ecs::Entity p_entity)
 	{
-		if (p_actor != nullptr)
+		if (!p_entity.isNull())
 		{
 			GetSelection.clearPreselect();
 		}
@@ -195,62 +185,17 @@ namespace
 
 		SyncViewSize();
 
-		// Minimal closed loop for the render-thread bring-up: with MOON_RENDER_MINIMAL the frame
-		// records nothing and draws nothing on this thread, so all that is exercised is the engine's
-		// own thread - the driver on it, the loop, the teardown. Whatever breaks after this point is
-		// in the frame's content, not in the threading.
-
-		// Minimal frame for the render-thread bring-up: the content is the scene block and the
-		// present, recorded by AView::Render; the overlays and the deferred uploads stay out (they
-		// are the next layer). MOON_RENDER_MINIMAL only has meaning with a render thread.
-		const bool minimalFrame = std::getenv("MOON_RENDER_MINIMAL") != nullptr && module->IsThreaded();
-
-		// The overlays are the last layer that still issues its own GL (Im2D's draw list, ImGui).
-		// With a render thread they would run on the recording side, where there is no context -
-		// so they stay off until their GL is recorded as commands, and the frame is the scene, the
-		// 3D overlay (gizmos, view cube: those are commands now) and the present.
-		const bool overlayOff = minimalFrame || module->IsThreaded();
-
-
-
 		// The frame needs the module's context on the thread that owns it: the render thread when
 		// the module has one, otherwise this (the GUI) thread. Everything the frame does - the
 		// document read that uploads meshes, the update's queries, the render and the overlays -
 		// is inside the job, so it all happens with that context current.
-		auto renderJob = [this, view, module, minimalFrame, overlayOff]
+		auto renderJob = [this, view, module]
 		{
-			// Resource work queued since the last frame - uploads and the destruction of what was
-			// released - runs before anything is drawn: the overlays and the gizmos draw outside
-			// the command path, so they cannot rely on a drain having happened first.
-			if (!overlayOff)
-			{
-				Rendering::Backend::DeferredDeleter::Flush();
-			}
-			TraceFrame("frame: enter");
-
-			// The gizmo's geometry is built here, on the first frame - not during the module build.
-			// It is handles and commands now (Rendering::Overlay::Im3DGLRenderer), so it no longer
-			// needs the module's context on this thread and runs in both modes.
-			if (!minimalFrame && !m_gizmoReady)
-			{
-				m_gizmoReady = true;
-				MOON::ImRenderer::instance().initGizmoGl();
-				TraceFrame("initGizmoGl");
-				Rendering::Backend::DeferredDeleter::SetUploadsDeferrable(true);
-			}
-
-			if (!overlayOff)
-			{
-				m_overlay->BeginFrame(*view);
-			}
-			else if (!minimalFrame)
-			{
-				// With a render thread only the command-recorded overlay layers run: the 3D one
-				// (gizmos, view cube) and the 2D draw list (the widgets' icons and lines). ImGui
-				// still issues its own GL, so its frame stays closed.
-				m_overlay->BeginGizmoFrame(*view);
-				m_overlay->BeginOverlay2D(*view);
-			}
+			// With a render thread only the command-recorded overlay layers run: the 3D one
+			// (gizmos, view cube) and the 2D draw list (the widgets' icons and lines). ImGui
+			// still issues its own GL, so its frame stays closed. BeginFrame also measures the
+			// frame time the stats overlay prints, so it has to be the first thing in the job.
+			m_overlay->BeginFrame(*view);
 			TraceFrame("overlay->BeginFrame");
 
 			// The document read is here because it needs everything the frame has: the scene, the
@@ -263,67 +208,23 @@ namespace
 			// this frame rather than the next one (the view ticks its pending fit in Update).
 			view->Update(0.01f);
 
-			const bool traceFrame = m_traceNextFrame || view->ShouldTraceFitFrames();
-			m_traceNextFrame = false;
-			if (traceFrame)
-			{
-				CORE_INFO("[Viewer] drawing a frame ({0} fit frame(s) left)",
-					view->IsFitPending() ? view->PendingFitFrames() : 0);
-			}
-
 			// The overlays are drawn *inside* the frame, into the module's present target: ImGui,
 			// the 2D draw list and the gizmos are part of what the window pastes, not something
 			TraceFrame("view->Render");
 			// the window draws afterwards on its own context. That is what leaves the module
 			// free of the window layer - it draws its overlays wherever it runs.
-			view->Render([this, view, module, minimalFrame, overlayOff]
+			view->Render([this, view, module]
 			{
-				// The 2D overlay records its state setup and its draws on the module's command
-				// stream and drains it there (see Im2DRender::EndFrame).
-				if (!overlayOff)
-				{
-					m_overlay->EndFrame(*view, *module->GetContext()->driver);
-				}
-				else if (!minimalFrame)
-				{
-					m_overlay->EndOverlay2D(*view, *module->GetContext()->driver);
-				}
+				m_overlay->EndOverlay2D(*view, *module->GetContext()->driver);
 			});
-			if (traceFrame)
-			{
-				CORE_INFO("[Viewer] frame drawn");
-			}
 		};
 
-		// A GL context belongs to one thread at a time. When the module runs its batches on a
-		// render thread, that thread owns the module's context, and making it current here would
-		// take it away from the executor mid-batch - the GL calls it then issues land on a context
-		// another thread owns, which is a hard crash inside the driver (docs/RenderThreadPlan.md).
-		// The recording side has no GL work of its own in that mode: everything it does is commands.
-		QOpenGLContext* const previousContext = QOpenGLContext::currentContext();
-		const bool threaded = module->IsThreaded();
-		if (!threaded && !module->MakeCurrent())
-		{
-			return result;
-		}
+		// Recording only: no context is made current here in either mode. The module's context
+		// belongs to the executor and is activated by the frame's own first command
+		// (Driver::MakeCurrent). In the single-threaded configuration the frame executes on this
+		// thread inside AView::Render, and the executor activates the context there; the window
+		// rebinds its own context before it pastes (ViewerWidget::paintGL).
 		renderJob();
-		// The frame's one execute point, outside the render call: AView::Render only records and
-		// flushes. The host is the engine here, so its Execute() is Filament's
-		// Engine::execute - the frame runs on this thread when there is no render thread, and on
-		// the driver thread otherwise, where this waits until the frame it is about to paste has run.
-		module->Execute();
-		if (threaded)
-		{
-			// Nothing was made current, so there is nothing to put back.
-		}
-		else if (previousContext != nullptr && previousContext->surface() != nullptr)
-		{
-			previousContext->makeCurrent(previousContext->surface());
-		}
-		else
-		{
-			module->DoneCurrent();
-		}
 		// GUI-thread work that the frame asked for: the tree panel is a Qt model and stays here.
 		TreeViewSync::Instance().Flush();
 		ReadPassSettingsOnce();
@@ -332,20 +233,12 @@ namespace
 			m_treeRefreshPending = false;
 			TreeViewSync::Instance().Refresh();
 		}
-
 		const auto [frameWidth, frameHeight] = view->GetSafeSize();
 		// The swap chain's ordering (the Qt/Filament demo's paintGL): the frame about to be pasted
 		// is the last one that was committed, never the one the render thread is drawing right now.
-		view->WaitForPresentedFrame();
 		result.texture = view->GetFrameTextureID();
 		result.width = frameWidth;
 		result.height = frameHeight;
-		if (std::getenv("MOON_FRAME_TRACE") != nullptr)
-		{
-			std::fprintf(stderr, "[paste] texture=%u %dx%d threaded=%d\n", result.texture,
-				frameWidth, frameHeight, module->IsThreaded() ? 1 : 0);
-			std::fflush(stderr);
-		}
 		// One frame of input has been consumed: the state the camera controller reads is
 		// cleared here, so a key that is pressed and released between two frames is not
 		// replayed on the next one.
@@ -369,7 +262,7 @@ namespace
 		}
 
 		m_traceNextFrame = true;
-		view->UnselectActor();
+		view->UnselectEntity();
 		// A file that was just read arrives without scene query structures and with the
 		// camera still on the previous one, so it has to be built and framed. The view waits
 		// for geometry to frame itself (see SceneView::RequestFitWhenReady), and the clip

@@ -24,6 +24,9 @@ namespace Rendering::HAL
 		std::optional<Data::PipelineState> Init(bool p_debug);
 		void OnFrameStarted();
 		void OnFrameCompleted();
+		/** Hands the GPU profiling zones a batch opened and closed to Tracy. Runs on the
+		 * side that executed the batch, which is the one whose thread owns the GPU context. */
+		void CollectGpuZones();
 		void Clear(bool p_colorBuffer, bool p_depthBuffer, bool p_stencilBuffer);
 		void ReadPixels(
 			uint32_t p_x,

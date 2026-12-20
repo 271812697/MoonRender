@@ -1,4 +1,4 @@
-#include <glad/glad.h>
+﻿#include <glad/glad.h>
 #include <cstdlib>
 #include <Rendering/Overlay/ViewCubeLabels.h>
 #include <Rendering/Overlay/Im3DRenderer.h>
@@ -117,6 +117,11 @@ namespace MOON
 
 	void ImRenderer::initGizmoGl()
 	{
+		if (m_gizmoReady)
+		{
+			return;
+		}
+		m_gizmoReady = true;
 		// Vertex array, vertex buffer and the gizmo materials: the gizmo pass draws with them
 		// inside the render module's frame, so they belong to the module's context.
 		prepareGl();
@@ -155,8 +160,6 @@ namespace MOON
 		pushEnableLit(false);
 		pushLayerId(0);
 		pushId(0x811C9DC5u);
-
-		
 	}
 	void ImRenderer::preStoreMesh()
 	{
@@ -757,9 +760,7 @@ namespace MOON
 					}
 					else if (font.ConsumeAtlasDirty(run.atlas))
 					{
-						texture->GetTexture().Upload(pixels.data(),
-							Rendering::Settings::EFormat::RGBA,
-							Rendering::Settings::EPixelDataType::UNSIGNED_BYTE);
+						Rendering::Resources::Texture* const rebuilt = Rendering::Resources::Loaders::TextureLoader::CreateMutable(static_cast<uint32_t>(font.GetAtlasWidth(run.atlas)), static_cast<uint32_t>(font.GetAtlasHeight(run.atlas)), pixels.data(), Rendering::Settings::ETextureFilteringMode::LINEAR, Rendering::Settings::ETextureFilteringMode::LINEAR, Rendering::Settings::ETextureWrapMode::CLAMP_TO_EDGE, Rendering::Settings::ETextureWrapMode::CLAMP_TO_EDGE, false); delete texture; texture = rebuilt; textAtlasTextures[run.atlas] = texture;
 					}
 				}
 				if (texture == nullptr)
@@ -1440,6 +1441,7 @@ namespace MOON
 
 	void ImRenderer::newFrame(const Rendering::Overlay::FrameInfo& p_frameInfo)
 	{
+		initGizmoGl();
 		litVertexArray.clear();
 		drawMeshList.clear();
 		m_frameInfo = p_frameInfo;

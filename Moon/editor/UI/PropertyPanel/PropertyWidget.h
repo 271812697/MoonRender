@@ -1,16 +1,19 @@
 ﻿#pragma once
 #include <QWidget>
-namespace Core::ECS {
-	class Actor;
-}
+
+#include <Ecs/Entity.h>
+
 namespace MOON {
 
+	/** The inspector of whatever is selected. It is keyed by entity: the components it shows
+	 * are the rows of the scene's component stores for that entity, so nothing here has to
+	 * hold on to an editor object (stage C of docs/FeatureRebuild.md: there is none). */
 	class PropertyWidget : public QWidget
 	{
 	public:
 		PropertyWidget(QWidget* parent);
 		~PropertyWidget();
-		void setSelectedActor(Core::ECS::Actor* actor);
+		void setSelectedEntity(::Ecs::Entity entity);
 	private:
 		class PropertyWidgetInternal;
 		PropertyWidgetInternal* mInternal=nullptr;

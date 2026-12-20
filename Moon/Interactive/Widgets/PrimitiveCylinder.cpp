@@ -1,11 +1,11 @@
-#include "Interactive/Widgets/PrimitiveCylinder.h"
+﻿#include "Interactive/Widgets/PrimitiveCylinder.h"
 #include "Interactive/Im3DRenderer.h"
 
 #include "Interactive/MathUtil/MathUtil.h"
 
 #include "core/component/CTopoShape.h"
-#include "core/component/TopoShapeActor.h"
 #include "feature/Feature.h"
+#include "feature/FeatureOps.h"
 #include "TopoShape.h"
 
 
@@ -37,9 +37,8 @@ namespace MOON {
 		BRepPrimAPI_MakeCylinder mkCylinder(radiusTop, height);
 		TopoDS_Shape ResultShape = mkCylinder.Shape();
 	
-		auto topoActor = new Feature3D("CylinderFearture", "Cylinder");
-		const auto& topoComp = topoActor->GetComponent<Core::ECS::Components::CTopoShape>();
-		Part::TopoShape& topo = topoComp->GetTopoShape();
+		Feature* topoActor = FeatureOps::Create("Feature3D", "CylinderFearture", "Cylinder", 0);
+		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
 
 		topo.setShape(ResultShape,false);
 		Eigen::Matrix4f mat1 = Coord3( Eigen::Vector3f(0,0,-1)*height * 0.5, Eigen::Matrix3f::Identity(), { 1,1,1 });

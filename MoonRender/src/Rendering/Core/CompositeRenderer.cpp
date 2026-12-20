@@ -1,4 +1,4 @@
-#include <cstdio>
+﻿#include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <functional>
@@ -7,7 +7,6 @@
 #include <vector>
 #include <tracy/Tracy.hpp>
 #include <Core/Rendering/SkyBoxRenderPass .h>
-#include <Rendering/Backend/ReadPixelsRequest.h>
 #include <Rendering/Core/CompositeRenderer.h>
 #include <Rendering/HAL/Profiling.h>
 #include <Rendering/Utils/FrameTrace.h>
@@ -31,16 +30,16 @@ Rendering::Core::CompositeRenderer::CompositeRenderer(Context::Driver& p_driver)
 	: ABaseRenderer(p_driver)
 {
 }
-::Rendering::HAL::Texture* Rendering::Core::CompositeRenderer::GetSkyBoxCube() {
+::Rendering::Data::Texture* Rendering::Core::CompositeRenderer::GetSkyBoxCube() {
 	return GetPass<::Core::Rendering::SkyboxRenderPass>("SkyboxRenderPass").GetSkyBoxCube();;
 }
-::Rendering::HAL::Texture* Rendering::Core::CompositeRenderer::GetIrradianceCube() {
+::Rendering::Data::Texture* Rendering::Core::CompositeRenderer::GetIrradianceCube() {
 	return GetPass<::Core::Rendering::SkyboxRenderPass>("SkyboxRenderPass").GetIrradianceCube();;
 }
-::Rendering::HAL::Texture* Rendering::Core::CompositeRenderer::GetPrefilterCube() {
+::Rendering::Data::Texture* Rendering::Core::CompositeRenderer::GetPrefilterCube() {
 	return GetPass<::Core::Rendering::SkyboxRenderPass>("SkyboxRenderPass").GetPrefilterCube();;
 }
-::Rendering::HAL::Texture* Rendering::Core::CompositeRenderer::GetBrdfTexture() {
+::Rendering::Data::Texture* Rendering::Core::CompositeRenderer::GetBrdfTexture() {
 	return GetPass<::Core::Rendering::SkyboxRenderPass>("SkyboxRenderPass").GetBrdfTexture();;
 }
 void Rendering::Core::CompositeRenderer::BeginFrame(const Data::FrameDescriptor& p_frameDescriptor)
@@ -160,8 +159,8 @@ void Rendering::Core::CompositeRenderer::DrawFrame()
 				|| (std::strchr(probeMode, 'c') == nullptr && std::strchr(probeMode, 'd') == nullptr);
 			const bool withDrain = std::strchr(probeMode, 'd') != nullptr || withCopy || withRead;
 
-			HAL::Framebuffer& source = m_frameDescriptor.outputMsaaBuffer.value();
-			HAL::Framebuffer& scratch = m_frameDescriptor.presentBuffer.value();
+			Data::Framebuffer& source = m_frameDescriptor.outputMsaaBuffer.value();
+			Data::Framebuffer& scratch = m_frameDescriptor.presentBuffer.value();
 			if (withCopy)
 			{
 				m_driver.CopyFramebufferColor(source, 0, scratch, 0);
@@ -169,30 +168,23 @@ void Rendering::Core::CompositeRenderer::DrawFrame()
 
 			if (withRead)
 			{
+				// One pixel from the middle of the pass's output, printed where it is read: the
+				// attachment is selected first, then the readback names the target by its handle.
 				auto pixels = std::make_shared<std::vector<uint8_t>>(4);
-				::Rendering::Backend::ReadPixelsRequest request;
-				request.framebufferId = scratch.GetID();
-				request.readBufferIndex = 0;
-				request.x = static_cast<uint32_t>(m_frameDescriptor.renderWidth) / 2;
-				request.y = static_cast<uint32_t>(m_frameDescriptor.renderHeight) / 2;
-				request.width = 1;
-				request.height = 1;
-				request.format = ::Rendering::Settings::EPixelDataFormat::RGBA;
-				request.type = ::Rendering::Settings::EPixelDataType::UNSIGNED_BYTE;
-				request.data = pixels;
+				m_driver.SetFramebufferReadBufferObject(scratch.GetHandle(), true, 0);
 				const std::string label(pass.first);
-				request.onDone = [pixels, label] {
-					std::fprintf(stderr, "[passprobe] %s centre = %u %u %u %u\n", label.c_str(),
-						(*pixels)[0], (*pixels)[1], (*pixels)[2], (*pixels)[3]);
-					std::fflush(stderr);
-				};
-				m_driver.ReadPixels(request);
+				m_driver.ReadPixelsObject(scratch.GetHandle(), pixels,
+					static_cast<uint32_t>(m_frameDescriptor.renderWidth) / 2,
+					static_cast<uint32_t>(m_frameDescriptor.renderHeight) / 2, 1, 1,
+					::Rendering::Settings::EPixelDataFormat::RGBA,
+					::Rendering::Settings::EPixelDataType::UNSIGNED_BYTE,
+					[pixels, label] {
+						std::fprintf(stderr, "[passprobe] %s centre = %u %u %u %u\n", label.c_str(),
+							(*pixels)[0], (*pixels)[1], (*pixels)[2], (*pixels)[3]);
+						std::fflush(stderr);
+					});
 			}
 
-			if (withDrain)
-			{
-				m_driver.ExecutePendingCommands();
-			}
 		}
 
 		if (dumpThisFrame && m_frameDescriptor.outputMsaaBuffer.has_value()
@@ -207,28 +199,21 @@ void Rendering::Core::CompositeRenderer::DrawFrame()
 				m_frameDescriptor.presentBuffer.value(), 0);
 			auto pixels = std::make_shared<std::vector<uint8_t>>(
 				static_cast<size_t>(width) * height * 4, 0);
-			::Rendering::Backend::ReadPixelsRequest request;
-			request.framebufferId = m_frameDescriptor.presentBuffer.value().GetID();
-			request.readBufferIndex = 0;
-			request.x = 0;
-			request.y = 0;
-			request.width = width;
-			request.height = height;
-			request.format = ::Rendering::Settings::EPixelDataFormat::RGBA;
-			request.type = ::Rendering::Settings::EPixelDataType::UNSIGNED_BYTE;
-			request.data = pixels;
+			Rendering::Data::Framebuffer& present = m_frameDescriptor.presentBuffer.value();
+			m_driver.SetFramebufferReadBufferObject(present.GetHandle(), true, 0);
 			const std::string label(pass.first);
 			const std::string directory(dumpDir);
-			request.onDone = [pixels, label, directory] {
-				const std::string path = directory + "\\" + label + ".raw";
-				if (FILE* file = std::fopen(path.c_str(), "wb"))
-				{
-					std::fwrite(pixels->data(), 1, pixels->size(), file);
-					std::fclose(file);
-				}
-			};
-			m_driver.ReadPixels(request);
-			m_driver.ExecutePendingCommands();
+			m_driver.ReadPixelsObject(present.GetHandle(), pixels, 0, 0, width, height,
+				::Rendering::Settings::EPixelDataFormat::RGBA,
+				::Rendering::Settings::EPixelDataType::UNSIGNED_BYTE,
+				[pixels, label, directory] {
+					const std::string path = directory + "\\" + label + ".raw";
+					if (FILE* file = std::fopen(path.c_str(), "wb"))
+					{
+						std::fwrite(pixels->data(), 1, pixels->size(), file);
+						std::fclose(file);
+					}
+				});
 		}
 
 		m_currentPass.reset();
@@ -236,8 +221,8 @@ void Rendering::Core::CompositeRenderer::DrawFrame()
 }
 
 void Rendering::Core::CompositeRenderer::PresentTo(
-	::Rendering::HAL::Framebuffer& p_source,
-	::Rendering::HAL::Framebuffer& p_target)
+	::Rendering::Data::Framebuffer& p_source,
+	::Rendering::Data::Framebuffer& p_target)
 {
 	if (m_presentPass == nullptr)
 	{
@@ -286,14 +271,6 @@ void Rendering::Core::CompositeRenderer::DrawEntity(
 )
 {
 	ZoneScoped;
-
-	// Ensure the drawable is valid.
-	// If not, skip the draw call and the attached features.
-	if (!IsDrawable(p_drawable))
-	{
-		return;
-	}
-
 	// A drawable drawn outside any pass - the present/ blit quad is one - has no pass to match
 	// features against, and that is legal: the features are per-pass hooks (an outline pass, a
 	// picking pass), not something every draw runs through. Saying so explicitly also keeps this
@@ -303,7 +280,6 @@ void Rendering::Core::CompositeRenderer::DrawEntity(
 		ABaseRenderer::DrawEntity(p_pso, p_drawable);
 		return;
 	}
-
 	const auto& currentPass = m_currentPass.value();
 	const auto& passTypeId = typeid(currentPass);
 	for (const auto& feature : m_features | std::views::values)
@@ -313,9 +289,7 @@ void Rendering::Core::CompositeRenderer::DrawEntity(
 			feature->OnBeforeDraw(p_pso, p_drawable);
 		}
 	}
-
 	ABaseRenderer::DrawEntity(p_pso, p_drawable);
-
 	for (const auto& feature : m_features | std::views::values)
 	{
 		if (feature->IsEnabledFor(passTypeId))

@@ -1,5 +1,8 @@
-#include <tracy/Tracy.hpp>
-#include <Core/ECS/Components/CPostProcessStack.h>
+﻿#include <tracy/Tracy.hpp>
+#include <Ecs/PostProcessManager.h>
+#include <Core/Rendering/PostProcess/BloomEffect.h>
+#include <Core/Rendering/PostProcess/TonemappingEffect.h>
+#include <Core/Rendering/PostProcess/FXAAEffect.h>
 #include <Core/Rendering/PostProcessRenderPass.h>
 #include <Core/Global/ServiceLocator.h>
 #include <Core/Rendering/FramebufferUtil.h>
@@ -33,16 +36,20 @@ Core::Rendering::PostProcessRenderPass::PostProcessRenderPass(::Rendering::Core:
 	m_effects.push_back(std::make_unique<Core::Rendering::PostProcess::FXAAEffect>(p_renderer));
 }
 
-Tools::Utils::OptRef<const Core::Rendering::PostProcess::PostProcessStack> FindPostProcessStack(Core::SceneSystem::Scene& p_scene)
+Tools::Utils::OptRef<const Core::Rendering::PostProcess::PostProcessStack> FindPostProcessStack(Ecs::Scene& p_scene)
 {
-	auto& postProcessStacks = p_scene.GetFastAccessComponents().postProcessStacks;
-
-	for (auto postProcessStack : postProcessStacks)
+	// entity-first: the stack is a row of the world's PostProcessManager
+	auto const& stacks = p_scene.GetManagers().GetPostProcessManager();
+	auto const& infos = p_scene.GetManagers().GetEntityInfoManager();
+	for (Ecs::Entity entity : p_scene.GetEntities())
 	{
-		if (postProcessStack && postProcessStack->owner.IsActive())
+		auto const instance = stacks.GetInstance(entity);
+		if (!instance || !infos.IsActive(entity))
 		{
-			return postProcessStack->GetStack();
+			continue;
 		}
+
+		return stacks.GetStack(instance);
 	}
 
 	return std::nullopt;
@@ -68,7 +75,7 @@ void Core::Rendering::PostProcessRenderPass::Draw(::Rendering::Data::PipelineSta
 		// in the same batch.
 		for (auto& buffer : m_pingPongBuffers.GetFramebuffers())
 		{
-			const bool hasColor = buffer.GetAttachment<::Rendering::HAL::GLTexture>(
+			const bool hasColor = buffer.GetAttachment<::Rendering::Data::Texture>(
 				::Rendering::Settings::EFramebufferAttachment::COLOR, 0).has_value();
 			if (!hasColor)
 			{

@@ -1,14 +1,14 @@
 ﻿#pragma once
+#include <Rendering/Data/PipelineState.h>
 #include <Rendering/Entities/Camera.h>
 #include <Rendering/Features/DebugShapeRenderFeature.h>
 
-#include <Core/ECS/Actor.h>
+#include <Ecs/Entity.h>
 #include <Core/SceneSystem/SceneManager.h>
-#include <Core/ECS/Components/CModelRenderer.h>
+#include <Ecs/RenderableOps.h>
 #include <Core/Resources/MaterialAsset.h>
-#include <Core/ECS/Components/CAmbientBoxLight.h>
-#include <Core/ECS/Components/CAmbientSphereLight.h>
 #include <Core/Rendering/SceneRenderer.h>
+#include <Core/Rendering/PingPongFramebuffer.h>
 
 #include "Context.h"
 
@@ -38,7 +38,7 @@ namespace Editor::Rendering
 		virtual void Draw(::Rendering::Data::PipelineState p_pso) override;
 		virtual void ResizeRenderer(int width, int height) override;
 	private:
-		::Rendering::HAL::Framebuffer m_mirroFbo;
+		::Rendering::Data::Framebuffer m_mirroFbo;
 		::Core::Rendering::PingPongFramebuffer  m_mirroShadowFbo;
 		::Core::Resources::MaterialAsset m_gridMaterial;
 		::Core::Resources::MaterialAsset m_ShadowMaterial;

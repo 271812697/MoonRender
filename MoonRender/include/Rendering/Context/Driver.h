@@ -1,23 +1,22 @@
-#pragma once
+﻿#pragma once
 #include <string>
 #include <mutex>
 #include <condition_variable>
 #include <array>
 #include <functional>
+#include <optional>
 #include <thread>
 #include <memory>
-#include "Rendering/Backend/CreateTextureRequest.h"
-#include "Rendering/Backend/UpdateTextureRequest.h"
-#include <Rendering/Backend/TextureRequests.h>
 #include <Rendering/Backend/OverlayRequests.h>
-#include "Rendering/Backend/TextureUploadRequest.h"
-#include "Rendering/Backend/BufferRequests.h"
+#include <Rendering/Backend/BufferDescriptor.h>
+#include <Rendering/Backend/PixelBufferDescriptor.h>
+#include "Rendering/Backend/BackendResources.h"
 #include "Rendering/Backend/DescriptorRequests.h"
 #include "Rendering/Backend/VertexArrayRequests.h"
 #include "Rendering/Backend/ProgramRequests.h"
-#include "Rendering/Backend/ReadPixelsRequest.h"
-#include "Rendering/Backend/FramebufferRequests.h"
 #include "Rendering/Settings/DriverSettings.h"
+#include "Rendering/Settings/EAccessSpecifier.h"
+#include "Rendering/Settings/EBufferType.h"
 #include "Rendering/Settings/ERenderingCapability.h"
 #include "Rendering/Settings/EPrimitiveMode.h"
 #include "Rendering/Settings/ERasterizationMode.h"
@@ -29,7 +28,7 @@
 #include "Rendering/Settings/EPixelDataType.h"
 #include "Rendering/Data/PipelineState.h"
 #include "Rendering/Resources/IMesh.h"
-#include "Rendering/HAL/Framebuffer.h"
+#include "Rendering/Data/Framebuffer.h"
 #include <Maths/FVector4.h>
 #include <Tools/Utils/OptRef.h>
 #include "Rendering/Context/IGLContextHost.h"
@@ -109,10 +108,43 @@ namespace Rendering::Context
 		void SetPipelineState(Data::PipelineState p_state);
 		void ResetPipelineState();
 		/** The recording side of the command API (see DriverAPI.inc): each one writes a command
-		 * into the stream and returns; nothing reaches GL until the batch is executed. */
+		 * into the stream and returns; nothing reaches GL until the batch is executed.
+		 *
+		 * DriverAPI.inc declares three flavours and every consumer of it (this header, Driver.cpp,
+		 * CommandStream, OpenGLDriver) expands all three:
+		 *  - DECL_DRIVER_COMMAND: the recording method is Enqueue<name>, the historical entry point
+		 *    of the commands that were here first;
+		 *  - DECL_DRIVER_API / DECL_DRIVER_API_RETURN: Filament's driver API proper. The method
+		 *    keeps its name on every side - this class forwards it to the command stream, the
+		 *    stream puts the command in the ring, OpenGLDriver::<name> does the work where the
+		 *    context is. The _RETURN form hands a value back to the caller (a fresh handle), so it
+		 *    reserves the handle here and records the command that gives it its backend object
+		 *    (Filament's createBufferObjectS / createBufferObjectR). */
 #define DECL_DRIVER_COMMAND(name, paramsDecl, params) void Enqueue##name paramsDecl;
+#define DECL_DRIVER_API(name, paramsDecl, params) void name paramsDecl;
+#define DECL_DRIVER_API_RETURN(RetType, name, paramsDecl, params) RetType name paramsDecl;
 #include <Rendering/Backend/DriverAPI.inc>
 #undef DECL_DRIVER_COMMAND
+#undef DECL_DRIVER_API
+#undef DECL_DRIVER_API_RETURN
+
+		/** The driver of the running module: Filament's `Engine::getEngine()->getDriver()`.
+		 *
+		 * Resource creation and every operation on the handles it returns go through it (see
+		 * DriverAPI.inc). Only valid once the module owns a driver - Filament has the same
+		 * requirement: there is no resource before there is an engine. */
+		static Driver& Get();
+		/** The running driver, or null when the module (and its context) is gone. Resource
+		 * destructors use this to record a destroy command while there is an executor to run it,
+		 * and fall back to releasing the record where they are otherwise. */
+		static Driver* TryGet();
+
+		/** The recording side never waits for the GPU. A readback is the driver API's
+		 * DownloadBufferObject (see DriverAPI.inc): it copies only once the buffer's fence says the
+		 * GPU is done writing, and answers "not yet" otherwise, so the caller asks again next frame.
+		 * MapBufferRead / IsBufferFenceSignaled used to live here and waited for the batch
+		 * (FlushAndWait) - which stalled the frame, so they are gone. */
+
 		/** Records p_command to be run when the batch is executed, on the render side.
 		 *
 		 * The escape hatch for GL that is not described by a command yet - an overlay renderer, a
@@ -122,75 +154,53 @@ namespace Rendering::Context
 		 * it is hot. Everything the lambda touches must live until the batch runs, which is the
 		 * same frame it was recorded in. */
 		void Enqueue(std::function<void()> p_command);
-		/** Uploads p_request.pixels into the texture p_request.handle names.
-		 *
-		 * A named driver method that records the matching command (EnqueueUploadTexture, see
-		 * DriverAPI.inc): the descriptor and a copy of the bytes travel with the command, and the
-		 * executor on the context side allocates and uploads them. Filament's
-		 * createTexture/update2DImage pair has the same shape.
-		 */
-		void UploadTexture(Rendering::Backend::TextureUploadRequest p_request);
 		/** Creates a texture on the side that owns the context (Filament's createTexture): the
 		 * request names it by handle and describes it; the object exists once the command runs,
 		 * which is before anything recorded after it. */
-		void CreateTexture(Rendering::Backend::CreateTextureRequest p_request);
 		/** Updates a sub-image of a texture that already has storage. */
-		void UpdateTexture(Rendering::Backend::UpdateTextureRequest p_request);
 		/** Binds p_target as the render target (null: the default framebuffer).
 		 *
 		 * Recorded like every other command: the bind lands in the batch's order, before the draws
 		 * that follow it (docs/RenderThreadPlan.md §8.72). */
-		void BindFramebuffer(const HAL::Framebuffer* p_target);
+		void BindFramebuffer(const Data::Framebuffer* p_target);
 
-		/** Reads pixels on the side that owns the context (Filament's readPixels). */
-		void ReadPixels(const ::Rendering::Backend::ReadPixelsRequest& p_request);
 
-		/** Applies a vertex layout on the side that owns the context (glVertexAttribPointer needs it). */
-		void ApplyVertexArrayLayout(const ::Rendering::Backend::SetVertexArrayLayoutRequest& p_request);
 
-		/** Builds a program on the side that owns the context (Filament's createProgram): the
-		 * stages' sources and the binding layout travel with the command, and the executor
-		 * compiles, links and declares the descriptor slots there. */
-		void CreateProgram(::Rendering::Backend::CreateProgramRequest p_request);
 
-		/** Binds a program on the side that owns the context (Filament's bindProgram): 0 unbinds. */
-		void BindProgram(uint32_t p_programId);
-		/** Binds by handle: what a material uses, because the GL name of a program it only has a
-		 * front-end handle for is not known on this side (docs/RenderThreadPlan.md §8.64). */
-		void BindProgramHandle(uint32_t p_programHandleId);
-
-		/** Declares a program's descriptor slots to GL, on the side that owns the context. */
-		void DeclareProgramBindings(::Rendering::Backend::DeclareProgramBindingsRequest p_request);
-
-		/** Writes bytes into a GL buffer on the side that owns the context. The data is copied into
-		 * the command, so it does not have to outlive this call (Filament's updateBufferObject). */
-		void UpdateBufferRange(uint32_t p_bufferId, uint32_t p_offset, const void* p_data, uint32_t p_size);
 
 		/** Binds one descriptor - a buffer range or a texture - as a command (see
 		 * Backend::BindDescriptorRequest). */
 		void BindDescriptor(const ::Rendering::Backend::BindDescriptorRequest& p_request);
 
 		/** Builds a render target's attachments on the side that owns the context. */
-		void SetupFramebuffer(HAL::Framebuffer& p_target, uint32_t p_width, uint32_t p_height,
+		void SetupFramebuffer(Data::Framebuffer& p_target, uint32_t p_width, uint32_t p_height,
 			bool p_useDepth, bool p_useStencil, bool p_useMipMaps, bool p_useMultiSample);
 
 		/** The descriptor form: the attachment's format comes from p_desc. */
-		void SetupFramebuffer(HAL::Framebuffer& p_target, const Settings::TextureDesc& p_desc,
+		void SetupFramebuffer(Data::Framebuffer& p_target, const Settings::TextureDesc& p_desc,
 			bool p_useDepth, bool p_useStencil, bool p_useMultiSample);
 
 		/** Resizes a render target on the side that owns the context (the attachments are GL). */
-		void ResizeFramebuffer(HAL::Framebuffer& p_target, uint16_t p_width, uint16_t p_height);
+		void ResizeFramebuffer(Data::Framebuffer& p_target, uint16_t p_width, uint16_t p_height);
 
 		/** Blits one colour attachment of p_source into one of p_target (MSAA resolve, present). */
-		void CopyFramebufferColor(HAL::Framebuffer& p_source, uint32_t p_sourceIndex,
-			HAL::Framebuffer& p_target, uint32_t p_targetIndex);
+		void CopyFramebufferColor(Data::Framebuffer& p_source, uint32_t p_sourceIndex,
+			Data::Framebuffer& p_target, uint32_t p_targetIndex);
 		/** Depth blit between two targets (Filament's blit with TargetBufferFlags::DEPTH): the
 		 * depth-peeling pass copies the opaque depth into its first layer with it. */
-		void CopyFramebufferDepth(HAL::Framebuffer& p_source, HAL::Framebuffer& p_target);
+		void CopyFramebufferDepth(Data::Framebuffer& p_source, Data::Framebuffer& p_target);
 		/** Front end: publishes what has been recorded as one batch (Filament's FEngine::flush ->
 		 * flushCommandBuffer). Any thread may call it; only the recording thread may record, so
 		 * in practice it is the frame's thread. Does not execute anything. */
 		void Flush();
+		/** Publishes what has been recorded and waits until it has run, on the side that runs it.
+		 *
+		 * This is what the synchronous driver calls need - a readback into CPU memory, a fence
+		 * query, a mapping: they record their command and then wait for its result. It publishes a
+		 * partial batch, so it is a synchronous point like resource creation used to be, and it is
+		 * only meant for the calls that happen between frames (a pick, a screenshot). Commands that
+		 * run during a frame use the asynchronous form instead (ReadPixelsToBuffer + DownloadBuffer). */
+		void FlushAndWait();
 		/** Whether the batches are executed by a render thread of the engine's own. When they are,
 		 * ExecutePendingCommands stops executing and becomes flush + wait (Filament's
 		 * flushAndWait): the recording side must not run GL, and what it needs next - the frame's
@@ -206,6 +216,10 @@ namespace Rendering::Context
 		 * DriverBase::isDriverThread). Only the context-owning checks use it now; whether an
 		 * operation is recorded no longer depends on the mode (docs/RenderThreadPlan.md §8.72). */
 		bool IsDriverThread() const;
+		/** Whether the calling thread is the one that runs the batches - and only with a render
+		 * thread: in the single-threaded configuration the recording thread is not the executor
+		 * until Execute() is called. */
+		bool IsExecutorThread() const;
 		/** Asks the command queue to stop handing out work: the render thread's loop then ends. */
 		/** Makes the module context current on the thread that runs the batches, and re-applies the
 		 * per-context GL state. Filament does this from FRenderer::beginFrame through
@@ -250,11 +264,7 @@ namespace Rendering::Context
 		 * The frame is recorded by AView::Render, which only *flushes* (publishes) it; this is
 		 * called once per frame, outside the render call, the way FilamentApp calls
 		 * mEngine->execute() from its loop. */
-		void Execute();
-		/** Flush + wait: everything recorded so far has run when this returns. For the paths that
-		 * read a result back immediately - a program's reflection after Link, a framebuffer's
-		 * completeness, a pick readback (Filament's flushAndWait, minus the GPU fence). */
-		void ExecutePendingCommands();
+		bool Execute();
 		/** The queue the commands are recorded into, for the executor side (and for the debug
 		 * overlay that reports how much of the ring a frame used). */
 		Backend::CommandBufferQueue& GetCommandBufferQueue();

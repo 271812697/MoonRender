@@ -5,19 +5,6 @@
 
 namespace Rendering::Backend
 {
-	/** Writes bytes into a buffer on the side that owns the context (Filament's updateBufferObject).
-	 *
-	 * The bytes are owned by the request, on the heap - Filament's BufferDescriptor does the same -
-	 * and not by the command ring: an upload is often far larger than a batch's worth of commands,
-	 * and a ring that small must not be used to carry mesh data.
-	 */
-	struct UpdateBufferRequest
-	{
-		uint32_t bufferId = 0;
-		uint32_t offset = 0;
-		uint32_t size = 0;
-		std::shared_ptr<const std::vector<uint8_t>> data;
-	};
 
 	/** Binds one descriptor of a set: a buffer range to an indexed slot, or a texture to a unit.
 	 *
@@ -35,7 +22,11 @@ namespace Rendering::Backend
 		};
 
 		Kind kind = Kind::UniformBuffer;
-		/** The GL name of the buffer or texture the descriptor names. */
+		/** The front end's handle: a buffer for the buffer kinds, a texture for Texture. The
+		 * executor resolves it to the object it binds. */
+		uint32_t handleId = 0;
+		/** Backend-only resources (render-target attachments, the engine's 1x1 fallbacks) have a GL
+		 * name but no front-end handle; this is that name. */
 		uint32_t objectId = 0;
 		/** The indexed slot (buffer) or texture unit (texture), as the program's binding map says. */
 		uint32_t slot = 0;

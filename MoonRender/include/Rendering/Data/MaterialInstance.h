@@ -1,4 +1,5 @@
 #pragma once
+#include <Tools/Utils/OptRef.h>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -10,8 +11,8 @@
 #include <Rendering/Data/StateMask.h>
 #include <Rendering/Data/UniformBufferPool.h>
 #include <Rendering/Data/FeatureSet.h>
-#include <Rendering/HAL/ShaderProgram.h>
-#include <Rendering/HAL/TextureHandle.h>
+#include <Rendering/Data/Program.h>
+#include <Rendering/Data/Texture.h>
 #include <Rendering/Resources/Texture.h>
 #include <Rendering/Settings/EBindingPoint.h>
 #include <Rendering/Settings/EProjectionMode.h>
@@ -77,9 +78,9 @@ namespace Rendering::Data
 		/** Uploads the parameters. Textures are bound to their declared units here; the
 		 * engine-global ones are bound per draw by the renderer instead. */
 		void UploadProperties(
-			Rendering::HAL::Texture* p_emptyTexture2D = nullptr,
-			Rendering::HAL::Texture* p_emptyTextureCube = nullptr,
-			Rendering::HAL::Texture* p_flatNormalTexture = nullptr
+			Rendering::Data::Texture* p_emptyTexture2D = nullptr,
+			Rendering::Data::Texture* p_emptyTextureCube = nullptr,
+			Rendering::Data::Texture* p_flatNormalTexture = nullptr
 		);
 
 		/** Re-reads the property values of textures that were assigned by path. */
@@ -101,7 +102,7 @@ namespace Rendering::Data
 
 		/** The texture/asset currently in a descriptor slot (used to inherit a material's
 		 * defaults when a plain instance is created). */
-		Rendering::HAL::TextureHandle* GetTexture(uint32_t p_binding) const
+		Rendering::Data::Texture* GetTexture(uint32_t p_binding) const
 		{
 			return m_descriptorSet.GetTexture(p_binding);
 		}
@@ -182,11 +183,11 @@ namespace Rendering::Data
 		/** The feature set this instance draws with: its own, seeded from the definition. */
 		const Data::FeatureSet& FeaturesOf() const { return m_features; }
 
-		void BindParameterBlock(const Rendering::HAL::ShaderProgram& p_program);
+		void BindParameterBlock(const Rendering::Data::Program& p_program);
 		void UploadParameterBlock(
-			Rendering::HAL::Texture* p_emptyTexture2D,
-			Rendering::HAL::Texture* p_emptyTextureCube,
-			Rendering::HAL::Texture* p_flatNormalTexture
+			Rendering::Data::Texture* p_emptyTexture2D,
+			Rendering::Data::Texture* p_emptyTextureCube,
+			Rendering::Data::Texture* p_flatNormalTexture
 		);
 		void EnsureDescriptorSet() const;
 		void ReleaseDescriptorSet();
@@ -198,7 +199,7 @@ namespace Rendering::Data
 		bool m_isDefaultInstance = false;
 		Data::FeatureSet m_features;
 		uint64_t m_revision = 0;
-		Tools::Utils::OptRef<Rendering::HAL::ShaderProgram> m_programInUse = std::nullopt;
+		Tools::Utils::OptRef<Rendering::Data::Program> m_programInUse = std::nullopt;
 
 		/** The PerMaterial binding set: one uniform-block range plus a texture per sampler. The
 		 * definition's layout validates every insertion; Bind() binds the whole set. */

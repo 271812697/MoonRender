@@ -1,5 +1,6 @@
-#include <Rendering/Data/DescriptorSet.h>
+﻿#include <Rendering/Data/DescriptorSet.h>
 #include <Rendering/Data/EngineDescriptorSets.h>
+#include <tracy/Tracy.hpp>
 
 #include <cstdlib>
 #include <iostream>
@@ -20,7 +21,7 @@ namespace Rendering::Data
 	bool DescriptorSet::SetBuffer(
 		uint32_t p_binding,
 		Descriptor::BufferType p_type,
-		uint32_t p_bufferId,
+		Rendering::Backend::ResourceHandle<Rendering::Backend::HwBufferObject> p_buffer,
 		uint32_t p_offset,
 		uint32_t p_size)
 	{
@@ -36,13 +37,13 @@ namespace Rendering::Data
 			m_descriptors.resize(p_binding + 1);
 		}
 		m_descriptors[p_binding] =
-			Descriptor::MakeBuffer(p_type, p_bufferId, p_offset, p_size);
+			Descriptor::MakeBuffer(p_type, p_buffer, p_offset, p_size);
 		return true;
 	}
 
 	bool DescriptorSet::SetTexture(
 		uint32_t p_binding,
-		Rendering::HAL::TextureHandle* p_texture,
+		Rendering::Data::Texture* p_texture,
 		Rendering::Resources::Texture* p_asset)
 	{
 		if (m_layout != nullptr
@@ -55,7 +56,12 @@ namespace Rendering::Data
 		{
 			m_descriptors.resize(p_binding + 1);
 		}
-		m_descriptors[p_binding] = p_texture != nullptr
+		// A material property set from a texture asset carries no HAL handle at all: the handle is
+		// the asset's, and the descriptor is what binds it (Descriptor::MakeTexture stores it). So
+		// the slot is empty only when neither side names a texture - testing the handle alone
+		// dropped every "SetProperty(u_AlbedoMap, texture)" descriptor and left the sampler reading
+		// whatever the previous pass had bound to that unit.
+		m_descriptors[p_binding] = (p_texture != nullptr || p_asset != nullptr)
 			? Descriptor::MakeTexture(p_texture, p_asset)
 			: Descriptor{};
 		return true;
@@ -83,7 +89,7 @@ namespace Rendering::Data
 		return &m_descriptors[p_binding];
 	}
 
-	Rendering::HAL::TextureHandle* DescriptorSet::GetTexture(uint32_t p_binding) const
+	Rendering::Data::Texture* DescriptorSet::GetTexture(uint32_t p_binding) const
 	{
 		const Descriptor* descriptor = FindTexture(p_binding);
 		const Descriptor::TextureInfo* texture =
@@ -117,9 +123,10 @@ namespace Rendering::Data
 	}
 
 	void DescriptorSet::Bind(
-		const Rendering::HAL::ShaderProgram& p_program,
+		const Rendering::Data::Program& p_program,
 		uint32_t p_set) const
 	{
+		ZoneScoped;
 		for (uint32_t binding = 0; binding < m_descriptors.size(); ++binding)
 		{
 			const Descriptor& descriptor = m_descriptors[binding];
@@ -130,12 +137,6 @@ namespace Rendering::Data
 			const uint32_t slot = p_program.GetDescriptorSlot(p_set, binding);
 			if (slot != std::numeric_limits<uint32_t>::max())
 			{
-				if (std::getenv("MOON_DEBUG_BINDINGS") != nullptr)
-				{
-					std::cout << "[DescriptorSet] set " << p_set << " binding " << binding
-						<< " -> slot " << slot << " ("
-						<< (descriptor.IsBuffer() ? "buffer" : "texture") << ")" << std::endl;
-				}
 				descriptor.Bind(slot);
 			}
 		}
