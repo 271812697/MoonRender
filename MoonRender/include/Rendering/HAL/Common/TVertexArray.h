@@ -27,8 +27,8 @@ namespace Rendering::HAL
 		*/
 		TVertexArray(BackendConstructionTag);
 
-		/** Does not touch GL: the name is deleted by Backend::Records::DestroyVertexArray, which
-		 * queues it to the side that owns the context. */
+		/** Does not touch GL: the name is freed by OpenGLDriver::DestroyVertexArrayObject where the
+		 * context is. */
 		~TVertexArray() = default;
 
 		/** Binds the array. */

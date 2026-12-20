@@ -44,8 +44,8 @@ namespace Rendering::Data
 		 * createTexture: the type is fixed here, and the object is made where the context is). */
 		explicit Texture(Settings::ETextureType p_type, std::string_view p_debugName = std::string_view{});
 
-		/** Frees the record now and queues the GL deletion to the side that owns the context, so
-		 * this is safe from any thread. */
+		/** Records a destroy command while the driver is running, ordered after the draws that
+		 * still sample the texture; after the module is gone, releases the record directly. */
 		~Texture();
 
 		Texture(const Texture&) = delete;

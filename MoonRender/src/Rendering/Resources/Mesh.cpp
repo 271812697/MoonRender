@@ -84,10 +84,10 @@ Rendering::Resources::Mesh::~Mesh()
 	delete m_bvh;
 	m_bvh = nullptr;
 
-	// The buffers and the arrays are front-end objects: dropping them frees their records and
-	// queues the GL deletion to the side that owns the context (see Data::BufferObject /
-	// Data::VertexArrayObject and Records::Destroy*). That side is not necessarily the thread
-	// dropping the last reference - a loader, a feature rebuild on a job thread, closing a document.
+	// The buffers and the arrays are front-end objects: dropping them records destroy commands on
+	// the running driver (see Data::BufferObject / Data::VertexArrayObject). The render thread runs
+	// those after the draws that still name their handles, so the last reference can be dropped
+	// from any recording thread - a loader, a feature rebuild on a job thread, closing a document.
 }
 	
 void Rendering::Resources::Mesh::Bind(int index) const
@@ -104,16 +104,6 @@ void Rendering::Resources::Mesh::Unbind() const
 	glBindVertexArray(0);
 }
 
-uint32_t Rendering::Resources::Mesh::GetVertexArrayId(int p_index) const
-{
-	if (p_index < 0 || p_index >= static_cast<int>(m_vertexArrays.size()))
-	{
-		return 0;
-	}
-	// Resolved from the handle, on the side that owns the context: the name is in the record.
-	return m_vertexArrays[p_index].GetID();
-}
-
 uint32_t Rendering::Resources::Mesh::GetVertexCount() const
 {
 	return m_vertexCount;
@@ -121,9 +111,9 @@ uint32_t Rendering::Resources::Mesh::GetVertexCount() const
 
 uint32_t Rendering::Resources::Mesh::GetIndexCount(int index) const
 {
-	// Bounds-checked for the same reason as GetVertexArrayId: the count is only known once the
-	// upload has run, and a draw replayed before that - or with a stale sub-mesh index - must get
-	// zero rather than read past the end of the array.
+	// Bounds-checked: the count is only known once the upload has run, and a draw replayed before
+	// that - or with a stale sub-mesh index - must get zero rather than read past the end of the
+	// array.
 	if (index < 0 || index >= static_cast<int>(uploadIndicesCount.size()))
 	{
 		return 0;
@@ -174,22 +164,20 @@ void Rendering::Resources::Mesh::CreateResources()
 	m_IndexBuffers.emplace_back(Rendering::Settings::EBufferType::INDEX);
 }
 
-const Rendering::Backend::ResourceHandle<Rendering::Backend::HwVertexArray>& Rendering::Resources::Mesh::GetVertexArrayHandle(int p_index) const
+Rendering::Backend::ResourceHandle<Rendering::Backend::HwVertexArray> Rendering::Resources::Mesh::GetVertexArrayHandle(int p_index) const
 {
-	static const Rendering::Backend::ResourceHandle<Rendering::Backend::HwVertexArray> nullHandle{};
 	if (p_index < 0 || p_index >= static_cast<int>(m_vertexArrays.size()))
 	{
-		return nullHandle;
+		return {};
 	}
 	return m_vertexArrays[p_index].GetHandle();
 }
 
-const Rendering::Backend::ResourceHandle<Rendering::Backend::HwBufferObject>& Rendering::Resources::Mesh::GetIndexBufferHandle(int p_index) const
+Rendering::Backend::ResourceHandle<Rendering::Backend::HwBufferObject> Rendering::Resources::Mesh::GetIndexBufferHandle(int p_index) const
 {
-	static const Rendering::Backend::ResourceHandle<Rendering::Backend::HwBufferObject> nullHandle{};
 	if (p_index < 0 || p_index >= static_cast<int>(m_IndexBuffers.size()))
 	{
-		return nullHandle;
+		return {};
 	}
 	return m_IndexBuffers[p_index].GetHandle();
 }
@@ -537,5 +525,3 @@ void Rendering::Resources::Mesh::ComputeBoundingSphereAndBox(const std::vector< 
 		}
 	}
 }
-
-

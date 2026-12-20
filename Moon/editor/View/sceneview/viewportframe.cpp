@@ -10,7 +10,6 @@
 #include "renderer/SceneView.h"
 #include "renderer/Context.h"
 #include "Interactive/Im3DRenderer.h"
-#include "Rendering/Backend/DeferredDeleter.h"
 
 #include "Interactive/Interactive/RenderWindowInteractor.h"
 #include "Core/Global/ServiceLocator.h"

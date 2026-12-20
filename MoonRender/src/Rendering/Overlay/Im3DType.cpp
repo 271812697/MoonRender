@@ -235,16 +235,22 @@ namespace MOON {
 	PolygonMesh::~PolygonMesh()
 	{
 		using namespace ::Rendering::Backend;
+		auto* const driver = ::Rendering::Context::Driver::TryGet();
 		if (vaoHandle != 0)
 		{
-			::Rendering::Backend::Records::DestroyVertexArray(ResourceHandle<HwVertexArray>{ vaoHandle });
+			const ResourceHandle<HwVertexArray> handle{ vaoHandle };
+			if (driver != nullptr) { driver->DestroyVertexArrayObject(handle); }
+			else { ::Rendering::Backend::GetHandleAllocator().Deallocate(handle); }
 			vaoHandle = 0;
 		}
 		if (vboHandle != 0)
 		{
-			// Teardown goes through the records, not the driver: these meshes are long lived
-			// singletons that outlive the module (see Data::BufferObject).
-			::Rendering::Backend::Records::DestroyBuffer(ResourceHandle<HwBufferObject>{ vboHandle });
+			// These meshes are long lived singletons that can outlive the module (see
+			// Data::BufferObject): record the destroy while there is a driver, free the record
+			// after.
+			const ResourceHandle<HwBufferObject> handle{ vboHandle };
+			if (driver != nullptr) { driver->DestroyBufferObject(handle); }
+			else { ::Rendering::Backend::GetHandleAllocator().Deallocate(handle); }
 			vboHandle = 0;
 		}
 	}

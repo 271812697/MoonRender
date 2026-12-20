@@ -15,6 +15,23 @@ namespace Rendering::Data
 {
 	namespace
 	{
+		void ReleaseFramebuffer(
+			Rendering::Backend::ResourceHandle<Rendering::Backend::HwFramebuffer> p_handle)
+		{
+			if (!static_cast<bool>(p_handle))
+			{
+				return;
+			}
+			if (Rendering::Context::Driver* const driver = Rendering::Context::Driver::TryGet())
+			{
+				driver->DestroyFramebufferObject(p_handle);
+			}
+			else
+			{
+				Rendering::Backend::GetHandleAllocator().Deallocate(p_handle);
+			}
+		}
+
 		/** How many bytes one pixel of p_format/p_type takes: what the readback's CPU buffer has to
 		 * hold. Only the formats the engine reads back are spelled out; everything else assumes the
 		 * widest (4 channels of 4 bytes), which over-allocates rather than truncates. */
@@ -75,7 +92,7 @@ namespace Rendering::Data
 
 	Framebuffer::~Framebuffer()
 	{
-		Rendering::Backend::Records::DestroyFramebuffer(m_handle);
+		ReleaseFramebuffer(m_handle);
 	}
 
 	Framebuffer::Framebuffer(Framebuffer&& p_other) noexcept
@@ -92,7 +109,7 @@ namespace Rendering::Data
 	{
 		if (this != &p_other)
 		{
-			Rendering::Backend::Records::DestroyFramebuffer(m_handle);
+			ReleaseFramebuffer(m_handle);
 
 			m_handle = p_other.m_handle;
 			m_valid = p_other.m_valid;

@@ -6,6 +6,7 @@
 #include <unordered_map>
 
 #include <Rendering/HAL/Backend.h>
+#include <Rendering/Backend/BackendResources.h>
 #include <Rendering/Backend/OverlayRequests.h>
 #include <Rendering/Backend/BufferDescriptor.h>
 #include <Rendering/Backend/PixelBufferDescriptor.h>
@@ -20,6 +21,7 @@
 #include <Rendering/Settings/ERenderingCapability.h>
 #include <Rendering/Settings/EBlendingFactor.h>
 #include <Rendering/Settings/EBlendingEquation.h>
+#include <Maths/FVector4.h>
 
 namespace Editor
 {
@@ -229,6 +231,20 @@ namespace Rendering::Backend
 		/** glDeleteSync on the buffer's backend object. */
 		void ClearBufferFence(
 			::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwBufferObject> p_buffer);
+		// Destruction commands: the owner records one carrying its handle, and the executor frees
+		// the backend object and its GL name here, in stream order (see DriverAPI.inc).
+		void DestroyBufferObject(
+			::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwBufferObject> p_buffer);
+		void DestroyVertexArrayObject(
+			::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwVertexArray> p_array);
+		void DestroyTextureObject(
+			::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwTexture> p_texture);
+		void DestroyFramebufferObject(
+			::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwFramebuffer> p_framebuffer);
+		void DestroyRenderbufferObject(
+			::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwRenderbuffer> p_renderbuffer);
+		void DestroyProgramObject(
+			::Rendering::Backend::ResourceHandle<::Rendering::Backend::HwProgram> p_program);
 		/** Makes the module's context current on the executor's thread and re-applies the global GL
 		 * state. Filament's OpenGLDriver::makeCurrent (called by FRenderer::beginFrame through the
 		 * swap chain): the context is made current for the frame that is about to be drawn. */

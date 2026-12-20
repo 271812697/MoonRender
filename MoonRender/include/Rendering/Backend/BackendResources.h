@@ -89,14 +89,13 @@ namespace Rendering::Backend
 		std::unordered_map<std::string, uint32_t> uniformLocations;
 	};
 
-	/** The create/destroy half of the backend records: the only place these GL objects are made
-	 * and deleted, mirroring Filament's createXxxR / the driver's destroy.
+	/** The create/name half of the backend records: the place the backend objects are
+	 * constructed in their slots, mirroring Filament's createXxxR.
 	 *
 	 * The create functions run where the context is - they are the execute side of the Create*
-	 * commands, and are called directly when there is no driver to record into. The destroy
-	 * functions may be called from any thread: the record is freed at once and the GL name is
-	 * queued to the side that owns the context (DeferredDeleter), like Filament queues destruction
-	 * to the driver thread. */
+	 * commands. Destruction is the OpenGLDriver::Destroy*Object side (see DriverAPI.inc): the
+	 * front-end owner records that command with its handle, so the executor frees the object in
+	 * stream order. Nothing here queues a deferred deletion. */
 	namespace Records
 	{
 		/** Constructs the HAL buffer in its slot - the constructor is what creates the GL name -
@@ -117,13 +116,6 @@ namespace Rendering::Backend
 		/** Constructs the program in its slot (the constructor makes the GL program object). The
 		 * build - compile, link, reflect - is the executor's next step on the same object. */
 		void CreateProgram(ResourceHandle<HwProgram> p_handle);
-
-		void DestroyBuffer(ResourceHandle<HwBufferObject> p_handle);
-		void DestroyVertexArray(ResourceHandle<HwVertexArray> p_handle);
-		void DestroyFramebuffer(ResourceHandle<HwFramebuffer> p_handle);
-		void DestroyRenderbuffer(ResourceHandle<HwRenderbuffer> p_handle);
-		void DestroyProgram(ResourceHandle<HwProgram> p_handle);
-		void DestroyTexture(ResourceHandle<HwTexture> p_handle);
 
 		/** handle_cast + the GL name, i.e. Filament's `handle_cast<GLBufferObject*>(h)->gl.id`.
 		 * 0 while the object does not exist (yet), which is what the callers of the old name

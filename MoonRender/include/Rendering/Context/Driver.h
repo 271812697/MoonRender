@@ -134,6 +134,10 @@ namespace Rendering::Context
 		 * DriverAPI.inc). Only valid once the module owns a driver - Filament has the same
 		 * requirement: there is no resource before there is an engine. */
 		static Driver& Get();
+		/** The running driver, or null when the module (and its context) is gone. Resource
+		 * destructors use this to record a destroy command while there is an executor to run it,
+		 * and fall back to releasing the record where they are otherwise. */
+		static Driver* TryGet();
 
 		/** The recording side never waits for the GPU. A readback is the driver API's
 		 * DownloadBufferObject (see DriverAPI.inc): it copies only once the buffer's fence says the

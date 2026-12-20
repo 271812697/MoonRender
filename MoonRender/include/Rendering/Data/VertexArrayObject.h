@@ -26,7 +26,8 @@ namespace Rendering::Data
 		/** Reserves the handle and records the creation of its backend object. */
 		VertexArrayObject();
 
-		/** Frees the record now and queues the GL deletion to the side that owns the context. */
+		/** Records a destroy command while the driver is running, ordered after the draws that
+		 * still name the array; after the module is gone, releases the record directly. */
 		~VertexArrayObject();
 
 		VertexArrayObject(const VertexArrayObject&) = delete;
