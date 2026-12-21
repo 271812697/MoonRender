@@ -39,6 +39,7 @@ target_link_libraries(${TARGET_NAME} PUBLIC
         MoonRender
         tinygltf
         MoonGeometry
+        MoonMesh
 )
 target_include_directories(${TARGET_NAME} PUBLIC 
     ${CMAKE_CURRENT_SOURCE_DIR} 
@@ -80,6 +81,13 @@ add_custom_command(
     POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${LibDIR}/oidn/lib/tbb.dll" "${TARGET_EXE_DIR}"
     COMMENT "Copying tbb.dll"
+)
+# Gmsh is linked against the same OpenCASCADE 7.9.3 DLLs that Moon already deploys.
+add_custom_command(
+    TARGET ${TARGET_NAME}
+    POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:shared>" "${TARGET_EXE_DIR}"
+    COMMENT "Copying gmsh.dll"
 )
 file(GLOB_RECURSE RESOURCE_FILES "${ResDIR}/*")
 

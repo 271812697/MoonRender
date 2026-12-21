@@ -9,3 +9,12 @@ Build/*
 
 # Local CMake presets
 CMakeUserPresets.json
+
+# Gmsh is an external library prepared locally by each checkout, not stored in this
+# repository. Download gmsh-4.15.2-source.tgz and extract it so that
+# Extern/gmsh/upstream/gmsh-4.15.2-source/CMakeLists.txt exists.
+# See Extern/gmsh/README.md.
+Extern/gmsh/upstream/
+
+# Gmsh's configure step writes this file into the directory it was launched from.
+cmake_options.texi

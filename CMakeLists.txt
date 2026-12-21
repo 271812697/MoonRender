@@ -119,6 +119,7 @@ list(
 endif()
 
 add_subdirectory(Extern)
+add_subdirectory(MoonMesh)
 # Tools first: Moon links MoonMatcLib (the editor compiles materials in process), and the shader
 # archive (MoonShader) is what MoonRender links, so both have to exist before MoonRender/Moon.
 add_subdirectory(Tools)

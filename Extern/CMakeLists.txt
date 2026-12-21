@@ -97,3 +97,8 @@ endif()
 if(NOT TARGET filament_utils)
     add_subdirectory(filament-utils)
 endif()
+
+# Gmsh 4.15.2 built from the vendored source in Extern/gmsh/upstream against the
+# same OCC 7.9.3 as Moon, so native TopoDS_Shape hand-off is ABI-compatible.
+# See Extern/gmsh/README.md.
+add_subdirectory(gmsh)
