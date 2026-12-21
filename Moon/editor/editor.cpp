@@ -23,6 +23,7 @@
 #include "editor/Toolbar/sketchToolbar.h"
 #include "editor/Toolbar/primitiveToolbar.h"
 #include "editor/Toolbar/DesignModelingToolbar.h"
+#include "editor/Toolbar/meshToolbar.h"
 #include "Command/menubar/openFile.h"
 #include "Command/menubar/saveFile.h"
 #include "Command/menubar/exportFile.h"
@@ -329,17 +330,19 @@ namespace MOON {
 	
 		}
 		void buildToolBar() {
-			// The ribbon has two pages: the sketch page carries the drawing tools, the
+			// The ribbon has three pages: the sketch page carries the drawing tools, the
 			// edit tools, the references and the constraints (a sketch needs them
-			// together), and the model page the features that turn a sketch into a
-			// solid. Groups are two rows tall, which is what lets the whole sketch page
-			// fit in one row of groups.
+			// together); the model page carries the features that turn a sketch into a
+			// solid; the mesh page carries the Gmsh volume/surface/line commands. Groups
+			// are two rows tall, which is what lets the whole sketch page fit in one row
+			// of groups.
 			auto* sketchToolbar = new SketchToolbar(self);
 			auto* primitiveToolbar = new PrimitiveToolbar(self);
 			auto* designModelingToolbar = new DesignModelingToolbar(self);
+			auto* meshToolbar = new MeshToolbar(self);
 
 			const QList<QToolBar*> pageToolbars = {
-				sketchToolbar, primitiveToolbar, designModelingToolbar };
+				sketchToolbar, primitiveToolbar, designModelingToolbar, meshToolbar };
 			for (QToolBar* toolbar : pageToolbars) {
 				toolbar->layout()->setSpacing(0);
 				self->addToolBar(Qt::TopToolBarArea, toolbar);
@@ -347,14 +350,17 @@ namespace MOON {
 
 			// Each tab remembers both spellings; Language::Apply rewrites them on a switch.
 			mTabs->setProperty("moonTabs", QVariantList{
-				QStringLiteral("草图|Sketch"), QStringLiteral("模型|Model") });
+				QStringLiteral("草图|Sketch"), QStringLiteral("几何|Geometry"),
+				QStringLiteral("网格|Mesh") });
 			mTabs->addTab(MOON::Language::Pick(QStringLiteral("草图"), QStringLiteral("Sketch")));
-			mTabs->addTab(MOON::Language::Pick(QStringLiteral("模型"), QStringLiteral("Model")));
+			mTabs->addTab(MOON::Language::Pick(QStringLiteral("几何"), QStringLiteral("Geometry")));
+			mTabs->addTab(MOON::Language::Pick(QStringLiteral("网格"), QStringLiteral("Mesh")));
 			const auto showPage = [=](int p_index) {
 				sketchToolbar->setVisible(p_index == 0);
 				const bool modeling = p_index == 1;
 				primitiveToolbar->setVisible(modeling);
 				designModelingToolbar->setVisible(modeling);
+				meshToolbar->setVisible(p_index == 2);
 			};
 			QObject::connect(mTabs, &QTabBar::currentChanged, self, showPage);
 			// Which page comes up first. MOON_RIBBON_PAGE overrides it, which is how a review

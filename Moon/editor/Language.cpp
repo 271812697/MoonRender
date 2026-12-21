@@ -39,9 +39,11 @@ namespace
 			{ QStringLiteral("修饰"), QStringLiteral("Dress-Up") },
 			{ QStringLiteral("基准"), QStringLiteral("Datum") },
 			{ QStringLiteral("变换"), QStringLiteral("Transform") },
+			{ QStringLiteral("网格划分"), QStringLiteral("Meshing") },
 			// ribbon pages
 			{ QStringLiteral("草图"), QStringLiteral("Sketch") },
-			{ QStringLiteral("模型"), QStringLiteral("Model") },
+			{ QStringLiteral("几何"), QStringLiteral("Geometry") },
+			{ QStringLiteral("网格"), QStringLiteral("Mesh") },
 			// menus
 			{ QStringLiteral("文件"), QStringLiteral("File") },
 			{ QStringLiteral("显示"), QStringLiteral("Display") },
@@ -192,6 +194,20 @@ QString MOON::Language::English(const QString& p_chinese)
 			{ QStringLiteral("Normal"), QStringLiteral("法向") },
 			{ QStringLiteral("Tangent"), QStringLiteral("相切") },
 			{ QStringLiteral("One Side"), QStringLiteral("单侧") },
+			// Gmsh mesh task panel
+			{ QStringLiteral("Mesh Size"), QStringLiteral("网格尺寸") },
+			{ QStringLiteral("Mesh Algorithm"), QStringLiteral("网格算法") },
+			{ QStringLiteral("Max element size"), QStringLiteral("最大单元尺寸") },
+			{ QStringLiteral("Min element size"), QStringLiteral("最小单元尺寸") },
+			{ QStringLiteral("Curvature elements per circle"), QStringLiteral("每圆周曲率单元数") },
+			{ QStringLiteral("Element order"), QStringLiteral("单元阶次") },
+			{ QStringLiteral("2D algorithm"), QStringLiteral("2D 算法") },
+			{ QStringLiteral("3D algorithm"), QStringLiteral("3D 算法") },
+			{ QStringLiteral("Optimize"), QStringLiteral("优化网格") },
+			{ QStringLiteral("Smoothing steps"), QStringLiteral("平滑次数") },
+			{ QStringLiteral("Verbose log"), QStringLiteral("输出 Gmsh 日志") },
+			{ QStringLiteral("Linear"), QStringLiteral("线性") },
+			{ QStringLiteral("Quadratic"), QStringLiteral("二次") },
 		};
 		return dictionary;
 	}

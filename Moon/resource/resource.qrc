@@ -166,6 +166,9 @@
         <file>icons/model32/PartDesign_SubtractiveLoft.svg</file>
         <file>icons/model32/PartDesign_SubtractivePipe.svg</file>
         <file>icons/model32/PartDesign_Thickness.svg</file>
+        <file>icons/model32/Mesh_Volume.svg</file>
+        <file>icons/model32/Mesh_Surface.svg</file>
+        <file>icons/model32/Mesh_Curve.svg</file>
         <file>icons/constraint32/Constraint_VerticalDistance.svg</file>
         <file>icons/constraint/Constraint_DistanceX.svg</file>
         <file>icons/constraint/Constraint_VerticalDistance.svg</file>

@@ -48,18 +48,60 @@ GmshLifetime& Runtime()
     return runtime;
 }
 
-GmshMeshResult Failure(std::string message)
+/// Untyped result shared by the 1D/2D/3D entry points. The public results only
+/// differ in the semantic names of their element list.
+struct RawMesh
 {
-    GmshMeshResult result;
+    bool success = false;
+    std::string error;
+    std::vector<double> nodeCoordinates;
+    std::vector<std::uint32_t> connectivity;
+    int order = 1;
+};
+
+RawMesh Failure(std::string message)
+{
+    RawMesh result;
     result.error = std::move(message);
     return result;
 }
 
-}  // namespace
+const char* MissingEntityMessage(int dimension)
+{
+    switch (dimension) {
+    case 1:
+        return "GmshMesher: the shape contains no curve (1D) entity; "
+               "line meshing needs an edge or wire.";
+    case 2:
+        return "GmshMesher: the shape contains no surface (2D) entity; "
+               "surface meshing needs a face or shell.";
+    default:
+        return "GmshMesher: the shape contains no solid (3D) entity; "
+               "tetrahedral volume meshing needs a closed solid.";
+    }
+}
 
-GmshMeshResult GmshMesher::GenerateTetrahedral(
+const char* EmptyElementMessage(int dimension)
+{
+    switch (dimension) {
+    case 1:
+        return "GmshMesher: Gmsh generated no line elements.";
+    case 2:
+        return "GmshMesher: Gmsh generated no triangular elements.";
+    default:
+        return "GmshMesher: Gmsh generated no tetrahedral elements.";
+    }
+}
+
+/// Runs Gmsh for `dimension` and extracts its cells as dense connectivity.
+/// Gmsh element type codes:
+///   1  = 2-node line,          8  = 3-node quadratic line
+///   2  = 3-node triangle,      9  = 6-node quadratic triangle
+///   4  = 4-node tetrahedron,   11 = 10-node quadratic tetrahedron
+RawMesh GenerateElements(
     const TopoDS_Shape& shape,
-    const GmshMeshOptions& options)
+    const GmshMeshOptions& options,
+    int dimension)
 {
     if (shape.IsNull()) {
         return Failure("GmshMesher: input shape is null.");
@@ -79,6 +121,32 @@ GmshMeshResult GmshMesher::GenerateTetrahedral(
     if (options.curvatureElementsPerCircle < 0) {
         return Failure("GmshMesher: curvatureElementsPerCircle must be >= 0.");
     }
+    if (options.algorithm2D != 1 && options.algorithm2D != 2
+        && options.algorithm2D != 5 && options.algorithm2D != 6) {
+        return Failure("GmshMesher: algorithm2D must be 1 (MeshAdapt), 2 (Automatic), "
+                       "5 (Delaunay) or 6 (Frontal-Delaunay).");
+    }
+    if (options.algorithm3D != 1 && options.algorithm3D != 10) {
+        return Failure("GmshMesher: algorithm3D must be 1 (Delaunay) or 10 (HXT).");
+    }
+    if (options.smoothingSteps < 0) {
+        return Failure("GmshMesher: smoothingSteps must be >= 0.");
+    }
+
+    int elementType = 0;
+    std::size_t nodesPerElement = 0;
+    if (dimension == 3) {
+        elementType = options.order == 2 ? 11 : 4;
+        nodesPerElement = options.order == 2 ? 10 : 4;
+    }
+    else if (dimension == 2) {
+        elementType = options.order == 2 ? 9 : 2;
+        nodesPerElement = options.order == 2 ? 6 : 3;
+    }
+    else {
+        elementType = options.order == 2 ? 8 : 1;
+        nodesPerElement = options.order == 2 ? 3 : 2;
+    }
 
     std::lock_guard<std::mutex> lock(GmshMutex());
 
@@ -96,6 +164,10 @@ GmshMeshResult GmshMesher::GenerateTetrahedral(
             "Mesh.MeshSizeFromCurvature",
             static_cast<double>(options.curvatureElementsPerCircle));
         gmsh::option::setNumber("Mesh.ElementOrder", 1.0);
+        gmsh::option::setNumber("Mesh.Algorithm", options.algorithm2D);
+        gmsh::option::setNumber("Mesh.Algorithm3D", options.algorithm3D);
+        gmsh::option::setNumber("Mesh.Optimize", options.optimize ? 1.0 : 0.0);
+        gmsh::option::setNumber("Mesh.Smoothing", options.smoothingSteps);
         gmsh::model::add("moon_mesh");
 
         // Direct hand-off of Moon's TopoDS_Shape; Gmsh copies the geometry into its
@@ -105,16 +177,14 @@ GmshMeshResult GmshMesher::GenerateTetrahedral(
         gmsh::model::occ::importShapesNativePointer(&shape, imported, true);
         gmsh::model::occ::synchronize();
 
-        gmsh::vectorpair volumes;
-        gmsh::model::getEntities(volumes, 3);
-        if (volumes.empty()) {
+        gmsh::vectorpair entities;
+        gmsh::model::getEntities(entities, dimension);
+        if (entities.empty()) {
             gmsh::clear();
-            return Failure(
-                "GmshMesher: the shape contains no solid (3D) entity; "
-                "tetrahedral volume meshing needs a closed solid.");
+            return Failure(MissingEntityMessage(dimension));
         }
 
-        gmsh::model::mesh::generate(3);
+        gmsh::model::mesh::generate(dimension);
         if (options.order == 2) {
             gmsh::model::mesh::setOrder(2);
         }
@@ -131,19 +201,14 @@ GmshMeshResult GmshMesher::GenerateTetrahedral(
             return Failure("GmshMesher: the mesh has more nodes than uint32 can index.");
         }
 
-        // Gmsh element type codes: 4 = 4-node tetrahedron, 11 = 10-node quadratic
-        // tetrahedron. Only tetrahedra are requested, so any other element types
-        // (surface triangles, etc.) are intentionally ignored.
-        const int elementType = options.order == 2 ? 11 : 4;
-        const std::size_t nodesPerTetrahedron = options.order == 2 ? 10 : 4;
         std::vector<std::size_t> elementTags;
         std::vector<std::size_t> elementNodes;
         gmsh::model::mesh::getElementsByType(elementType, elementTags, elementNodes);
         if (elementTags.empty()) {
-            return Failure("GmshMesher: Gmsh generated no tetrahedral elements.");
+            return Failure(EmptyElementMessage(dimension));
         }
-        if (elementNodes.size() != elementTags.size() * nodesPerTetrahedron) {
-            return Failure("GmshMesher: unexpected tetrahedron connectivity size from Gmsh.");
+        if (elementNodes.size() != elementTags.size() * nodesPerElement) {
+            return Failure("GmshMesher: unexpected element connectivity size from Gmsh.");
         }
 
         // Gmsh node tags are strictly positive but not guaranteed to be contiguous or
@@ -159,20 +224,17 @@ GmshMeshResult GmshMesher::GenerateTetrahedral(
         for (const std::size_t nodeTag : elementNodes) {
             const auto found = indexByTag.find(nodeTag);
             if (found == indexByTag.end()) {
-                return Failure("GmshMesher: tetrahedron refers to a node that Gmsh did not return.");
+                return Failure("GmshMesher: an element refers to a node that Gmsh did not return.");
             }
             connectivity.push_back(found->second);
         }
 
-        TetrahedralMesh mesh;
+        RawMesh mesh;
+        mesh.success = true;
         mesh.order = options.order;
         mesh.nodeCoordinates = std::move(coordinates);
         mesh.connectivity = std::move(connectivity);
-
-        GmshMeshResult result;
-        result.success = true;
-        result.mesh = std::move(mesh);
-        return result;
+        return mesh;
     }
     catch (const std::exception& exception) {
         try {
@@ -190,6 +252,59 @@ GmshMeshResult GmshMesher::GenerateTetrahedral(
         }
         return Failure("GmshMesher: Gmsh failed with an unknown error.");
     }
+}
+
+}  // namespace
+
+GmshMeshResult GmshMesher::GenerateTetrahedral(
+    const TopoDS_Shape& shape,
+    const GmshMeshOptions& options)
+{
+    RawMesh raw = GenerateElements(shape, options, 3);
+    GmshMeshResult result;
+    if (!raw.success) {
+        result.error = std::move(raw.error);
+        return result;
+    }
+    result.success = true;
+    result.mesh.order = raw.order;
+    result.mesh.nodeCoordinates = std::move(raw.nodeCoordinates);
+    result.mesh.connectivity = std::move(raw.connectivity);
+    return result;
+}
+
+GmshSurfaceMeshResult GmshMesher::GenerateSurface(
+    const TopoDS_Shape& shape,
+    const GmshMeshOptions& options)
+{
+    RawMesh raw = GenerateElements(shape, options, 2);
+    GmshSurfaceMeshResult result;
+    if (!raw.success) {
+        result.error = std::move(raw.error);
+        return result;
+    }
+    result.success = true;
+    result.mesh.order = raw.order;
+    result.mesh.nodeCoordinates = std::move(raw.nodeCoordinates);
+    result.mesh.connectivity = std::move(raw.connectivity);
+    return result;
+}
+
+GmshCurveMeshResult GmshMesher::GenerateCurve(
+    const TopoDS_Shape& shape,
+    const GmshMeshOptions& options)
+{
+    RawMesh raw = GenerateElements(shape, options, 1);
+    GmshCurveMeshResult result;
+    if (!raw.success) {
+        result.error = std::move(raw.error);
+        return result;
+    }
+    result.success = true;
+    result.mesh.order = raw.order;
+    result.mesh.nodeCoordinates = std::move(raw.nodeCoordinates);
+    result.mesh.connectivity = std::move(raw.connectivity);
+    return result;
 }
 
 }  // namespace MOON::Mesh

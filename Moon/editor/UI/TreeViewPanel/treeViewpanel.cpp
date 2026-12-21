@@ -1,7 +1,8 @@
-﻿#pragma once
+#pragma once
 #include "treeViewpanel.h"
 #include "core/FeatureEntity.h"
 #include "core/component/TopoShapePresentation.h"
+#include "toolInterface/GeneratedMeshPresentation.h"
 #include "editor/Language.h"
 #include "editor/UI/TreeViewPanel/EntityTreeModel.h"
 #include "editor/UI/TreeViewPanel/EntityTreeStyle.h"
@@ -558,8 +559,13 @@ namespace MOON {
 		auto scene = GetService(Editor::Panels::SceneView).GetScene();
 		GetTreeViewSync.Remove(entity);
 		if (scene != nullptr) {
-			const bool hasPresentation
-				= Ecs::TagOf(*scene, entity) == "TopoShape";
+			const std::string tag = Ecs::TagOf(*scene, entity);
+			const bool hasPresentation = tag == "TopoShape";
+			if (GeneratedMeshPresentation::IsMeshEntityTag(tag)) {
+				// The generated mesh entity owns a runtime Model (not a resource manager entry):
+				// free it before the renderable row disappears with the entity.
+				GeneratedMeshPresentation::DestroyMeshModel(*scene, entity);
+			}
 			Core::SceneSystem::DestroyEntityTree(
 				GetService(Editor::Core::Context).engine, *scene, entity);
 			if (hasPresentation) {

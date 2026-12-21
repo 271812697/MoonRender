@@ -1,5 +1,6 @@
-﻿#include "EntityTreeModel.h"
+#include "EntityTreeModel.h"
 #include "editor/Language.h"
+#include "editor/Theme.h"
 #include "Core/Global/ServiceLocator.h"
 #include "core/component/CTopoShape.h"
 #include "Ecs/Scene.h"
@@ -162,6 +163,10 @@ namespace MOON {
 			mIconMaps["PolarPattern"] = QIcon(":/widgets/icons/partdesign/PartDesign_PolarPattern.svg");
 			mIconMaps["Mirror"] = QIcon(":/widgets/icons/partdesign/PartDesign_Mirrored.svg");
 			mIconMaps["LinearPattern"] = QIcon(":/widgets/icons/partdesign/PartDesign_LinearPattern.svg");
+			// Generated Gmsh meshes: the tree row wears the same mesh icon as the ribbon button.
+			mIconMaps["GmshVolumeMesh"] = MOON::Theme::Icon(":/widgets/icons/model32/Mesh_Volume.svg");
+			mIconMaps["GmshSurfaceMesh"] = MOON::Theme::Icon(":/widgets/icons/model32/Mesh_Surface.svg");
+			mIconMaps["GmshCurveMesh"] = MOON::Theme::Icon(":/widgets/icons/model32/Mesh_Curve.svg");
 		}
 	private:
 		friend EntityTreeModel;
