@@ -4,7 +4,7 @@
 #include "editor/UI/PropertyPanel/Collapsiblegroupboxwidget.h"
 #include "feature/Feature.h"
 #include "feature/FeatureOps.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "core/ViewTool.h"
 #include "core/log.h"
 #include "Widgets/BoolProperty.h"

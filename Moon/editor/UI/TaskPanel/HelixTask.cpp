@@ -11,7 +11,7 @@
 #include "core/SelectionManager.h"
 #include "core/ViewTool.h"
 #include "Core/Global/ServiceLocator.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "core/log.h"
 #include "editor/UI/TreeViewPanel/treeViewpanel.h"
 #include "Widgets/BoolProperty.h"

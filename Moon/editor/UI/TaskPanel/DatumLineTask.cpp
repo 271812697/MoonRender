@@ -5,8 +5,9 @@
 #include "feature/DatumLineFeature.h"
 #include "feature/FeatureOps.h"
 #include "feature/FeatureType.h"
+#include "core/EcsContext.h"
 #include "core/FeatureEntity.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "core/component/TopoShapePresentation.h"
 #include "TopoShape.h"
 #include "core/ViewTool.h"
@@ -194,15 +195,17 @@ namespace MOON
 			preview = engine.CreateEntity("DatumLinePreview", "TopoShape");
 			scene->AddEntity(preview);
 		}
+		// The preview is visualised from its own CTopoShape row, not by writing through the
+		// presentation view or by taking ownership of the feature's committed shape.
+		EcsContext::Instance().GetTopoShapeManager().Attach(
+			preview, mInternal->line->getPreviewShape());
 		auto* topoComp = MOON::TopoShapePresentation::Instance().Ensure(
 			engine, *scene, preview, "DatumLinePreview");
 		if (topoComp == nullptr) {
 			CORE_ERROR("[DatumLine] the preview shape could not be made");
 			return;
 		}
-		Part::TopoShape& topo = topoComp->GetTopoShape();
-		topo.setShape(FeatureOps::FeatureShape(*mInternal->line).getShape());
-		topoComp->discretizationShape();
+		topoComp->SyncShape();
 	}
 
 	void DatumLineTask::clearPreview()
@@ -217,6 +220,7 @@ namespace MOON
 			Core::SceneSystem::DestroyEntityTree(
 				GetService(Editor::Core::Context).engine, *scene, preview);
 			TopoShapePresentation::Instance().Release(preview);
+			EcsContext::Instance().GetTopoShapeManager().Remove(preview);
 		}
 	}
 

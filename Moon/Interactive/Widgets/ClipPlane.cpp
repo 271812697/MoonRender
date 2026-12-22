@@ -9,7 +9,7 @@
 #include <Core/Rendering/EngineBufferRenderFeature.h>
 #include "Interactive/Interactive/ExecuteCommand.h"
 #include "Interactive/Interactive/RenderWindowInteractor.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "TopoShape.h"
 #include "Interactive/GizmoBehaviour.h"
 #include <ThirdParty/imgui/imgui/imgui.h>

@@ -5,9 +5,10 @@
 // It is the component manager the feature system hangs on: one row per entity holding the
 // Feature* of that entity (null when the entity is not a feature). The feature's own data -
 // parameters, links, sub-shapes, behaviour - lives in the Feature class hierarchy, not in any
-// ECS column. This manager owns the pointer column only; the Feature objects keep the lifetime
-// the feature system has always given them (the body/document owns them, and a Feature
-// detaches itself from here when it goes).
+// ECS column. The committed TopoShape is also not stored here: it lives in the entity's
+// CTopoShape row in TopoShapeManager. This manager owns the pointer column only; the Feature
+// objects keep the lifetime the feature system has always given them (the body/document owns
+// them, and a Feature detaches itself from here when it goes).
 //
 //   Feature* feature = ...;
 //   FeatureManager& features = GetEcsContext.GetFeatureManager();

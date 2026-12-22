@@ -3,7 +3,7 @@
 #include "renderer/SceneView.h"
 #include "Core/Global/ServiceLocator.h"
 #include "Ecs/Scene.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "TopoShape.h"
 #include "core/log.h"
 #include <QtWidgets/QFileDialog>
@@ -48,7 +48,7 @@ namespace MOON {
 		if (topoComponent == nullptr)
 			return;
 
-		auto& topoShape = topoComponent->GetTopoShape();
+		auto const& topoShape = topoComponent->GetTopoShape();
 
 		// ======================
 		// 关键：自动识别后缀
@@ -76,7 +76,6 @@ namespace MOON {
 		CORE_INFO("Exported file {0}", fileName.toStdString());
 	}
 }
-
 
 
 

@@ -18,7 +18,7 @@
 #include "renderer/GizmoRenderPass.h"
 #include "Interactive/Widgets/ClipPlane.h"
 #include "Interactive/Screen/ScreenOverlayRegistry.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "Interactive/Im3DRenderer.h"
 #include "core/log.h"
 #include <iostream>

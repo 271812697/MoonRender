@@ -8,7 +8,7 @@
 #include "feature/FeatureOps.h"
 #include "feature/PipeMode.h"
 #include "Sketcher/SketcherObjManager.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "core/ViewTool.h"
 #include "core/log.h"
 #include "Widgets/EnumProperty.h"

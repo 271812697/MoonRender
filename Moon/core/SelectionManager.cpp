@@ -1,7 +1,7 @@
 ﻿#include "core/SelectionManager.h"
 #include "renderer/SceneView.h"
 #include "core/Global/ServiceLocator.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include <Ecs/EntityInfoOps.h>
 #include <unordered_set>
 
@@ -10,11 +10,11 @@ namespace MOON {
 	{
 		// The topology leaves (Face_*/Edge_*) can live at arbitrary depth below
 		// the topo actor (Solid/Shell groups), so resolve the selection by the
-		// leaf name and by walking up to the CTopoShape owner instead of
+		// leaf name and by walking up to the TopoShapeView owner instead of
 		// relying on the old Face/Edge render-children hierarchy.
 		struct TopoSelectionInfo
 		{
-			::Core::ECS::Components::CTopoShape* topo = nullptr;
+			::Core::ECS::Components::TopoShapeView* topo = nullptr;
 			int childId = -1;
 			bool isFace = false;
 			bool isEdge = false;
@@ -81,9 +81,9 @@ namespace MOON {
 		}
 		void clearSelectEffect(const std::unordered_set<SelectID, SelectIDHash>& clearList) {
 		
-			std::unordered_map<::Core::ECS::Components::CTopoShape*, int>selectFaceMap;
-			std::unordered_map<::Core::ECS::Components::CTopoShape*, int>selectEdgeMap;
-			std::unordered_map<::Core::ECS::Components::CTopoShape*, int>selectVertexMap;
+			std::unordered_map<::Core::ECS::Components::TopoShapeView*, int>selectFaceMap;
+			std::unordered_map<::Core::ECS::Components::TopoShapeView*, int>selectEdgeMap;
+			std::unordered_map<::Core::ECS::Components::TopoShapeView*, int>selectVertexMap;
 			for (auto& id : clearList) {
 				if (GetMainScene == nullptr || !GetMainScene->HasEntity(id.entity)) {
 					continue;
@@ -181,9 +181,9 @@ namespace MOON {
 		if (mInternal->selectIDs != beforeSelect)
 		{
 			mInternal->clearSelectEffect(beforeSelect);
-			std::unordered_map<::Core::ECS::Components::CTopoShape*, std::vector<int>>selectFaceMap;
-			std::unordered_map<::Core::ECS::Components::CTopoShape*, std::vector<int>>selectEdgeMap;
-			std::unordered_map<::Core::ECS::Components::CTopoShape*, std::vector<int>>selectVertexMap;
+			std::unordered_map<::Core::ECS::Components::TopoShapeView*, std::vector<int>>selectFaceMap;
+			std::unordered_map<::Core::ECS::Components::TopoShapeView*, std::vector<int>>selectEdgeMap;
+			std::unordered_map<::Core::ECS::Components::TopoShapeView*, std::vector<int>>selectVertexMap;
 			for (auto& id:mInternal->selectIDs) {
 				if (GetMainScene == nullptr || !GetMainScene->HasEntity(id.entity)) {
 					continue;

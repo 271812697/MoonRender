@@ -3,7 +3,7 @@
 #include "Interactive/MathUtil/MathUtil.h"
 #include "renderer/SceneView.h"
 
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "feature/Feature.h"
 #include "feature/FeatureOps.h"
 #include "TopoShape.h"
@@ -343,8 +343,9 @@ namespace MOON {
 		BRepPrimAPI_MakeBox mkBox(2.0 * scale.x(), 2.0 * scale.y(), 2.0 * scale.z());
 		TopoDS_Shape resultShape = mkBox.Shape();
 		Feature* topoActor = FeatureOps::Create("Feature3D", "BoxFeature", "Box", 0);
-		// Feature3D owns the Part::TopoShape; the entity reaches it through FeatureManager.
-		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
+		// The primitive is the feature's pending result; makeDone() commits it to the entity's
+		// CTopoShape row in TopoShapeManager.
+		Part::TopoShape& topo = topoActor->GetPendingShape();
 		topo.setShape(resultShape, false);
 
 		Eigen::Matrix4f mat1 = Coord3(-scale, Eigen::Matrix3f::Identity(), Eigen::Vector3f(1, 1, 1));

@@ -6,7 +6,7 @@
 
 #include "Sketcher/SketcherObj.h"
 #include "core/FeatureEntity.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "core/component/TopoShapePresentation.h"
 #include "feature/ChamferFeature.h"
 #include "feature/DatumLineFeature.h"
@@ -1589,11 +1589,15 @@ namespace MOON
 			return manager->GetLocalMatrix(instance);
 		}
 
-		Part::TopoShape& FeatureShape(Feature& p_feature)
+		Part::TopoShape const& FeatureShape(Feature const& p_feature)
 		{
-			// The shape is the feature's own member; the presentation layer reads it through
-			// the FeatureManager relation.
-			return p_feature.GetTopoShape();
+			// The committed shape is owned by the entity's CTopoShape row. The pending scratch
+			// is only a fallback for a feature that has not been given an entity yet.
+			if (Part::TopoShape const* shape = FeatureEntity::FindShape(p_feature))
+			{
+				return *shape;
+			}
+			return p_feature.GetPendingShape();
 		}
 
 		std::string FeatureName(Feature const& p_feature)
@@ -1616,7 +1620,7 @@ namespace MOON
 			FeatureEntity::SetTag(p_feature, p_tag);
 		}
 
-		Core::ECS::Components::CTopoShape* FeatureShapeHandle(Feature const& p_feature)
+		Core::ECS::Components::TopoShapeView* FeatureShapeHandle(Feature const& p_feature)
 		{
 			const ::Ecs::Entity entity = FeatureEntity::EntityOf(p_feature);
 			if (entity.isNull()) {
@@ -1625,8 +1629,12 @@ namespace MOON
 			return TopoShapePresentation::Instance().Find(entity);
 		}
 
-		void RefreshShapeDisplay(Feature const& p_feature)
+		void RefreshShapeDisplay(Feature& p_feature)
 		{
+			// Some panels call Execute() followed by a display refresh as their interactive
+			// update. A standalone preview uses its own entity and does not come through here;
+			// this path is the explicit commit to the feature entity's CTopoShape.
+			FeatureEntity::CommitPendingShape(p_feature);
 			FeatureEntity::RefreshPresentation(p_feature);
 		}
 

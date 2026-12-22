@@ -331,7 +331,7 @@ namespace MOON {
         // As in the fillet and the chamfer: the element map has to travel with the
         // shape, or the references of whatever comes next are lost.
         setResultShape(result);
-        getPreviewShape() = GetTopoShape();
+        getPreviewShape() = GetPendingShape();
         return true;
 	}
 }

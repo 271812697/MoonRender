@@ -1,7 +1,7 @@
 ﻿#include "core/component/TopoRenderAnchor.h"
 
 #include <Core/Engine.h>
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 
 #include <Ecs/MaterialOps.h>
 #include <Ecs/RenderableOps.h>
@@ -79,7 +79,7 @@ namespace MOON
 			// The Face/Edge/Vertex children are render anchors holding the batched meshes. They
 			// stay visible in the TreeView so the user can select them to hide or show the whole
 			// face/edge/vertex layer at once, or fit the camera to them. The topology actors
-			// created by CTopoShape form the per-solid tree. Which layer each one draws is its
+			// created by TopoShapeView form the per-solid tree. Which layer each one draws is its
 			// name (see LayerOf) - no component is made for it.
 			// The children are rows now: the tag is the info manager, the parent the transform
 			// manager (stage C of docs/FeatureRebuild.md).

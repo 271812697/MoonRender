@@ -60,7 +60,7 @@ namespace MOON
 			// no mapped names: a datum has nothing it was derived from and nothing
 			// above it references by name yet. Going through setResultShape() would
 			// only warn about that on every recompute.
-			GetTopoShape().setShape(edge);
+			GetPendingShape().setShape(edge);
 			getPreviewShape().setShape(edge);
 			return true;
 		}

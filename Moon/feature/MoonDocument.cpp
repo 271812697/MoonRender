@@ -15,7 +15,7 @@
 #include "Sketcher/SketcherObj.h"
 #include "Sketcher/SketcherObjManager.h"
 #include "core/FeatureEntity.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "core/component/TopoShapePresentation.h"
 #include "core/log.h"
 #include "feature/DatumLineFeature.h"
@@ -306,7 +306,7 @@ namespace MOON
 		// ------------------------------------------------------------------- colour
 		/** Reads the colour a feature's faces are drawn with.
 		 *
-		 * It is the shape's own appearance (CTopoShape::GetColor), which is what a
+		 * It is the shape's own appearance (TopoShapeView::GetColor), which is what a
 		 * feature is told apart by - not a material: the colour is applied to the
 		 * material the feature already has, and a document never carries materials
 		 * (they belong to the renderer). White and opaque is what every shape is made
@@ -1715,7 +1715,7 @@ namespace MOON
 				return false;
 			}
 			// A colour the file carries is put back on the shape, which lands it on the
-			// material the feature was made with (see CTopoShape::SetColor).
+			// material the feature was made with (see TopoShapeView::SetColor).
 			readColor(*node, *feature);
 			baseIndices.push_back(getInt(*node, "base", -1));
 			profileIndices.push_back(getInt(*node, "profile", -1));

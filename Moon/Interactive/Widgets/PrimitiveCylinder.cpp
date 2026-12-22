@@ -3,7 +3,7 @@
 
 #include "Interactive/MathUtil/MathUtil.h"
 
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "feature/Feature.h"
 #include "feature/FeatureOps.h"
 #include "TopoShape.h"
@@ -38,7 +38,7 @@ namespace MOON {
 		TopoDS_Shape ResultShape = mkCylinder.Shape();
 	
 		Feature* topoActor = FeatureOps::Create("Feature3D", "CylinderFearture", "Cylinder", 0);
-		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
+		Part::TopoShape& topo = topoActor->GetPendingShape();
 
 		topo.setShape(ResultShape,false);
 		Eigen::Matrix4f mat1 = Coord3( Eigen::Vector3f(0,0,-1)*height * 0.5, Eigen::Matrix3f::Identity(), { 1,1,1 });

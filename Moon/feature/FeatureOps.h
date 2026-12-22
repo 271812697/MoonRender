@@ -44,7 +44,7 @@ namespace Part
 
 namespace Core::ECS::Components
 {
-	class CTopoShape;
+	class TopoShapeView;
 }
 
 namespace MOON
@@ -396,9 +396,10 @@ namespace MOON
 		Maths::FMatrix4 FeatureLocalMatrix(Feature const& p_feature);
 
 		// ---- and the shape and the name ------------------------------------------------
-		/** The feature's shape. The Part::TopoShape belongs to the Feature itself; the
-		 * presentation layer reads it through the FeatureManager relation. */
-		Part::TopoShape& FeatureShape(Feature& p_feature);
+		/** The feature's committed shape, read from its entity's CTopoShape row in
+		 * TopoShapeManager. For a detached feature without an entity the pending scratch is
+		 * returned as a construction fallback. The returned reference is read-only. */
+		Part::TopoShape const& FeatureShape(Feature const& p_feature);
 		/// The feature's editor-facing name and tag (mirrored to its entity's info row).
 		std::string FeatureName(Feature const& p_feature);
 		std::string FeatureTag(Feature const& p_feature);
@@ -406,12 +407,13 @@ namespace MOON
 		 * entity's Ecs::EntityInfoManager row (what the tree shows and a document saves). */
 		void SetFeatureName(Feature& p_feature, const std::string& p_name);
 		void SetFeatureTag(Feature& p_feature, const std::string& p_tag);
-		/** The external presentation handle of the feature's entity (the CTopoShape that
-		 * draws and picks it), or nullptr when it has none. */
-		Core::ECS::Components::CTopoShape* FeatureShapeHandle(Feature const& p_feature);
-		/** Asks the external presentation layer to rebuild the meshes of the feature's shape
-		 * now. Does nothing when the entity has no presentation handle. */
-		void RefreshShapeDisplay(Feature const& p_feature);
+		/** The presentation view of the feature's entity (the TopoShapeView that draws and
+		 * picks from TopoShapeManager), or nullptr when it has none. */
+		Core::ECS::Components::TopoShapeView* FeatureShapeHandle(Feature const& p_feature);
+		/** Commits a pending result to the entity's CTopoShape, then asks the presentation
+		 * layer to rebuild its view now. This is the explicit display refresh used by task
+		 * panels after execute(); makeDone() already commits on its own. */
+		void RefreshShapeDisplay(Feature& p_feature);
 		/// The feature's world-space origin, and its world axes (0 forward, 1 up, 2 right).
 		Maths::FVector3 FeatureWorldPosition(Feature const& p_feature);
 		Maths::FVector3 FeatureWorldAxis(Feature const& p_feature, int p_axis);

@@ -1,6 +1,6 @@
 #include "feature/SubShapeRef.h"
 #include "feature/Feature.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "TopoShape.h"
 #include "IndexedName.h"
 #include "MappedName.h"

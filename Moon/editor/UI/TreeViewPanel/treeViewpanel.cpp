@@ -1,5 +1,6 @@
 #pragma once
 #include "treeViewpanel.h"
+#include "core/EcsContext.h"
 #include "core/FeatureEntity.h"
 #include "core/component/TopoShapePresentation.h"
 #include "toolInterface/GeneratedMeshPresentation.h"
@@ -570,6 +571,9 @@ namespace MOON {
 				GetService(Editor::Core::Context).engine, *scene, entity);
 			if (hasPresentation) {
 				TopoShapePresentation::Instance().Release(entity);
+				// Persistent non-feature shape entities live only in TopoShapeManager; deleting
+				// them from the tree must drop that Moon-side row as well.
+				EcsContext::Instance().GetTopoShapeManager().Remove(entity);
 			}
 		}
 		refreshSelectionAfterRemoval();

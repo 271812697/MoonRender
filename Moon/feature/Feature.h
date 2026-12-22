@@ -3,12 +3,12 @@
 // The feature class hierarchy.
 //
 // A feature is the model of one modelling step: its parameters, the links to the features it
-// is built from, the sub-shape references and the Part::TopoShape it produced all live here.
-// It knows nothing about entities, scenes, rendering or picking: the ECS relates an entity to
-// its feature through FeatureManager (feature/FeatureManager.h), and the presentation layer
-// (core/component/TopoShapePresentation.h) discretizes the feature's shape and owns the
-// topology entities. That keeps the feature system independent of the way the editor stores
-// and draws entities.
+// is built from, its sub-shape references and the recompute/preview scratch shapes live here.
+// The committed Part::TopoShape is NOT a feature member: makeDone() hands the pending result
+// to the entity's CTopoShape row in TopoShapeManager (through the external FeatureEntity
+// bridge). FeatureManager relates an entity to its Feature; presentation reads only
+// TopoShapeManager, so it can draw feature, direct-modelling, cleanup and preview shapes by
+// exactly the same path.
 //
 // The name/tag and the pose cache are plain model values here. They are filled and kept in
 // step with the entity's rows by the external bridge (core/FeatureEntity.h), never by reading
@@ -107,16 +107,17 @@ namespace MOON
 		const FeatureBody* getBody() const { return m_body; }
 		void forgetBody();
 
-		// ---- the shape ---------------------------------------------------------------
-		// The feature owns its Part::TopoShape. execute() may rewrite it as often as a task
-		// panel drags its parameters; makeDone() is the commit point and bumps the revision,
-		// which is how the external presentation layer notices that the displayed mesh is
-		// stale. MarkShapeChanged() lets a caller that writes the shape directly commit it.
-		Part::TopoShape& GetTopoShape() { return m_topoShape; }
-		Part::TopoShape const& GetTopoShape() const { return m_topoShape; }
-		void setTopoShape(Part::TopoShape shape);
-		void MarkShapeChanged() noexcept { ++m_shapeRevision; }
-		std::uint64_t ShapeRevision() const noexcept { return m_shapeRevision; }
+		// ---- recompute scratch and preview -----------------------------------------
+		// execute() writes the candidate result to the pending scratch via setResultShape()
+		// (or GetPendingShape()). makeDone() refines it and commits it to TopoShapeManager,
+		// after which the scratch is cleared. getPreviewShape() is the optional tool overlay
+		// shown by task panels; it is never the entity's committed shape.
+		Part::TopoShape& GetPendingShape() noexcept { m_hasPendingShape = true; return m_pendingShape; }
+		Part::TopoShape const& GetPendingShape() const noexcept { return m_pendingShape; }
+		bool HasPendingShape() const noexcept { return m_hasPendingShape; }
+		void SetPendingShape(Part::TopoShape shape);
+		void ClearPendingShape();
+		void setResultShape(Part::TopoShape p_shape);
 
 		Part::TopoShape getWorldTopoShape();
 		static void applyWorldTransform(Feature& p_feature, Part::TopoShape& p_shape);
@@ -126,7 +127,6 @@ namespace MOON
 		Part::TopoShape getBaseTopoEdgeShape();
 		std::vector<Part::TopoShape> getBaseTopoEdgeShapes();
 		Part::TopoShape& getPreviewShape();
-		void setResultShape(Part::TopoShape p_shape);
 
 		virtual bool isRefineActive() const { return true; }
 		void refineResultShape();
@@ -134,9 +134,10 @@ namespace MOON
 		SketcherObj* findBaseSketch();
 		virtual Part::TopoShape getToolShape();
 		virtual bool isToolSubtractive() const { return false; }
-		/** Commits a computed result: refines the shape and rebuilds what depends on it.
-		 * Display discretization is not part of it - the external presentation layer picks
-		 * the new shape up from ShapeRevision(). */
+		/** Commits a computed result: refines the pending scratch, hands it to the entity's
+		 * CTopoShape in TopoShapeManager and rebuilds the dependent features. Display
+		 * discretization is not part of it - TopoShapeView picks up the new CTopoShape
+		 * revision. */
 		void makeDone();
 
 		/** The feature's pose cache, filled by the external bridge. */
@@ -153,9 +154,11 @@ namespace MOON
 	private:
 		std::string m_name;
 		std::string m_tag;
-		Part::TopoShape m_topoShape;
+		/// Recompute scratch only. Cleared after a successful commit; never displayed directly.
+		Part::TopoShape m_pendingShape;
+		bool m_hasPendingShape = false;
+		/// Optional tool/preview shape shown by task panels, never an entity's committed shape.
 		Part::TopoShape m_previewShape;
-		std::uint64_t m_shapeRevision = 0;
 	};
 
 	class Feature3D : public Feature

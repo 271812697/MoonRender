@@ -1,5 +1,6 @@
 ﻿#include "feature/Feature.h"
 
+#include "core/FeatureEntity.h"
 #include "core/log.h"
 #include "feature/FeatureBaseProfile.h"
 #include "feature/FeatureBody.h"
@@ -60,14 +61,32 @@ namespace MOON
 		return true;
 	}
 
-	void Feature::setTopoShape(Part::TopoShape shape)
+	void Feature::SetPendingShape(Part::TopoShape shape)
 	{
-		m_topoShape = std::move(shape);
+		m_pendingShape = std::move(shape);
+		m_hasPendingShape = true;
+	}
+
+	void Feature::ClearPendingShape()
+	{
+		m_pendingShape = Part::TopoShape();
+		m_hasPendingShape = false;
 	}
 
 	Part::TopoShape Feature::getWorldTopoShape()
 	{
-		Part::TopoShape shape = GetTopoShape();
+		// The committed shape of an attached feature lives in its entity's CTopoShape row,
+		// never in the feature. Only a feature with no entity to own a row falls back to its
+		// pending scratch (useful for detached/headless construction).
+		Part::TopoShape shape;
+		if (Part::TopoShape const* committed = FeatureEntity::FindShape(*this))
+		{
+			shape = *committed;
+		}
+		else
+		{
+			shape = m_pendingShape;
+		}
 		if (shape.isNull())
 		{
 			return shape;
@@ -128,12 +147,17 @@ namespace MOON
 				"recompute is free to move",
 				GetName());
 		}
-		m_topoShape = std::move(p_shape);
+		m_pendingShape = std::move(p_shape);
+		m_hasPendingShape = true;
 	}
 
 	void Feature::refineResultShape()
 	{
-		Part::TopoShape& shape = GetTopoShape();
+		if (!m_hasPendingShape)
+		{
+			return;
+		}
+		Part::TopoShape& shape = m_pendingShape;
 		if (!isRefineActive() || shape.isNull())
 		{
 			return;
@@ -235,14 +259,15 @@ namespace MOON
 
 	void Feature::makeDone()
 	{
-		// The commit point of a feature's result: the shape is refined and the features built
-		// on top of it are rebuilt. Tessellation, topology entities and picking belong to the
-		// external presentation layer, which notices the new shape through ShapeRevision().
+		// The commit point of a feature's result: the pending scratch is refined and handed to
+		// the entity's CTopoShape row in TopoShapeManager, then the features built on top of it
+		// are rebuilt. Tessellation and picking belong to the presentation layer, which only
+		// watches the CTopoShape revision.
 		refineResultShape();
-		// This is the commit point the presentation layer watches: a task panel calls
-		// execute() on every mouse move (preview), and only makeDone() means the result is
-		// committed and the displayed mesh should follow the feature's shape.
-		MarkShapeChanged();
+		if (m_hasPendingShape)
+		{
+			FeatureEntity::CommitPendingShape(*this);
+		}
 		if (m_body != nullptr)
 		{
 			m_body->populateFeature(this);
@@ -251,18 +276,28 @@ namespace MOON
 
 	Part::TopoShape Feature3D::getToolShape()
 	{
-		return GetTopoShape();
+		// The finished result of a standalone/imported feature is its committed CTopoShape.
+		// Only while detached (or before its first commit) is the pending scratch the answer.
+		// Do not use the non-const GetPendingShape() here: reading this as a tool must not mark
+		// an empty scratch as a new result to commit.
+		if (Part::TopoShape const* committed = FeatureEntity::FindShape(*this))
+		{
+			return *committed;
+		}
+		return static_cast<Feature const&>(*this).GetPendingShape();
 	}
 
 	bool Feature3D::execute()
 	{
-		if (m_sourcePath.empty() || !GetTopoShape().isNull())
+		Part::TopoShape const* const committed = FeatureEntity::FindShape(*this);
+		if (m_sourcePath.empty() || HasPendingShape()
+			|| (committed != nullptr && !committed->isNull()))
 		{
 			return true;
 		}
 		try
 		{
-			GetTopoShape().importStep(m_sourcePath.c_str());
+			GetPendingShape().importStep(m_sourcePath.c_str());
 		}
 		catch (Base::Exception& e)
 		{

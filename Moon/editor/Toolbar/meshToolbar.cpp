@@ -7,7 +7,7 @@
 #include "editor/UI/TaskPanel/TaskViewWidget.h"
 #include "core/SelectionManager.h"
 #include "core/ViewTool.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "feature/Feature.h"
 #include "feature/FeatureBody.h"
 #include "feature/FeatureOps.h"
@@ -66,8 +66,8 @@ namespace MOON
 		}
 
 		/** Resolves "Face_3" / "Edge_2" / "Solid_0" against the owning feature's WORLD shape
-		 * (the same transform the viewport shows). Falls back to the presentation handle for
-		 * loose shapes that have no feature. */
+		 * (the same transform the viewport shows). Falls back to the shape reader's direct
+		 * CTopoShape row for entities that have no feature. */
 		TopoDS_Shape ResolveSubShape(
 			::Ecs::Scene& p_scene,
 			::Ecs::Entity p_entity,

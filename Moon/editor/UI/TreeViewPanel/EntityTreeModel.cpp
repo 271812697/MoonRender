@@ -2,7 +2,7 @@
 #include "editor/Language.h"
 #include "editor/Theme.h"
 #include "Core/Global/ServiceLocator.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "Ecs/Scene.h"
 #include "renderer/Context.h"
 #include "treeViewpanel.h"

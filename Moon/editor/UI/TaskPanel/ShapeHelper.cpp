@@ -1,8 +1,9 @@
 ﻿#include "editor/UI/TaskPanel/ShapeHelper.h"
 #include "editor/UI/TreeViewPanel/treesync.h"
 #include "TopoShape.h"
+#include "core/EcsContext.h"
 #include "core/FeatureEntity.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "core/component/TopoShapePresentation.h"
 #include <Core/Engine.h>
 #include <Core/SceneSystem/SceneUtils.h>
@@ -152,20 +153,23 @@ namespace MOON {
 					if (!stale.isNull()) {
 						Core::SceneSystem::DestroyEntityTree(engine, *scene, stale);
 						TopoShapePresentation::Instance().Release(stale);
+						EcsContext::Instance().GetTopoShapeManager().Remove(stale);
 					}
 					mInternal->m_previewEntity =
 						engine.CreateEntity("TopoShapePreview", "TopoShape");
 					scene->AddEntity(mInternal->m_previewEntity);
 				}
+				// Preview shapes use a transient entity's CTopoShape row, never the feature
+				// entity's committed row and never a second shape owned by the view.
+				EcsContext::Instance().GetTopoShapeManager().Attach(
+					mInternal->m_previewEntity, mInternal->m_previewShape);
 				auto* topoComp = MOON::TopoShapePresentation::Instance().Ensure(
 					engine, *scene, mInternal->m_previewEntity, "TopoShapePreview");
 				if (topoComp == nullptr) {
 					CORE_ERROR("[ShapeHelper] the preview shape could not be made");
 					return;
 				}
-				Part::TopoShape& topo = topoComp->GetTopoShape();
-				topo.setShape(mInternal->m_previewShape);
-				topoComp->discretizationShape();
+				topoComp->SyncShape();
 				::Ecs::Entity const previewFaces =
 					::Ecs::ChildEntityByName(*scene, mInternal->m_previewEntity, "AllFaces");
 				::Rendering::Data::MaterialInstance* tempMat
@@ -237,7 +241,8 @@ namespace MOON {
 			}
 			mInternal->rolledBack = false;
 			feature->makeDone();
-			// The external presentation layer rebuilds the mesh from the feature's shape.
+			// makeDone() committed the pending result to TopoShapeManager; the presentation
+			// layer rebuilds its view from that entity's CTopoShape row.
 			FeatureEntity::RefreshPresentation(*feature);
 			//clear preview
 			const ::Ecs::Entity preview = scene->FindEntityByName("TopoShapePreview");
@@ -246,6 +251,7 @@ namespace MOON {
 				Core::SceneSystem::DestroyEntityTree(
 					GetService(Editor::Core::Context).engine, *scene, preview);
 				TopoShapePresentation::Instance().Release(preview);
+				EcsContext::Instance().GetTopoShapeManager().Remove(preview);
 			}
 		}
 	}
@@ -276,6 +282,7 @@ namespace MOON {
 			Core::SceneSystem::DestroyEntityTree(
 				GetService(Editor::Core::Context).engine, *scene, preShape);
 			TopoShapePresentation::Instance().Release(preShape);
+			EcsContext::Instance().GetTopoShapeManager().Remove(preShape);
 		}
 	}
 	void ShapeHelper::rollBackToBase()

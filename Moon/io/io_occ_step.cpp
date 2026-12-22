@@ -4,7 +4,7 @@
 #include "feature/Feature.h"
 #include "feature/FeatureOps.h"
 #include <Ecs/RenderableOps.h>
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "core/JobSystem.h"
 #include "io_occ_step.h"
 #include <Core/Engine.h>
@@ -139,8 +139,9 @@ namespace MOON {
         void ReadSTEP(const char* filePath, Core::Engine& engine, Ecs::Scene* scene) {
             (void)engine;
             (void)scene;
-            // The feature owns the shape; the external bridge creates its entity and the
-            // presentation handle. The shape itself is read on the job thread into the feature.
+            // The feature carries the pending result; the external bridge creates its entity
+            // and TopoShapeManager row. The file is read into the feature's scratch on the job
+            // thread and makeDone() commits it to the entity's CTopoShape.
             Feature* feature = MOON::FeatureOps::Create("Feature3D", "Feature", "Feature", 0);
             Feature3D* topoActor = dynamic_cast<Feature3D*>(feature);
             if (topoActor == nullptr) {
@@ -157,7 +158,7 @@ namespace MOON {
                 ZoneScopedN("ReadSTEP");
                 Part::TopoShape shape;
                 shape.importStep(path.c_str());
-                topoActor->setTopoShape(std::move(shape));
+                topoActor->SetPendingShape(std::move(shape));
                 topoActor->makeDone();
 		    };
 	        MOON::System::JobSystem::Execute(ctx,lamda);

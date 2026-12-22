@@ -2,7 +2,7 @@
 #include "Interactive/Im3DRenderer.h"
 
 #include "Interactive/MathUtil/MathUtil.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "feature/Feature.h"
 #include "feature/FeatureOps.h"
 #include "TopoShape.h"
@@ -32,7 +32,7 @@ namespace MOON {
 		TopoDS_Shape ResultShape = mkSphere.Shape();
 	
 		Feature* topoActor = FeatureOps::Create("Feature3D", "SphereFeature", "Sphere", 0);
-		Part::TopoShape& topo = FeatureOps::FeatureShape(*topoActor);
+		Part::TopoShape& topo = topoActor->GetPendingShape();
 
 		topo.setShape(ResultShape,false);
 

@@ -10,7 +10,7 @@
 #include <Core/Rendering/PostProcess/TonemappingEffect.h>
 #include <Core/Rendering/PostProcess/FXAAEffect.h>
 #include "core/FeatureEntity.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "Core/Resources/MaterialAsset.h"
 #include <Rendering/Data/Material.h>
 #include <Core/ResourceManagement/MaterialManager.h>
@@ -190,7 +190,7 @@ namespace MOON {
 			: EntityPropertyComponent(p_entity, QStringLiteral("TopoShape"))
 			, m_shape(MOON::TopoShapeHandleOf(p_scene, p_entity)) {
 			// The colour of the shape itself - the u_Albedo of the AllFaces material of
-			// this actor (see CTopoShape::SetColor) - which is what a feature is told
+			// this actor (see TopoShapeView::SetColor) - which is what a feature is told
 			// apart by. The material panel below an anchor edits the same uniform.
 			mProperties.push_back(new ColorPickerProperty("Color", this));
 			mProperties.push_back(new EnumProperty("HighLight Mode", this));
@@ -201,7 +201,7 @@ namespace MOON {
 
 		}
 		virtual QVariant getPropertyValue(const QString& propertyName)override {
-			Core::ECS::Components::CTopoShape* comp = m_shape;
+			Core::ECS::Components::TopoShapeView* comp = m_shape;
 			if (comp == nullptr) {
 				return QVariant();
 			}
@@ -225,7 +225,7 @@ namespace MOON {
 			return QVariant();
 		}
 		virtual void setPropertyValue(const QString& propertyName, const QVariant& value)override {
-			Core::ECS::Components::CTopoShape* comp = m_shape;
+			Core::ECS::Components::TopoShapeView* comp = m_shape;
 			if (comp == nullptr) {
 				return;
 			}
@@ -252,7 +252,7 @@ namespace MOON {
          	}
 		}
 	private:
-		Core::ECS::Components::CTopoShape* m_shape = nullptr;
+		Core::ECS::Components::TopoShapeView* m_shape = nullptr;
 	};
 	/** The post process stack section of the actor inspector.
 	 *

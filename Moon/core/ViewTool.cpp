@@ -4,7 +4,8 @@
 #include <Core/Engine.h>
 #include "Core/Global/ServiceLocator.h"
 #include "renderer/Context.h"
-#include "core/component/CTopoShape.h"
+#include "core/EcsContext.h"
+#include "core/component/TopoShapeView.h"
 #include "core/component/TopoShapePresentation.h"
 #include "renderer/SceneView.h"
 #include "feature/Feature.h"
@@ -154,9 +155,9 @@ namespace MOON {
 		Core::Engine& engine = GetService(Editor::Core::Context).engine;
 		::Ecs::Entity const entity = engine.CreateEntity(entityName, "TopoShape");
 		scene->AddEntity(entity);
+		EcsContext::Instance().GetTopoShapeManager().Attach(entity, topoShape);
 		if (auto* handle = MOON::TopoShapePresentation::Instance().Ensure(engine, *scene, entity, entityName)) {
-			handle->GetTopoShape() = topoShape;
-			handle->discretizationShape();
+			handle->SyncShape();
 		}
 		return entity;
 	}

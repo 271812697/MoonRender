@@ -35,6 +35,40 @@ namespace MOON
 			return EcsContext::Instance().GetFeatureManager().Find(p_entity);
 		}
 
+		Part::TopoShape const* FindShape(Feature const& p_feature)
+		{
+			::Ecs::Entity const entity = EntityOf(p_feature);
+			if (entity.isNull())
+			{
+				return nullptr;
+			}
+			CTopoShape const* const component
+				= EcsContext::Instance().GetTopoShapeManager().Find(entity);
+			return component != nullptr ? &component->GetTopoShape() : nullptr;
+		}
+
+		void CommitPendingShape(Feature& p_feature)
+		{
+			if (!p_feature.HasPendingShape())
+			{
+				return;
+			}
+			::Ecs::Entity const entity = EntityOf(p_feature);
+			if (entity.isNull())
+			{
+				// No entity means no CTopoShape row can own the committed shape. The pending
+				// scratch stays available for detached construction until it gets an entity.
+				return;
+			}
+			CTopoShape* const component
+				= EcsContext::Instance().GetTopoShapeManager().Attach(
+					entity, p_feature.GetPendingShape());
+			if (component != nullptr)
+			{
+				p_feature.ClearPendingShape();
+			}
+		}
+
 		Ecs::Scene* CurrentScene()
 		{
 			if (!Core::Global::ServiceLocator::IsProvided<Editor::Core::Context>())
@@ -67,6 +101,17 @@ namespace MOON
 				= engine.CreateEntity(p_feature.GetName(), p_feature.GetTag());
 			scene->AddEntity(entity);
 			EcsContext::Instance().GetFeatureManager().Attach(entity, &p_feature);
+			// The shape row exists before the view: presentation and the tree may ask for the
+			// shape as soon as the entity is visible. A feature starts with an empty shape.
+			TopoShapeManager& shapes = EcsContext::Instance().GetTopoShapeManager();
+			shapes.Attach(entity);
+			if (p_feature.HasPendingShape())
+			{
+				// A feature computed while detached already has its pending result; adopting it
+				// into the new row keeps that work instead of silently dropping it.
+				shapes.Attach(entity, p_feature.GetPendingShape());
+				p_feature.ClearPendingShape();
+			}
 
 			if (FeatureBody* body = p_feature.getBody())
 			{
@@ -103,6 +148,7 @@ namespace MOON
 			// Moon-side ownership is outside the ECS managers: the feature deletion path
 			// releases the presentation handle and the manager row explicitly.
 			TopoShapePresentation::Instance().Release(entity);
+			EcsContext::Instance().GetTopoShapeManager().Remove(entity);
 			EcsContext::Instance().GetFeatureManager().Detach(entity);
 		}
 

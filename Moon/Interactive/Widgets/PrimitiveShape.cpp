@@ -12,7 +12,7 @@
 #include "renderer/SceneView.h"
 #include <Ecs/RenderableOps.h>
 #include <Ecs/MaterialOps.h>
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "TopoShape.h"
 
 #include <BRepPrimAPI_MakeBox.hxx>

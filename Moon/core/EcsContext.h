@@ -8,10 +8,11 @@
 // Part: same role, same lifetime (the process), and reached the same way.
 //
 // What is mounted here today:
-//   FeatureManager - the Feature* of one entity. It is the only ECS-side row the feature system
-//                    has: an entity that owns a Feature is an entity that owns a TopoShape. The
-//                    TopoShape itself lives on the Feature; presentation (discretization,
-//                    render anchors, picking) lives in core/component/TopoShapePresentation.h.
+//   FeatureManager   - the Feature* of one entity (an optional parametric-model relation).
+//   TopoShapeManager - the CTopoShape of one entity (the committed TopoShape and its revision).
+//                      It is independent from FeatureManager: feature results, direct edits,
+//                      imports and previews all commit into this row. Presentation reads only
+//                      this manager (core/component/TopoShapePresentation.h).
 //
 // It is a function-local singleton rather than a service: it is touched while a scene is being
 // created, which can happen before the editor has finished building its services, and a lazy
@@ -20,6 +21,7 @@
 // scene.
 
 #include "feature/FeatureManager.h"
+#include "core/component/TopoShapeManager.h"
 
 #include <Ecs/Entity.h>
 
@@ -35,11 +37,14 @@ namespace MOON
 
 		FeatureManager& GetFeatureManager() noexcept { return m_featureManager; }
 		FeatureManager const& GetFeatureManager() const noexcept { return m_featureManager; }
+		TopoShapeManager& GetTopoShapeManager() noexcept { return m_topoShapeManager; }
+		TopoShapeManager const& GetTopoShapeManager() const noexcept { return m_topoShapeManager; }
 
 	private:
 		EcsContext() = default;
 
 		FeatureManager m_featureManager;
+		TopoShapeManager m_topoShapeManager;
 	};
 }
 

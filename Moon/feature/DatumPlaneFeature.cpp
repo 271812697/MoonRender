@@ -434,7 +434,7 @@ namespace MOON
 			// A datum has nothing below it to be named after, so - like the datum
 			// line - it hands on a bare shape and skips setResultShape(), which would
 			// warn about the missing element map on every recompute.
-			GetTopoShape().setShape(face);
+			GetPendingShape().setShape(face);
 			getPreviewShape().setShape(face);
 
 			origin = planeOrigin;

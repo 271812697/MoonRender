@@ -2,10 +2,10 @@
 
 // The presentation/picking state of one topology shape.
 //
-// The shape itself belongs to the Feature (feature/Feature.h): this is only what the external
-// presentation layer (CTopoShape) builds from it - the batched face/edge/vertex meshes, the
-// topology leaf entities, the highlight/selection state and the per-face colour table. It is
-// owned by CTopoShape; nothing here is an ECS component row.
+// The committed shape itself is owned by MOON::CTopoShape in TopoShapeManager. This is only
+// what the presentation layer (TopoShapeView) derives from that row - the batched
+// face/edge/vertex meshes, the topology leaf entities, the highlight/selection state and the
+// per-face colour table. It is owned by TopoShapeView; nothing here is an ECS component row.
 
 #include <Ecs/Entity.h>               // ::Ecs::Entity (the topology leaves are entities)
 #include <Rendering/Resources/Mesh.h> // Rendering::Resources::Mesh
@@ -44,7 +44,7 @@ namespace Part
 	{
 		Core::ECS::Components::HighLightOption highOption;
 		/** What GetColor() answers while there is no material to read the colour back from;
-		 * SetColor() keeps it up to date (see CTopoShape::ApplyColor). The default used to be
+		 * SetColor() keeps it up to date (see TopoShapeView::ApplyColor). The default used to be
 		 * FilamentPBR's #b8b8b8 (Qt-Filament's MaterialPreview default), which reads as a mid
 		 * grey under the viewport's rig, and then plain white, which reads as a warm-neutral
 		 * light grey - both miss the cool cast a CAD body has in the reference viewports.
@@ -113,7 +113,7 @@ namespace Part
 		std::vector<Eigen::Vector3f> hoverLineSeg;
 		std::vector<std::vector<Eigen::Vector3f>> selectLineSeg;
 		// The face colour table and the overrides the hover/selection put on it (see
-		// CTopoShape::SetDomainColors).
+		// TopoShapeView::SetDomainColors).
 		std::vector<Maths::FVector4> domainColors;
 		std::vector<int> domainCandidates;
 		Maths::FVector4 domainCandidateColor{ 1.0f, 0.510f, 0.0f, 1.0f };

@@ -1,6 +1,6 @@
 ﻿#include "core/component/TopoShapePresentation.h"
 
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "core/component/TopoRenderAnchor.h"
 
 #include <Core/Engine.h>
@@ -14,7 +14,7 @@ namespace MOON
 		return presentation;
 	}
 
-	Core::ECS::Components::CTopoShape* TopoShapePresentation::Ensure(
+	Core::ECS::Components::TopoShapeView* TopoShapePresentation::Ensure(
 		Core::Engine& p_engine,
 		Ecs::Scene& p_scene,
 		::Ecs::Entity p_entity,
@@ -29,11 +29,11 @@ namespace MOON
 			return it->second.get();
 		}
 
-		// The handle is inserted before the render anchors are made: making them applies the
-		// shape's colour, which asks for the handle of the entity.
-		auto handle = std::make_unique<Core::ECS::Components::CTopoShape>(
+		// The view is inserted before the render anchors are made: making them applies the
+		// shape's colour, which asks for the view of the entity.
+		auto handle = std::make_unique<Core::ECS::Components::TopoShapeView>(
 			p_entity, &p_engine, &p_scene);
-		Core::ECS::Components::CTopoShape* raw = handle.get();
+		Core::ECS::Components::TopoShapeView* raw = handle.get();
 		m_handles[p_entity] = std::move(handle);
 		raw->OnStart();
 		TopoRenderAnchor::EnsureForEntity(p_engine, p_scene, p_entity, p_name);
@@ -41,7 +41,7 @@ namespace MOON
 		return raw;
 	}
 
-	Core::ECS::Components::CTopoShape* TopoShapePresentation::Find(::Ecs::Entity p_entity) const
+	Core::ECS::Components::TopoShapeView* TopoShapePresentation::Find(::Ecs::Entity p_entity) const
 	{
 		auto it = m_handles.find(p_entity);
 		return it != m_handles.end() ? it->second.get() : nullptr;
@@ -63,8 +63,12 @@ namespace MOON
 	{
 		if (auto* handle = Find(p_entity))
 		{
-			handle->SyncShape();
-			handle->discretizationShape();
+			// SyncShape() rebuilds when the CTopoShape revision changed; an explicit refresh of
+			// the same shape still rebuilds once for callers that edit presentation state.
+			if (!handle->SyncShape())
+			{
+				handle->discretizationShape();
+			}
 		}
 	}
 
@@ -80,7 +84,7 @@ namespace MOON
 		}
 		for (const ::Ecs::Entity entity : entities)
 		{
-			Core::ECS::Components::CTopoShape* handle = Find(entity);
+			Core::ECS::Components::TopoShapeView* handle = Find(entity);
 			if (handle == nullptr)
 			{
 				continue;
@@ -93,7 +97,7 @@ namespace MOON
 
 namespace MOON
 {
-	Core::ECS::Components::CTopoShape* TopoShapeHandleOf(
+	Core::ECS::Components::TopoShapeView* TopoShapeHandleOf(
 		Ecs::Scene& p_scene, ::Ecs::Entity p_entity)
 	{
 		(void)p_scene;

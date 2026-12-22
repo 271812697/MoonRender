@@ -116,7 +116,7 @@ namespace Core::SceneSystem
 			return false;
 		}
 	}
-	// Same pastel palette as CTopoShape::DomainColorForSolid, keyed by the
+	// Same pastel palette as TopoShapeView::DomainColorForSolid, keyed by the
 	// per-vertex domain index (domainId.x) so each solid gets a distinct color.
 	Maths::FVector3 DomainHsvToRgb(float p_hue, float p_saturation, float p_value)
 	{
@@ -485,7 +485,7 @@ namespace Core::SceneSystem
 			// gives the path tracer the same per-solid coloring as the raster view.
 			std::vector<Maths::FVector4> meshDomainPalette;
 			// The mesh instance's entity is the face mesh owner (e.g. the "AllFaces"
-			// child of a CTopoShape); its material carries the per-domain solid
+			// child of a TopoShapeView); its material carries the per-domain solid
 			// palette. Walk up to the parent if the entity itself has no material.
 			for (auto& inst : triMeshInstances)
 			{
@@ -1067,7 +1067,7 @@ namespace Core::SceneSystem
 		// already broken: its root BVH was never built (its BuildBvh only kept an offset
 		// table), so the walk started from a null node. Nothing calls this today; the entry
 		// point stays and answers "no hit" until edge picking is written against the new
-		// layer (the line ranges live in CTopoShape now).
+		// layer (the line ranges live in TopoShapeView now).
 		(void)viewPortMatrix;
 		(void)x;
 		(void)y;

@@ -9,7 +9,7 @@
 #include "Core/Global/ServiceLocator.h"
 #include "core/log.h"
 #include "core/SelectionManager.h"
-#include "core/component/CTopoShape.h"
+#include "core/component/TopoShapeView.h"
 #include "Sketcher/SketcherObjManager.h"
 #include "Sketcher/SketcherObj.h"
 #include <QtWidgets/QFileDialog>
