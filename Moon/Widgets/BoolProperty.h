@@ -12,7 +12,7 @@ namespace MOON {
 		BoolProperty(
 			const QString& n,
 			PropertyComponent* comp,
-			Style style = Style::Slider
+			Style style = Style::InviwoRect
 		);
 		~BoolProperty();
 		virtual PropertyQtWidget* createEditorWidget(QWidget* parent = nullptr)override;

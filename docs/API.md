@@ -4,6 +4,8 @@
 > 本文覆盖四个 CMake 目标：`Moon`（Qt 应用）、`MoonRender`（渲染静态库）、`MoonGeometry`（OCC 几何静态库）、`MoonTracer`（路径追踪渲染器）。
 >
 > **状态（2026-12-08，ECS 重写完成）**：`Actor` 与组件层（`AComponent`/`ComponentStore`/`ComponentRegistry`）已删除，编辑器只剩 entity + manager 行（`docs/FeatureRebuild.md` §4d.15）。§2.1、§2.2、§5.5–§5.7、§6、§7.1 已按新模型更新；别的章节若还提到 "Actor/组件"，以 `docs/FeatureRebuild.md` 为准。
+>
+> 当前架构与完成度速览（分层、Entity/Instance/行、生命周期、8+11 个 manager、已知缺口）见 `docs/ECS现状.md`。
 
 ---
 

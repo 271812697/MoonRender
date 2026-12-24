@@ -13,6 +13,7 @@
 #include "core/ViewTool.h"
 #include "core/log.h"
 #include "feature/Feature.h"
+#include "feature/SketcherFeature.h"
 #include "feature/FeatureOps.h"
 #include "feature/FeatureBody.h"
 #include "Sketcher/SketcherObjManager.h"
@@ -160,9 +161,18 @@ namespace MOON
 		std::vector<std::string> subValues;
 		if (ViewTool::getSelectedBasedFeature(baseFeature, subValues) && baseFeature != nullptr)
 		{
-			feature->setBaseFeature(baseFeature);
-			feature->setSubValues(subValues);
-			faceShape = FeatureOps::ProfileFace(*feature);
+			if (dynamic_cast<SketcherFeature*>(baseFeature)) {
+				if ( FeatureBody::Active() != nullptr)
+				{
+					FeatureBody::Active()->setBaseFeatureFor(feature);
+					FeatureOps::SetProfile(*feature, baseFeature);
+				}
+			}
+			else
+			{
+				feature->setBaseFeature(baseFeature);
+				feature->setSubValues(subValues);
+			}
 		}
 		else
 		{
@@ -171,9 +181,9 @@ namespace MOON
 			{
 				FeatureBody::Active()->setBaseFeatureFor(feature);
 				FeatureOps::SetProfile(*feature, sketchFeature);
-				faceShape = FeatureOps::ProfileFace(*feature);
 			}
 		}
+		faceShape = FeatureOps::ProfileFace(*feature);
 		if (faceShape.isNull())
 		{
 			CORE_WARN("[PadInteraction] there is no profile to build on");
