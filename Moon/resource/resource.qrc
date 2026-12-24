@@ -169,6 +169,15 @@
         <file>icons/model32/Mesh_Volume.svg</file>
         <file>icons/model32/Mesh_Surface.svg</file>
         <file>icons/model32/Mesh_Curve.svg</file>
+        <file>icons/model32/GeometryCheck.svg</file>
+        <file>icons/topology32/Topo_Solid.svg</file>
+        <file>icons/topology32/Topo_Shell.svg</file>
+        <file>icons/topology32/Topo_Faces.svg</file>
+        <file>icons/topology32/Topo_Face.svg</file>
+        <file>icons/topology32/Topo_Edges.svg</file>
+        <file>icons/topology32/Topo_Edge.svg</file>
+        <file>icons/topology32/Topo_Vertices.svg</file>
+        <file>icons/topology32/Topo_Vertex.svg</file>
         <file>icons/constraint32/Constraint_VerticalDistance.svg</file>
         <file>icons/constraint/Constraint_DistanceX.svg</file>
         <file>icons/constraint/Constraint_VerticalDistance.svg</file>

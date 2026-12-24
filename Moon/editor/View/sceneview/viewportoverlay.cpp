@@ -1,4 +1,5 @@
-﻿#include "viewportoverlay.h"
+#include "viewportoverlay.h"
+#include "editor/View/sceneview/immediateoverlayregistry.h"
 
 #include "renderer/SceneView.h"
 #include "renderer/GizmoRenderPass.h"
@@ -78,6 +79,7 @@ namespace MOON
 				p_view.FitToFocus(p_direction);
 			};
 			ImRenderer::instance().newFrame(frameInfo);
+			ImmediateOverlayRegistry::Instance().DrawAll();
 		}
 	}
 

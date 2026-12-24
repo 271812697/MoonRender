@@ -40,6 +40,8 @@ namespace
 			{ QStringLiteral("基准"), QStringLiteral("Datum") },
 			{ QStringLiteral("变换"), QStringLiteral("Transform") },
 			{ QStringLiteral("网格划分"), QStringLiteral("Meshing") },
+			{ QStringLiteral("几何清理"), QStringLiteral("Geometry Cleanup") },
+			{ QStringLiteral("几何检查"), QStringLiteral("Inspection") },
 			// ribbon pages
 			{ QStringLiteral("草图"), QStringLiteral("Sketch") },
 			{ QStringLiteral("几何"), QStringLiteral("Geometry") },
@@ -208,6 +210,10 @@ QString MOON::Language::English(const QString& p_chinese)
 			{ QStringLiteral("Verbose log"), QStringLiteral("输出 Gmsh 日志") },
 			{ QStringLiteral("Linear"), QStringLiteral("线性") },
 			{ QStringLiteral("Quadratic"), QStringLiteral("二次") },
+			// Check Shape task panel
+			{ QStringLiteral("Check Shape"), QStringLiteral("检查形状") },
+			{ QStringLiteral("Check also geometry"), QStringLiteral("同时检查几何") },
+			{ QStringLiteral("Exact check of edge tolerances"), QStringLiteral("精确检查边容差") },
 		};
 		return dictionary;
 	}

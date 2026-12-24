@@ -1,6 +1,7 @@
 #include "EntityTreeModel.h"
 #include "editor/Language.h"
 #include "editor/Theme.h"
+#include "editor/UI/TreeViewPanel/TopologyIcons.h"
 #include "Core/Global/ServiceLocator.h"
 #include "core/component/TopoShapeView.h"
 #include "Ecs/Scene.h"
@@ -52,6 +53,21 @@ namespace MOON {
 				return {};
 			}
 			return Ecs::TagOf(*scene, p_entity);
+		}
+
+		/** Topology rows share tags (TopoGroup) and are told apart by their group name, so
+		 * ask TopologyIcons first and fall back to the regular tag icon map. */
+		QIcon IconForEntity(
+			const std::unordered_map<std::string, QIcon>& p_icons,
+			const std::string& p_tag,
+			const std::string& p_name)
+		{
+			const QIcon topologyIcon = TopologyIcons::ForTag(p_tag, p_name);
+			if (!topologyIcon.isNull()) {
+				return topologyIcon;
+			}
+			const auto it = p_icons.find(p_tag);
+			return it != p_icons.end() ? it->second : QIcon();
 		}
 
 		bool EntityIsActive(::Ecs::Entity p_entity)
@@ -129,12 +145,15 @@ namespace MOON {
 			mIconMaps["eyeClose"] = QIcon(":/entityTree/icons/pqEyeballClosed.svg");
 			
 			mIconMaps["Geomerty"] = QIcon(":/widgets/icons/Geomerty.png");
-			mIconMaps["Solid"] = QIcon(":/widgets/icons/Model.png");
-			mIconMaps["Shell"] = QIcon(":/widgets/icons/Model.png");
-			mIconMaps["TopoGroup"] = QIcon(":/widgets/icons/Model.png");
-			mIconMaps["TopoFace"] = QIcon(":/widgets/icons/Geomerty.png");
-			mIconMaps["TopoEdge"] = QIcon(":/widgets/icons/Geomerty.png");
-			mIconMaps["TopoVertex"] = QIcon(":/widgets/icons/Geomerty.png");
+			mIconMaps["Solid"] = TopologyIcons::Solid();
+			mIconMaps["Shell"] = TopologyIcons::Shell();
+			mIconMaps["TopoGroup"] = TopologyIcons::Faces();
+			mIconMaps["TopoFace"] = TopologyIcons::Face();
+			mIconMaps["TopoEdge"] = TopologyIcons::Edge();
+			mIconMaps["TopoVertex"] = TopologyIcons::Vertex();
+			mIconMaps["Faces"] = TopologyIcons::Faces();
+			mIconMaps["Edges"] = TopologyIcons::Edges();
+			mIconMaps["Vertices"] = TopologyIcons::Vertices();
 			mIconMaps["PointLight"] = QIcon(":/widgets/icons/PointLight.png");
 			mIconMaps["DirectionalLight"] = QIcon(":/widgets/icons/DirectionalLight.png");
 			mIconMaps["SkyBox"] = QIcon(":/widgets/icons/SkyBox.svg");
@@ -610,8 +629,9 @@ namespace MOON {
 				const std::string name = EntityName(current.entity);
 				const std::string tag = EntityTag(current.entity);
 				temp->setText(QString::fromStdString(name));
-				if (mInternal->mIconMaps.find(tag) != mInternal->mIconMaps.end()) {
-					temp->setIcon(mInternal->mIconMaps[tag]);
+				const QIcon icon = IconForEntity(mInternal->mIconMaps, tag, name);
+				if (!icon.isNull()) {
+					temp->setIcon(icon);
 				}
 				temp->setCheckable(true);
 				temp->setCheckState(EntityIsActive(current.entity) ? Qt::Checked : Qt::Unchecked);
@@ -804,11 +824,12 @@ namespace MOON {
 		QStandardItem* item = m_itemPool.acquire();
 
 		const std::string tag = EntityTag(entity);
-		item->setText(QString::fromStdString(EntityName(entity)));
+		const std::string name = EntityName(entity);
+		item->setText(QString::fromStdString(name));
 
-		auto it = mInternal->mIconMaps.find(tag);
-		if (it != mInternal->mIconMaps.end()) {
-			item->setIcon(it->second);
+		const QIcon icon = IconForEntity(mInternal->mIconMaps, tag, name);
+		if (!icon.isNull()) {
+			item->setIcon(icon);
 		}
 
 		item->setCheckable(true);
@@ -907,11 +928,10 @@ namespace MOON {
 
 		// 更新图标
 		const std::string tag = EntityTag(entity);
-		auto iconIt = mInternal->mIconMaps.find(tag);
-		if (iconIt != mInternal->mIconMaps.end()) {
-			if (item->icon().cacheKey() != iconIt->second.cacheKey()) {
-				item->setIcon(iconIt->second);
-			}
+		const std::string name = EntityName(entity);
+		const QIcon icon = IconForEntity(mInternal->mIconMaps, tag, name);
+		if (!icon.isNull() && item->icon().cacheKey() != icon.cacheKey()) {
+			item->setIcon(icon);
 		}
 	}
 	::Ecs::Entity EntityTreeModel::getEntityFromItem(QStandardItem* item) const

@@ -43,6 +43,17 @@ Moon 目前有的是**设计几何**：Feature 经过特征重建得到的 `Topo
 5. **确定性优先于自动修复。** 几何问题优先在 OCC 里显式处理；Gmsh 自带的 OCC 自动修复只作为最后的兜底，打开时要能报告它改了什么，不能拿它当作常规清理流程。
 6. **每次操作可回退。** 操作失败不应破坏上一个有效状态；长操作要有进度/等待状态，至少不能无响应。
 
+### 2.1 与场景/ECS 的接口边界
+
+场景用 `Entity + CTopoShape` 表示几何对象，但**几何清理算法模块不依赖这套场景表示**。
+
+- **模块归属：几何清理的接口和实现统一放在 `MoonGeomerty` 几何模块**（`Part::TopoShape` 所在的库），不新建独立的几何清理库，也不放进 `Moon/editor`、`Moon/core` 或 `toolInterface`。`Moon/editor` 中的 Ribbon/命令只作为 UI 调用方。
+- 几何清理模块的公共接口只接收、返回 `Part::TopoShape`（以及它自己的选项/结果结构）；不依赖 `Ecs::Entity`、`Ecs::Scene`、`CTopoShape`、TreeView、Editor、TaskViewWidget 等。
+- 从选择的 Entity 取 `CTopoShape::GetTopoShape()`（以及必要时的世界坐标快照）是命令层/桥接层的职责；清理模块不查询选择集，也不创建或销毁实体。
+- `CheckShape` 是只读查询：输入 `const Part::TopoShape&`，输出结构化的检查结果（是否有效、错误列表、关联子形状等）；不弹窗、不写日志 UI、不改几何。
+- 修改型操作返回新的 `Part::TopoShape`（或包含新形状和统计的结果结构），不原地改输入；分析副本、操作栈、结果写回与回退由上层负责。
+- 需要把结果绑定到场景时，由 `toolInterface` 或 editor 命令层完成 Entity/CTopoShape 的创建或更新；这一步不属于几何清理模块。
+
 ## 3. 端到端流程
 
 | 阶段 | 做什么 | 对应编号 |
@@ -162,6 +173,7 @@ G-01 分析几何副本
 | Gmsh 网格入口 | `MoonMesh/GmshMesher` 支持四面体、三角形、线段的体/面/线网格；`GmshMeshOptions` 支持全局尺寸、最小尺寸、曲率加密、阶次、2D/3D 算法、优化/平滑、日志。 |
 | 网格任务面板 | `MeshTaskDialog` 可从 Ribbon 的体网格 / 面网格 / 线网格命令打开，编辑上述参数；确定/应用生成网格。 |
 | 网格场景显示 | 网格生成后通过 `GeneratedMeshPresentation` 创建 ECS entity，挂 `Model`/`Mesh` 进 TreeView，并在视口显示；当前是运行期快照。 |
+| 几何清理入口 | Ribbon 新增顶层「几何清理」页签，页内「几何检查」分组有 `检查形状 / Check Shape` 命令：命令层从选中 Entity 的 `CTopoShape` 取 `TopoShape`，调用 `MoonGeomerty` 的 `Part::CheckShape`，提供「同时检查几何」「精确检查边容差」两个选项和错误列表。 |
 | 底层 OCC 能力 | `MoonGeomerty/TopoShape` 已有部分 CAE 清理相关接口：`fuse` / `cut` / `common` / `generalFuse`、`sewShape`、`fix`、`fixSolidOrientation`、`removeInternalWires`、`removeSplitter`、`defeaturing`、`makeShell`。这些是**底层能力**，不是已交付的 CAE 清理 UI。 |
 | 选择系统 | 已经能选中 Feature / Body / Solid / Face / Edge 子形状，并有世界坐标解析逻辑，可直接作为清理命令的输入。 |
 | 测试基线 | `Tools/GmshSmoke` 已有 Box、Box 减圆柱、单边圆角 Box、Compound、面网格、线网格以及算法选项的断言和体积/面积/长度校验，可复用为几何清理回归的夹具。 |
@@ -222,6 +234,89 @@ G-01 分析几何副本
 | 共面分割的 box | G-30 合并同域后 face 数减少、体积不变；G-42 可以按工具面重新分割成需要的边界组。 |
 | 带命名 face/edge 组的分裂操作 | 操作后 G-45 能重映射组；若某组对应面被去特征删掉，必须明确报告该组失效而不是静默变空。 |
 | 非法容差 / 空选择 / 去掉所有支承面 | 返回失败或警告，分析几何保持操作前状态，可以继续执行其他操作。 |
+
+## 9. 几何清理命令开发规范（以 CheckShape 为样板）
+
+CheckShape 是第一个几何清理命令，后面的修复、简化、分区等命令按这一套分层和接口约定扩。
+
+### 9.1 分层与依赖方向
+
+| 层 | 放哪里 | 职责 | 不应依赖 |
+| --- | --- | --- | --- |
+| 几何算法 | `MoonGeomerty/`，如 `GeometryCheck.h/.cpp` | `Part::TopoShape` 的只读检查/修复/简化算法；选项、错误和统计结果 | ECS、Entity、CTopoShape、SelectionManager、Qt Widgets、TaskViewWindow、Editor |
+| 选中几何桥接 | `Moon/editor/GeometryCleanup/`，如 `SelectedGeometry.h/.cpp` | 从 Selection 的 Entity 沿父链找到 `CTopoShape` 行，取 `TopoShape` 快照、名称、revision；把选择问题归纳成状态 | 具体几何算法（它只调用 `Part::TopoShape` 读取） |
+| 命令 | `Moon/editor/Command/geometryCleanup/`，如 `CheckShapeCommand.*` | 把 Ribbon action 接到：当前 Scene → 选中几何桥接 → TaskViewWidget 任务面板；给出选择/空形状提示 | BRepCheck 直接调用、算法实现代码 |
+| 任务面板 | `Moon/editor/UI/TaskPanel/`，如 `CheckShapeTaskDialog.*` | 继承 `ParamTaskDialog`，选项用现有 `BoolProperty`（InviwoRect 复选样式），由 TaskViewWidget 的确定/应用/取消驱动；结果区两个页签都是 `QTreeWidget`：按错误类型（顶层是状态、子项是可选中形状）和按形状（顶层是 Face / Vertex / Edge 类型父节点，下面可选中形状、再下面是错误类型）；形状项保存 1-based `TopExp::MapShapes` 索引，选中时发 `subShapeSelected(int)`；分支箭头和节点图标复用 TreeView 的 arrow_right/arrow_down、Geomerty/Model/CheckError 资源；调用几何模块的公共接口并格式化结果 | ECS 选择解析（由命令已完成并传入快照） |
+| Ribbon 入口 | `Moon/editor/Toolbar/geometryCleanupToolbar.*` | 只创建分组、按钮、图标、语言标签和命令对象 | 检查算法、选择解析、报告文本生成 |
+| 场景写回 | 未来的 `toolInterface` / editor 桥接 | 修改型几何操作成功后，创建/更新 Entity 的 CTopoShape；绑定结果 | 不反向依赖几何模块的 UI 或 ECS |
+
+### 9.2 几何模块公共接口约定
+
+- 对外只传 `Part::TopoShape`（或 `const Part::TopoShape&`）；不把 `TopoDS_Shape`、`CTopoShape`、`Ecs::Entity` 放进公共接口。
+- 选项放在独立 `ShapeXxxOptions` 结构体，默认值逐项说明，并尽量对齐 SALOME/OCC 的语义；CheckShape 目前是 `checkGeometry=false`、`exact=false`，其中 `exact=true` 会自动启用几何检查。
+- 结果放独立 `ShapeXxxResult`：CheckShape 使用 `valid`、按 `BRepCheck_Status` 分组的 `errors`、`fatalError`；子形状用 `TopExp::MapShapes(shape)` 的 **1-based** 索引，不能混用其他遍历顺序。
+- 几何算法不弹窗、不写控制台、不查询选择；失败不把 OCC 异常裸抛给 UI，而是转成 `fatalError`。
+- 修改型操作的约定（后续实现时遵守）：输入 `const TopoShape&` 不原地修改，返回新 `TopoShape`、`history`（modified/generated/deleted）和前后统计；无法保留的组必须报告。CheckShape 是只读查询，目前不需要 history。
+- 不要让 `MoonGeomerty` include `Moon/editor` 或 `Moon/core` 的 ECS/Feature 头文件。
+
+### 9.3 CheckShape 实际流程
+
+```
+「几何清理」页签 → 「检查形状 / Check Shape」
+  → CheckShapeCommand::execute()
+  → ResolveSelectedGeometry(*scene)
+      要求恰好一个选择；沿父链找到 CTopoShape；
+      返回 entityName、TopoShape 快照、revision 和状态
+  → TaskViewWidget::setTaskDialog(CheckShapeTaskDialog(objectName, shape))
+  → Part::CheckShape(TopoShape, ShapeCheckOptions)   // MoonGeomerty，纯几何
+       BRepCheck_Analyzer(shape, checkGeometry || exact, false, exact)
+       收集/按 status 分组错误 → ShapeCheckResult
+  → 任务面板格式化报告；CORE_INFO 记录本次检查
+```
+
+命令不会修改 `TopoShape`、CTopoShape 或 Entity；以后如果增加“一键修复”等修改型命令，几何算法返回新 TopoShape + history，由选择桥接/工具接口决定如何写入场景，不能把 Entity 操作塞回 `MoonGeomerty`。
+
+### 9.4 新增一条清理命令的检查清单
+
+1. 先在本文的上方功能清单里确认对应 `G-xx`，明确它是只读检查还是修改型操作。
+2. 在 `MoonGeomerty/` 新增该操作的 `TopoShape` 公共接口、选项、结果结构；不要引入 editor/ECS 类型。
+3. 在 `Moon/editor/GeometryCleanup/` 复用或扩展选中几何桥接；需要选 face/edge 等子形状时，把解析逻辑放这里，不放几何模块。
+4. 在 `Moon/editor/Command/geometryCleanup/` 写薄命令：选择/场景检查、调用桥接、打开对应的对话框或任务面板；不要直接调用 `BRepCheck_*` 或 OCC 运算。
+5. 任务面板的参数用 `ParamTaskDialog` + 现有属性控件（如 `BoolProperty`、`SliderFloatProperty`）；新标签同步补进 `Language.cpp` 的 Parameters 字典。在 `Moon/editor/Toolbar/geometryCleanupToolbar.*` 只添加 Ribbon 入口和图标；语言标签用 `Language::SetLabel`。
+6. 给几何公共接口加 headless 回归测试（参考 `Tools/GeometryCheckTest`）：有效实体、空形状、失败/错误形状、选项开关；测试链接 `MoonGeometry`，不启动窗口。
+7. 用 Release 构建并把实际入口、选项、结果结构、测试结果补进本文第 5 节的现状表。
+
+### 9.5 CheckShape 对应文件
+
+- 几何接口：[MoonGeomerty/GeometryCheck.h](../MoonGeomerty/GeometryCheck.h)、[MoonGeomerty/GeometryCheck.cpp](../MoonGeomerty/GeometryCheck.cpp)
+- 选中几何桥接：[Moon/editor/GeometryCleanup/SelectedGeometry.h](../Moon/editor/GeometryCleanup/SelectedGeometry.h)、[SelectedGeometry.cpp](../Moon/editor/GeometryCleanup/SelectedGeometry.cpp)
+- 结果高亮桥接：[CheckShapeHighlight.h](../Moon/editor/GeometryCleanup/CheckShapeHighlight.h)、[CheckShapeHighlight.cpp](../Moon/editor/GeometryCleanup/CheckShapeHighlight.cpp)
+- 命令：[CheckShapeCommand.h](../Moon/editor/Command/geometryCleanup/CheckShapeCommand.h)、[CheckShapeCommand.cpp](../Moon/editor/Command/geometryCleanup/CheckShapeCommand.cpp)
+- 任务面板：[CheckShapeTaskDialog.h](../Moon/editor/UI/TaskPanel/CheckShapeTaskDialog.h)、[CheckShapeTaskDialog.cpp](../Moon/editor/UI/TaskPanel/CheckShapeTaskDialog.cpp)
+- Ribbon：[geometryCleanupToolbar.h](../Moon/editor/Toolbar/geometryCleanupToolbar.h)、[geometryCleanupToolbar.cpp](../Moon/editor/Toolbar/geometryCleanupToolbar.cpp)
+- 外部 overlay 注册：[immediateoverlayregistry.h](../Moon/editor/View/sceneview/immediateoverlayregistry.h)、[immediateoverlayregistry.cpp](../Moon/editor/View/sceneview/immediateoverlayregistry.cpp)
+- 回归测试：[GeometryCheckTest](../Tools/GeometryCheckTest/geometry_check_test.cpp)
+
+### 9.6 错误子形状的临时高亮（通用接口 + 外层可视化）
+
+`TopoShapeView` 不包含检查业务，只提供离散化 mesh 的通用查询：
+
+```cpp
+using SubShapeMesh = TopoShapeView::SubShapeMesh;
+bool TopoShapeView::GetSubShapeMesh(TopAbs_ShapeEnum type, int subShapeIndex,
+                                    SubShapeMesh& out) const;
+bool TopoShapeView::GetSubShapeMesh(const TopoDS_Shape& subShape,
+                                    SubShapeMesh& out) const;
+```
+
+- `subShapeIndex` 是该类型自己的 **1-based `TopExp::MapShapes(shape, type)`** 索引（与 `GetTopoFace/Edge/Vertex` 的编号一致）；要从全形状 `TopExp::MapShapes(shape)` 索引得到它，先用目标形状调用第二个重载。
+- `out.vertices` 是该子形状的顶点（shape 本地坐标），`out.indices`：face 是三角形索引（每 3 个一组），edge 是线段端点索引（每 2 个一组），vertex 是一个点（`{0}`）。
+- 空 face/edge/vertex 被离散化跳过后，查询返回 `false` 且 `out` 为空，不能假设原始子形状索引等于 mesh child/range 索引。
+- 对应关系由 view 内部保存的映射完成：face `domainIndexToFaceChildIndex` → `childMeshInfos`；edge `edgeRawToChildIndex` → `edgeIndexRanges`；vertex `vertexRawToChildIndex` → `vertexIndexRanges`。顶点/索引分别从 `faceMesh`、`lineMesh`、`vertexMesh` 读取并重映射为局部索引。
+
+高亮本身在 editor 的 [CheckShapeHighlight](../Moon/editor/GeometryCleanup/CheckShapeHighlight.cpp)：检查完成后 `CheckShapeTaskDialog` 用 `errorSubShapesChanged(QVector<int>)` 发出全部出错子形状的 1-based `MapShapes` 索引并集（`RunCheck` 已按索引去重）；`CheckShapeHighlight::RebuildGeometry` 把所有目标展开为 faces/edges/vertices 的 OCC 索引映射，**按 OCC 形状身份二次去重**，再对每个唯一子形状调用一次 `GetSubShapeMesh`，避免同一面/边/顶点因多种错误或多个目标重复进入 overlay。**所有出错形状都用琥珀色常显**；选中一个形状项时，把该形状的子形状集合从 amber 集合中剔除，只以**红色、相同线宽/点大小/透明度**绘制一次，因此选中项只表现为颜色不同且透明度不叠加。绘制通过 `ImRenderer::drawTriangleList`、`drawLineList`、`drawPointList` 完成，回调注册在通用的 `ImmediateOverlayRegistry`，由 `ViewportOverlay::BeginGizmoFrame` 在 `ImRenderer::newFrame` 之后统一调用；`TopoShapeView` 不保存任何 error overlay 状态，也不改当前 selection/hover。
+
+结果重建时 `CheckShapeTaskDialog` 先发 `subShapeSelected(-1)` 清掉选中项高亮，再发新的 `errorSubShapesChanged(...)` 重画全部错误形状；任务面板关闭时 `CheckShapeHighlight` 析构并注销回调；CTopoShape revision 变化时绘制前检查并清空，避免旧快照继续显示。
 
 ---
 

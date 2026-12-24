@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // The presentation/picking state of one topology shape.
 //
@@ -91,7 +91,13 @@ namespace Part
 		/** The batched vertices of the shape: one point per topological vertex, on
 		 * the "AllVertices" render child of the actor (see updateVertex). */
 		::Rendering::Resources::Mesh* vertexMesh = nullptr;
+		/** The face triangle batch on "AllFaces"; childMeshInfos indexes its index buffer. */
+		::Rendering::Resources::Mesh* faceMesh = nullptr;
 		std::vector<std::pair<int, int>> edgeIndexRanges;
+		/** Global TopExp edge index -> the visible line child index used by EdgeLineSegments. */
+		std::vector<int> edgeRawToChildIndex;
+		/** Global TopExp vertex index -> the entry in vertexPositions / vertexIndexRanges. */
+		std::vector<int> vertexRawToChildIndex;
 		std::vector<std::vector<::Ecs::Entity>> edgeLeafActors;
 		/*
 		use these two vectors because we may skip some empty domains

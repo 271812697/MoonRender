@@ -72,6 +72,25 @@ namespace Core::ECS::Components
 		void selectChildLines(const std::vector<int>& childIds);
 		void hoverChildVertex(int childId);
 		void selectChildVertex(const std::vector<int>&childIds);
+		/** The discretized batch of one topological sub-shape, in the shape's local space.
+		 * A face's indices form triangles, an edge's indices form line pairs and a vertex
+		 * has one point (its indices vector is {0}). Empty sub-shapes that discretization
+		 * skipped return false; their index is not assumed to match a mesh child index. */
+		struct SubShapeMesh
+		{
+			std::vector<Eigen::Vector3f> vertices;
+			std::vector<std::uint32_t> indices;
+		};
+		/** p_subShapeIndex is 1-based in the per-type TopExp::MapShapes enumeration, the
+		 * same numbering as GetTopoFace / GetTopoEdge / GetTopoVertex. Use the
+		 * TopoDS_Shape overload when starting from the full-shape MapShapes index. */
+		bool GetSubShapeMesh(
+			TopAbs_ShapeEnum p_type,
+			int p_subShapeIndex,
+			SubShapeMesh& p_out) const;
+		bool GetSubShapeMesh(
+			const TopoDS_Shape& p_subShape,
+			SubShapeMesh& p_out) const;
 		void clearHover();
 		void clearHoverLine();
 		void clearSelectLines();

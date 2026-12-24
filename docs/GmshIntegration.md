@@ -108,7 +108,7 @@ auto curve = MOON::Mesh::GmshMesher::GenerateCurve(edgeOrFaceOrSolidShape, optio
 
 ## 4. Ribbon 命令
 
-「网格」页（与草图、几何页并列）只有一个「网格划分」组，三个命令：
+「网格」页（与草图、几何、几何清理页并列）只有一个「网格划分」组，三个命令：
 
 | 命令 | 选中的对象 | 调用的接口 |
 | --- | --- | --- |

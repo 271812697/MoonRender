@@ -6,6 +6,7 @@
 #include <map>
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 #include "core/component/TopoShapeView.h"
 #include "core/EcsContext.h"
 #include "core/component/TopoShapeManager.h"
@@ -486,6 +487,7 @@ namespace Core::ECS::Components
                 model->GetMaterialNames().emplace_back("Face");
                 model->ClearMeshes();
                 model->AddMesh(faceMesh);
+                D().faceMesh = faceMesh;
                 faceMesh->ComputeBoundingSphereAndBox();
                 model->computeBoxAndShpere();
 
@@ -599,6 +601,17 @@ namespace Core::ECS::Components
                         MOON::System::JobSystem::Wait(ctx);
                     }
                 }
+                D().edgeRawToChildIndex.clear();
+                for (int visible = 0; visible < static_cast<int>(lineIndexToi.size()); ++visible) {
+                    const int raw = lineIndexToi[visible];
+                    if (raw < 0) {
+                        continue;
+                    }
+                    if (raw >= static_cast<int>(D().edgeRawToChildIndex.size())) {
+                        D().edgeRawToChildIndex.resize(raw + 1, -1);
+                    }
+                    D().edgeRawToChildIndex[raw] = visible;
+                }
                 //build lines
                 std::vector<::Rendering::Geometry::VertexBVH> p_vertices;
                 std::vector<uint32_t>lineIndex;
@@ -699,11 +712,13 @@ namespace Core::ECS::Components
             D().vertexPositions.clear();
             D().vertexLeafActors.clear();
             D().vertexIndexRanges.clear();
+            D().vertexRawToChildIndex.clear();
             auto& scene = *GetService(::Editor::Panels::SceneView).GetScene();
             const TopoDS_Shape shape = GetTopoShape().getShape();
             if (!shape.IsNull()) {
                 TopTools_IndexedMapOfShape vertexMap;
                 TopExp::MapShapes(shape, TopAbs_VERTEX, vertexMap);
+                D().vertexRawToChildIndex.assign(vertexMap.Extent(), -1);
                 p_vertices.reserve(vertexMap.Extent());
                 pointIndices.reserve(vertexMap.Extent());
                 D().vertexPositions.reserve(vertexMap.Extent());
@@ -750,6 +765,7 @@ namespace Core::ECS::Components
                     p_vertices.emplace_back(v);
                     const int pointIndex = static_cast<int>(pointIndices.size());
                     pointIndices.push_back(static_cast<uint32_t>(pointIndex));
+                    D().vertexRawToChildIndex[i - 1] = static_cast<int>(D().vertexPositions.size());
                     D().vertexPositions.push_back(position);
                     D().vertexIndexRanges.emplace_back(pointIndex, 1);
                 }
@@ -882,9 +898,12 @@ namespace Core::ECS::Components
         D().fallbackGroups.clear();
         D().lineMesh = nullptr;
         D().vertexMesh = nullptr;
+        D().faceMesh = nullptr;
         D().edgeIndexRanges.clear();
+        D().edgeRawToChildIndex.clear();
         D().edgeLeafActors.clear();
         D().vertexIndexRanges.clear();
+        D().vertexRawToChildIndex.clear();
         D().vertexLeafActors.clear();
         D().faceSolidShell.clear();
         D().shellSolid.clear();
@@ -1176,6 +1195,110 @@ namespace Core::ECS::Components
     void TopoShapeView::selectChildVertex(const std::vector<int>& childIds)
     {
         D().selectedVertexIds = childIds;
+    }
+
+    bool TopoShapeView::GetSubShapeMesh(
+        TopAbs_ShapeEnum p_type,
+        int p_subShapeIndex,
+        SubShapeMesh& p_out) const
+    {
+        p_out.vertices.clear();
+        p_out.indices.clear();
+        if (p_subShapeIndex < 1) {
+            return false;
+        }
+        const int rawIndex = p_subShapeIndex - 1;
+
+        const auto extractRange = [&p_out](
+            ::Rendering::Resources::Mesh* p_mesh,
+            int p_offset,
+            int p_count) -> bool
+        {
+            if (p_mesh == nullptr || p_offset < 0 || p_count <= 0) {
+                return false;
+            }
+            const auto& indices = p_mesh->GetIndices();
+            const auto& vertices = p_mesh->GetVerticesBVH();
+            const int end = p_offset + p_count;
+            if (end > static_cast<int>(indices.size())) {
+                return false;
+            }
+            std::unordered_map<std::uint32_t, std::uint32_t> remap;
+            p_out.vertices.reserve(static_cast<std::size_t>(p_count));
+            p_out.indices.reserve(static_cast<std::size_t>(p_count));
+            for (int i = p_offset; i < end; ++i) {
+                const std::uint32_t global = indices[i];
+                if (global >= vertices.size()) {
+                    continue;
+                }
+                const auto inserted = remap.emplace(
+                    global, static_cast<std::uint32_t>(p_out.vertices.size()));
+                if (inserted.second) {
+                    const Maths::FVector3& p = vertices[global].position;
+                    p_out.vertices.emplace_back(p.x, p.y, p.z);
+                }
+                p_out.indices.push_back(inserted.first->second);
+            }
+            return !p_out.indices.empty();
+        };
+
+        if (p_type == TopAbs_FACE) {
+            if (rawIndex >= static_cast<int>(D().domainIndexToFaceChildIndex.size())) {
+                return false;
+            }
+            const int childId = D().domainIndexToFaceChildIndex[rawIndex];
+            if (childId < 0 || childId >= static_cast<int>(D().childMeshInfos.size())) {
+                return false;
+            }
+            const auto& range = D().childMeshInfos[childId];
+            return extractRange(D().faceMesh, range.first, range.second);
+        }
+        if (p_type == TopAbs_EDGE) {
+            if (rawIndex >= static_cast<int>(D().edgeRawToChildIndex.size())) {
+                return false;
+            }
+            const int childId = D().edgeRawToChildIndex[rawIndex];
+            if (childId < 0 || childId >= static_cast<int>(D().edgeIndexRanges.size())) {
+                return false;
+            }
+            const auto& range = D().edgeIndexRanges[childId];
+            return extractRange(D().lineMesh, range.first, range.second);
+        }
+        if (p_type == TopAbs_VERTEX) {
+            if (rawIndex >= static_cast<int>(D().vertexRawToChildIndex.size())) {
+                return false;
+            }
+            const int childId = D().vertexRawToChildIndex[rawIndex];
+            if (childId < 0 || childId >= static_cast<int>(D().vertexIndexRanges.size())) {
+                return false;
+            }
+            const auto& range = D().vertexIndexRanges[childId];
+            return extractRange(D().vertexMesh, range.first, range.second);
+        }
+        return false;
+    }
+
+    bool TopoShapeView::GetSubShapeMesh(
+        const TopoDS_Shape& p_subShape,
+        SubShapeMesh& p_out) const
+    {
+        p_out.vertices.clear();
+        p_out.indices.clear();
+        const TopoDS_Shape& shape = GetTopoShape().getShape();
+        if (shape.IsNull() || p_subShape.IsNull()) {
+            return false;
+        }
+        const TopAbs_ShapeEnum type = p_subShape.ShapeType();
+        if (type != TopAbs_FACE && type != TopAbs_EDGE && type != TopAbs_VERTEX) {
+            return false;
+        }
+        TopTools_IndexedMapOfShape map;
+        TopExp::MapShapes(shape, type, map);
+        const int index = map.FindIndex(p_subShape);
+        if (index <= 0) {
+            return false;
+        }
+        return GetSubShapeMesh(type, index, p_out);
     }
 
     void TopoShapeView::clearHoverVertex()
