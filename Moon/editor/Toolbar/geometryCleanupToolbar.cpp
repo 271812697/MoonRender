@@ -3,6 +3,7 @@
 #include "editor/Toolbar/RibbonGroup.h"
 #include "editor/Language.h"
 #include "editor/Command/geometryCleanup/CheckShapeCommand.h"
+#include "editor/Command/geometryCleanup/TopologyStructureCommand.h"
 
 #include <QAction>
 #include <QWidget>
@@ -22,6 +23,9 @@ namespace MOON
 		{
 			checkShapeCommand = new CheckShapeCommand(self);
 			checkShapeCommand->setIcon(QStringLiteral(":/widgets/icons/model32/GeometryCheck.svg"));
+			topologyStructureCommand = new TopologyStructureCommand(self);
+			topologyStructureCommand->setIcon(
+				QStringLiteral(":/widgets/icons/model32/TopologyStructure.svg"));
 
 			self->setMovable(false);
 			self->setFloatable(false);
@@ -29,7 +33,8 @@ namespace MOON
 
 			auto* group = new RibbonGroup(QStringLiteral("几何检查"), self);
 			group->addAction(checkShapeCommand->action());
-			group->setGrid(1, 1);
+			group->addAction(topologyStructureCommand->action());
+			group->setGrid(2, 1);
 			group->setDrawSeparator(false);
 			QAction* groupAction = self->addWidget(group);
 			Language::SetLabel(groupAction, QStringLiteral("几何检查"), QStringLiteral("Inspection"));
@@ -41,11 +46,14 @@ namespace MOON
 		{
 			Language::SetLabel(checkShapeCommand->action(),
 				QStringLiteral("检查形状"), QStringLiteral("Check Shape"));
+			Language::SetLabel(topologyStructureCommand->action(),
+				QStringLiteral("拓扑结构"), QStringLiteral("Topology Structure"));
 		}
 
 	private:
 		GeometryCleanupToolbar* self = nullptr;
 		CheckShapeCommand* checkShapeCommand = nullptr;
+		TopologyStructureCommand* topologyStructureCommand = nullptr;
 	};
 
 	GeometryCleanupToolbar::GeometryCleanupToolbar(const QString& title, QWidget* parent)

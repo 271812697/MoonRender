@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: LGPL-2.1-or-later
+// SPDX-License-Identifier: LGPL-2.1-or-later
 
 /***************************************************************************
  *   Copyright (c) 2022 Uwe Stöhr <uwestoehr@lyx.org>                      *
@@ -588,7 +588,15 @@ void ExtrusionHelper::makeElementDraft(
     bool bMid = !bFwd || !bRev
         || params.lengthFwd * params.lengthRev > 0.0;  // include the source shape as loft section?
 
-    TopoShape shape = _shape;
+    // BRepOffsetAPI_ThruSections / MakeOffset append CurveOnSurface and
+    // CurveOn2Surfaces to the edge TShapes they loft from. A draft is re-run for
+    // every preview update with the same profile, so working directly on _shape
+    // keeps growing those lists on the shared BRep_TEdge. Work on a deep copy and
+    // carry the element-name mapping over so the result keeps its history names.
+    TopoShape shape = _shape.isNull() ? _shape : _shape.makeElementCopy();
+    if (!shape.isNull()) {
+        shape.mapSubElement(_shape);
+    }
     TopoShape sourceWire;
     if (shape.isNull()) {
         Standard_Failure::Raise("Not a valid shape");

@@ -1,4 +1,4 @@
-#include <tinyxml2.h>
+﻿#include <tinyxml2.h>
 #include <tracy/Tracy.hpp>
 #include <Core/Engine.h>
 #include <Core/SceneSystem/SceneUtils.h>
@@ -1096,6 +1096,16 @@ namespace Core::ECS::Components
     Part::TopoShape TopoShapeView::GetTopoEdge(int childFaceId)
     {
         return GetTopoShape().getSubTopoShape(TopAbs_EDGE, childFaceId + 1);
+    }
+
+    Part::TopoShape TopoShapeView::GetTopoEdgeByChildIndex(int p_childIndex)
+    {
+        for (int raw = 0; raw < static_cast<int>(D().edgeRawToChildIndex.size()); ++raw) {
+            if (D().edgeRawToChildIndex[raw] == p_childIndex) {
+                return GetTopoShape().getSubTopoShape(TopAbs_EDGE, raw + 1);
+            }
+        }
+        return {};
     }
 
     Part::TopoShape TopoShapeView::GetTopoVertex(int childVertexId)

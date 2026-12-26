@@ -66,6 +66,10 @@ namespace Core::ECS::Components
 		Part::TopoShape GetTopoFace(int childFaceId);
 		Part::TopoShape GetTopoEdge(int childFaceId);
 		Part::TopoShape GetTopoVertex(int childVertexId);
+		/** Edge for a discretized edge child index (the suffix of an "Edge_<i>" leaf),
+		 * mapped through edgeRawToChildIndex. Unlike GetTopoEdge (raw TopExp index),
+		 * this resolves the skipped-empty-edge case correctly. */
+		Part::TopoShape GetTopoEdgeByChildIndex(int p_childIndex);
 		void hoverChild(int childId);
 		void selectChildFaces(const std::vector<int>&childIds);
 		void hoverChildLine(int childId);

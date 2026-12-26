@@ -318,6 +318,22 @@ bool TopoShapeView::GetSubShapeMesh(const TopoDS_Shape& subShape,
 
 结果重建时 `CheckShapeTaskDialog` 先发 `subShapeSelected(-1)` 清掉选中项高亮，再发新的 `errorSubShapesChanged(...)` 重画全部错误形状；任务面板关闭时 `CheckShapeHighlight` 析构并注销回调；CTopoShape revision 变化时绘制前检查并清空，避免旧快照继续显示。
 
+### 9.7 TopoDS_Shape 拓扑结构 2D 视图（QGraphicsScene）
+
+「几何清理」页签 `几何检查` 分组新增 `拓扑结构 / Topology Structure` 命令，UI 链路是：
+
+```
+Ribbon 拓扑结构 → TopologyStructureCommand::execute()
+  → ResolveSelectedGeometry(*scene)       // 复用 CTopoShape → TopoShape 快照桥接
+  → TopologyStructureDialog(objectName, shape)  // QGraphicsView + QGraphicsScene
+  → Part::BuildShapeStructure(shape)      // MoonGeomerty 的纯 TopoShape 数据接口
+```
+
+- 数据在 `MoonGeomerty/GeometryStructure.h/.cpp`：统计各类型唯一子形状数量，生成 `ShapeStructureLink` 关系，并用 `TopoDS_Iterator` 递归生成 `ShapeStructureNode` 出现树（Compound / CompSolid / Solid → Shell → Face → Wire → Edge → Vertex）。共享的 edge/vertex 在树中按每个父节点的出现重复显示，节点索引仍是各类型 1-based `TopExp::MapShapes(shape, type)` 的唯一索引。每个 `TopoDS_Edge` 还展开一个 `BRep_TEdge` 节点和 `BRep_TEdge::Curves()` 中每个 `BRep_CurveRepresentation`（节点类型名取自 `DynamicType()->Name()`，如 `BRep_Curve3D`、`BRep_CurveOnSurface`）；每个 `TopoDS_Vertex` 展开 `BRep_TVertex` 和 `BRep_TVertex::Points()` 中每个 `BRep_PointRepresentation`（可能为空）；每个 `TopoDS_Face` 展开 `BRep_TFace`，其下再展开 `BRep_TFace::Surface()` 的非空 `Geom_Surface` 具体类型节点（如 `Geom_Plane`、`Geom_CylindricalSurface`）。representation 节点记录列表 1-based 序号。
+- UI 在 `Moon/editor/UI/TopologyStructureDialog.h/.cpp`：`QGraphicsView` + `QGraphicsScene` 从根形状向右按深度展开树，节点卡片参考 Inviwo NetworkEditor 的形式（深色圆角卡片、类型图标 + `#序号`、状态点、左右端口、按类型着色的贝塞尔连线；TopoDS 形状卡片不显示类型文字）；`BRep_TEdge` / `BRep_TVertex` 使用类名，curve/point representation 卡片使用具体类名 + 列表序号（如 `BRep_CurveOnSurface #2`）。鼠标滚轮以鼠标位置为中心缩放，按住鼠标中键拖拽平移，双击空白处适应窗口。右侧属性面板显示选中节点的类型、TopoDS 朝向（`TopAbs_FORWARD` / `REVERSED` / `INTERNAL` / `EXTERNAL`，非 TopoDS 节点显示 `—`）、TopoDS 的 `Closed`（`BRep_Tool::IsClosed`）、边的 `Degenerated` / `SameRange` / `SameParameter`（来自 `BRep_TEdge`，非边节点显示 `—`）、唯一索引/列表序号、树节点序号、父节点、子节点数和子节点列表。当前是只读查看，不改场景、选择集或 TopoShape。
+- 选中 Entity 的解析在 `SelectedGeometry`：`shape` 始终是 CTopoShape owner 的根形状快照，`selectedEntityName` 是实际选中的 Entity 名，`displayShape` 是给结构视图显示的 TopoDS_Shape。若选中的是 `Face_i` / `Vertex_i` / `Solid_i` / `Shell_i` 等拓扑子实体，则解析成对应子形状（Face/Vertex 使用原始 TopExp 索引，Edge 使用离散化 child index 通过 `TopoShapeView::GetTopoEdgeByChildIndex` 反查，兼容跳过空 edge 的映射）；若选中的是普通 Feature/Body 实体则 `displayShape == shape`。
+- 这是只读结构查看，不改场景、选择集或 TopoShape；后续如需特定显示需求再扩这一层。
+
 ---
 
 *本文是范围清单，不是已经实现的功能说明。实现某条时，请在该条旁补充实际入口、参数、数据结构和测试结果，并保持编号不变。*
